@@ -4,10 +4,12 @@ mod grep;
 mod icons;
 mod jobs;
 mod menu;
+mod migemo;
 mod network;
 mod persist;
 mod resident;
 mod search;
+mod tags;
 mod watcher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -39,12 +41,15 @@ pub fn run() {
         .manage(resident::Hotkey::default())
         .manage(grep::GrepState::default())
         .manage(jobs::Jobs::default())
+        .manage(migemo::Migemo::default())
         .register_asynchronous_uri_scheme_protocol("icon", {
             let cache = icons::IconCache::default();
             move |ctx, request, responder| icons::handle(ctx.app_handle(), cache.clone(), request, responder)
         })
         .setup(|app| {
             resident::build_tray(app.handle())?;
+            persist::init(app.handle());
+            tauri::Manager::state::<migemo::Migemo>(app).load(app.handle());
             // Launched at login: stay in the menu bar / tray until asked for.
             if std::env::args().any(|a| a == "--background") {
                 #[cfg(target_os = "macos")]
@@ -93,6 +98,11 @@ pub fn run() {
             fs_ops::untrash,
             fs_ops::dir_size,
             fs_ops::disk_space,
+            migemo::migemo_status,
+            migemo::migemo_query,
+            migemo::migemo_install,
+            migemo::migemo_uninstall,
+            tags::set_tag,
             jobs::job_transfer,
             jobs::job_restore,
             jobs::job_control,

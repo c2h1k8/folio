@@ -12,6 +12,7 @@
  */
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import * as A from "./actions";
+import * as O from "./organize";
 import { api } from "./api";
 import { isMac } from "./platform";
 import { useStore } from "./store";
@@ -50,6 +51,7 @@ function accepts(p: DragPayload | "external", t: Target | null): boolean {
   if (!t) return false;
   if (p === "external" || p.kind === "files") {
     if (t.drop === "folder" || t.drop === "tab") return !!t.path && (p === "external" || !p.paths.includes(t.path));
+    if (t.drop === "tag") return true;
     return t.drop === "fav" || t.drop === "favs";
   }
   if (p.kind === "tab") return t.drop === "tab" || t.drop === "tabbar";
@@ -115,6 +117,12 @@ function drop(p: DragPayload, t: Target, copy: boolean) {
   const s = S();
   if (p.kind === "files") {
     if (t.drop === "fav" || t.drop === "favs") return void addFolders(p.paths, t.index);
+    // Dropped on a tag in the sidebar: tag the files.
+    if (t.drop === "tag") {
+      const tag = s.settings.tagDefs[t.index!];
+      if (tag) void O.toggleTag(tag, p.paths, true);
+      return;
+    }
     // A plain drop moves (like Finder within a disk); Option / Ctrl copies.
     void A.dropInto(p.paths, t.path!, !copy);
   } else if (p.kind === "tab") {

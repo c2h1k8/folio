@@ -4,9 +4,11 @@ import { api } from "../api";
 import { beginDrag, dragJustEnded } from "../dnd";
 import { COMMANDS, bindingsOf, formatBinding } from "../commands";
 import { composing, isMac } from "../platform";
-import { mountRoot, paneCount, useStore } from "../store";
+import { mountRoot, paneCount, sessionOfState, useStore } from "../store";
 import type { Layout, MenuItemDef } from "../types";
 import { LayoutIcon, PlaceIcon } from "./Icon";
+import * as O from "../organize";
+import { TAG_COLORS } from "../settings";
 
 const LAYOUTS: { id: Layout; label: string }[] = [
   { id: "single", label: "1画面" },
@@ -163,6 +165,72 @@ export function Sidebar() {
           <SideItem key={p.path} label={p.name} title={p.path} dot={p.kind} on={activePath === p.path} drop={{ drop: "folder", path: p.path }} onClick={() => showFolder(p.path)} />
         ))}
       </div>
+
+      {settings.savedSearches.length > 0 && (
+        <div className="side-group">
+          <div className="side-title">保存した検索</div>
+          {settings.savedSearches.map((q) => {
+            const url = O.searchUrl({ ...q, title: q.name });
+            return (
+              <SideItem
+                key={q.name}
+                label={q.name}
+                title={q.query}
+                dot="search"
+                on={activePath.startsWith("folio://search") && activePath.includes(encodeURIComponent(q.name).replace(/%20/g, "+"))}
+                onClick={() => showFolder(url)}
+                onMenu={(e) => menu(e, [{ label: "保存した検索を削除", danger: true, run: () => O.removeSavedSearch(q.name) }])}
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {settings.showTags && (
+        <div className="side-group">
+          <div className="side-title">タグ</div>
+          {settings.tagDefs.map((t, i) => (
+            <button
+              key={t.name}
+              className={`side-item${activePath === O.tagUrl(t.name) ? " on" : ""}`}
+              title={`${t.name}（${keyOf(`tag-${i + 1}`) || "ドロップで付ける"}）`}
+              data-drop="tag"
+              data-index={i}
+              onClick={() => showFolder(O.tagUrl(t.name))}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                menu(e, [{ label: "タグを削除（ファイルからは外れません）", danger: true, run: () => st().updateSettings((x) => ({ tagDefs: x.tagDefs.filter((d) => d.name !== t.name) })) }]);
+              }}
+            >
+              <span className="tag-dot big" style={{ background: TAG_COLORS[t.color] }} />
+              <span className="side-label">{t.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {settings.workspaces.length > 0 && (
+        <div className="side-group">
+          <div className="side-title">ワークスペース</div>
+          {settings.workspaces.map((w) => (
+            <SideItem
+              key={w.name}
+              label={w.name}
+              title="タブとペインの並びを切り替える"
+              dot="workspace"
+              onClick={() => O.openWorkspace(w.name)}
+              onMenu={(e) =>
+                menu(e, [
+                  { label: "開く", run: () => O.openWorkspace(w.name) },
+                  { label: "今の並びで上書き保存", run: () => st().updateSettings((x) => ({ workspaces: x.workspaces.map((y) => (y.name === w.name ? { ...y, session: sessionOfState(st()) } : y)) })) },
+                  null,
+                  { label: "ワークスペースを削除", danger: true, run: () => O.removeWorkspace(w.name) },
+                ])
+              }
+            />
+          ))}
+        </div>
+      )}
 
       <div className="side-group">
         <div className="side-title">場所</div>
@@ -351,6 +419,9 @@ export function Palette() {
       ...s.settings.favorites.map((f) => ({ id: `fav:${f.path}`, title: `お気に入り: ${f.name}`, sub: f.path, run: () => showFolder(f.path) })),
       ...s.places.map((p) => ({ id: `place:${p.path}`, title: `移動: ${p.name}`, sub: p.path, run: () => showFolder(p.path) })),
       ...s.settings.servers.map((v) => ({ id: `srv:${v.url}`, title: `接続: ${v.name}`, sub: v.url, run: () => void A.connectTo(v.url) })),
+      ...s.settings.workspaces.map((w) => ({ id: `ws:${w.name}`, title: `ワークスペース: ${w.name}`, sub: "タブとペインの並びを切り替える", run: () => O.openWorkspace(w.name) })),
+      ...s.settings.savedSearches.map((q) => ({ id: `ss:${q.name}`, title: `保存した検索: ${q.name}`, sub: q.query, run: () => s.newTab(s.activePane, O.searchUrl({ ...q, title: q.name })) })),
+      ...s.settings.tagDefs.map((t) => ({ id: `tag:${t.name}`, title: `タグ: ${t.name}`, sub: "このタグの付いた項目を表示", run: () => s.newTab(s.activePane, O.tagUrl(t.name)) })),
     ];
     const scored = q
       ? all
@@ -452,7 +523,10 @@ export function ContextMenu() {
             disabled={it.disabled}
             onClick={() => { useStore.getState().set({ menu: null }); it.run(); }}
           >
-            <span>{it.label}</span>
+            <span className="ctx-label">
+              {it.color && <span className="tag-dot" style={{ background: it.color }} />}
+              {it.label}
+            </span>
             {it.keys && <kbd>{formatBinding(it.keys)}</kbd>}
           </button>
         ) : (

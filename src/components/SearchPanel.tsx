@@ -16,6 +16,9 @@ export interface PanelActions {
   /** Open with its app. */
   open: (path: string) => void;
   close: () => void;
+  /** Results as a tab in a pane, where all file operations work. */
+  openInPane?: (q: { query: string; kind: string; regex: boolean }) => void;
+  save?: (q: { query: string; kind: string; regex: boolean }) => void;
 }
 
 interface Props {
@@ -138,7 +141,7 @@ function NameSearch({ settings, actions, folder, focusKey }: Props) {
     const id = ++seq.current;
     const run = () =>
       api
-        .searchQuery(q, kind, scope, LIMIT, regex, caseSensitive)
+        .searchQuery(q, kind, scope, LIMIT, regex, caseSensitive, settings.migemo)
         .then((r) => {
           if (id !== seq.current) return;
           setRes(r);
@@ -181,6 +184,7 @@ function NameSearch({ settings, actions, folder, focusKey }: Props) {
             const up = e.key === "ArrowUp" || (e.ctrlKey && e.key === "p");
             if (down) { e.preventDefault(); setSel((x) => Math.min(x + 1, hits.length - 1)); }
             else if (up) { e.preventDefault(); setSel((x) => Math.max(x - 1, 0)); }
+            else if (e.key === "o" && mod(e) && q.trim()) { e.preventDefault(); actions.openInPane?.({ query: q, kind, regex }); }
             else if (e.key === "Enter") choose(hits[sel], mod(e) ? "open" : "show");
             else if (e.key === "Escape") actions.close();
             else if (e.altKey && e.code === "KeyR") { e.preventDefault(); setRegex((v) => !v); }
@@ -189,6 +193,16 @@ function NameSearch({ settings, actions, folder, focusKey }: Props) {
         />
         <Toggle on={caseSensitive} label="Aa" title={`大文字と小文字を区別 (${formatBinding("alt+c")})`} onClick={() => setCase((v) => !v)} />
         <Toggle on={regex} label=".*" title={`正規表現 (${formatBinding("alt+r")})`} onClick={() => setRegex((v) => !v)} />
+        {actions.openInPane && (
+          <button className="btn small" disabled={!q.trim()} title="結果をタブで開いて、コピー・移動・リネームなど普段の操作をする" onClick={() => actions.openInPane?.({ query: q, kind, regex })}>
+            ペインで開く <kbd>{formatBinding("mod+o")}</kbd>
+          </button>
+        )}
+        {actions.save && (
+          <button className="btn small ghost" disabled={!q.trim()} title="この検索をサイドバーに保存" onClick={() => actions.save?.({ query: q, kind, regex })}>
+            保存
+          </button>
+        )}
       </div>
       <div className="search-bar">
         <div className="segments small">

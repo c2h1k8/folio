@@ -16,6 +16,7 @@ const SECTIONS = [
   { id: "general", label: "一般" },
   { id: "appearance", label: "外観" },
   { id: "keys", label: "キーボード" },
+  { id: "features", label: "機能" },
   { id: "gestures", label: "マウスジェスチャー" },
   { id: "resident", label: "常駐・クイック検索" },
   { id: "search", label: "検索" },
@@ -55,6 +56,7 @@ export function SettingsView() {
           {section === "general" && <General />}
           {section === "appearance" && <Appearance />}
           {section === "keys" && <Keys recording={recording} setRecording={setRecording} />}
+          {section === "features" && <Features />}
           {section === "gestures" && <Gestures />}
           {section === "resident" && <Resident />}
           {section === "search" && <SearchSettings />}
@@ -352,6 +354,65 @@ function HotkeyField({ value, onChange }: { value: string; onChange: (v: string)
       <button className="btn small" onClick={() => setRecording(!recording)}>{recording ? "キャンセル" : "変更"}</button>
       {value && !recording && <button className="btn small ghost" onClick={() => onChange("")}>なし</button>}
     </span>
+  );
+}
+
+function MigemoRow() {
+  const [s, set] = useSettings();
+  const [st, setSt] = useState<{ installed: boolean; ready: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const reload = () => void api.migemoStatus().then(setSt);
+  useEffect(reload, []);
+  const install = async () => {
+    setBusy(true);
+    try {
+      await api.migemoInstall();
+      useStore.getState().toast({ kind: "success", text: "Migemo の辞書を入れました" });
+    } catch (e) {
+      useStore.getState().toast({ kind: "error", text: String(e) });
+    }
+    setBusy(false);
+    reload();
+  };
+  return (
+    <Row
+      label="Migemo（ローマ字で日本語を検索）"
+      desc={st?.installed ? "「kaigi」で「会議資料」が見つかります。絞り込み（/）と高速検索で使えます" : "辞書（約 2MB・GPL）を GitHub からダウンロードして使います"}
+    >
+      <span className="hotkey">
+        {st?.installed ? (
+          <>
+            <Toggle value={s.migemo} onChange={(v) => set({ migemo: v })} />
+            <button className="btn small ghost" onClick={() => void api.migemoUninstall().then(reload)}>辞書を削除</button>
+          </>
+        ) : (
+          <button className="btn small primary" disabled={busy} onClick={() => void install()}>{busy ? "ダウンロード中…" : "辞書をダウンロード"}</button>
+        )}
+      </span>
+    </Row>
+  );
+}
+
+function Features() {
+  const [s, set] = useSettings();
+  return (
+    <>
+      <h2>機能</h2>
+      <p className="set-note">使わない機能はここでオフにできます。</p>
+      <MigemoRow />
+      <Row label="タグ" desc={isMac ? "Finder と同じタグ。ファイル一覧の色の点とサイドバーの「タグ」" : "色ラベル（Folio 内で管理）。ファイル一覧の色の点とサイドバーの「タグ」"}>
+        <Toggle value={s.showTags} onChange={(v) => set({ showTags: v })} />
+      </Row>
+      <Row label="サムネイル表示" desc="v で一覧とサムネイルを切り替え（写真・動画・PDF など）">
+        <Toggle value={s.thumbnails} onChange={(v) => set({ thumbnails: v })} />
+      </Row>
+      <Row label="マウスジェスチャー" desc="割り当ては「マウスジェスチャー」で変更">
+        <Toggle value={s.gesturesEnabled} onChange={(v) => set({ gesturesEnabled: v })} />
+      </Row>
+      <Row label="ウインドウを閉じても常駐する" desc="クイック検索のショートカットは「常駐・クイック検索」で変更">
+        <Toggle value={s.resident} onChange={(v) => set({ resident: v })} />
+      </Row>
+    </>
   );
 }
 

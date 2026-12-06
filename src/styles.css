@@ -592,3 +592,30 @@ kbd.big { font-size: 13px; padding: 3px 9px; }
 .gesture-add { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .gesture-pad { display: inline-flex; gap: 4px; }
 select.text-input { appearance: auto; }
+
+/* tags, compare, search result folders */
+.tag-dots { display: inline-flex; gap: 2px; flex: none; }
+.tag-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
+.tag-dot.big { width: 10px; height: 10px; margin: 0 3px; }
+.ctx-label { display: inline-flex; align-items: center; gap: 8px; }
+.row-dir { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--dim); }
+.c-name .name { flex: 0 1 auto; }
+.cmp-badge { flex: none; font-size: 10px; padding: 0 5px; border-radius: 4px; border: 1px solid currentColor; opacity: .9; }
+.cmp-badge.cmp-only, .cmp-badge.cmp-newer { color: var(--ok); }
+.cmp-badge.cmp-older { color: var(--dim); }
+.cmp-badge.cmp-differ { color: var(--mark); }
+.row.cmp-only .name, .row.cmp-newer .name { color: var(--ok); }
+.row.cmp-same { opacity: .55; }
+
+/* thumbnail grid */
+.grid-view { padding: 6px; }
+.grid-row { position: absolute; left: 6px; right: 6px; top: 0; display: flex; gap: 8px; }
+.cell { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px; border-radius: 8px; height: 146px; }
+.cell:hover { background: rgba(255,255,255,.03); }
+.cell.cursor { background: rgba(255,255,255,.05); }
+.cell.cursor.focused { background: color-mix(in srgb, var(--accent) 20%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
+.cell.marked { background: var(--mark-soft); }
+.cell.marked .cell-name { color: var(--mark); }
+.cell-thumb { width: 112px; height: 104px; display: grid; place-items: center; }
+.cell-thumb img { max-width: 112px; max-height: 104px; object-fit: contain; border-radius: 4px; }
+.cell-name { width: 100%; font-size: 11.5px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

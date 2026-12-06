@@ -23,7 +23,13 @@ export function Pane({ pane, index }: { pane: PaneT; index: number }) {
   );
 }
 
-const tabTitle = (t: Tab) => t.listing?.crumbs.at(-1)?.name || t.path.split(/[\\/]/).filter(Boolean).pop() || t.path;
+/** Title of a search / tag view before it has been read. */
+function virtualTitle(path: string) {
+  const u = new URL(path.replace("folio://", "http://x/"));
+  const q = u.searchParams;
+  return u.pathname === "/tag" ? `タグ: ${q.get("name")}` : (q.get("title") ?? `検索: ${q.get("q")}`);
+}
+const tabTitle = (t: Tab) => t.listing?.crumbs.at(-1)?.name || (t.path.startsWith("folio://") ? virtualTitle(t.path) : "") || t.path.split(/[\\/]/).filter(Boolean).pop() || t.path;
 
 function PinIcon() {
   return (

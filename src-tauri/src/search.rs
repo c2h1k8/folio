@@ -121,14 +121,14 @@ struct Config {
     hidden: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct SearchIndex {
     index: Arc<RwLock<Index>>,
     config: Arc<RwLock<Config>>,
     building: Arc<AtomicBool>,
     /// Bumped on every reconfigure so an outdated background build stops.
     generation: Arc<AtomicU64>,
-    watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    watcher: Arc<Mutex<Option<notify::RecommendedWatcher>>>,
 }
 
 fn nfc(s: &str) -> String {
@@ -383,12 +383,12 @@ fn status_of(state: &SearchIndex) -> Status {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hit {
-    path: String,
-    name: String,
-    parent: String,
-    is_dir: bool,
-    size: u64,
-    modified: u64,
+    pub path: String,
+    pub name: String,
+    pub parent: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: u64,
 }
 
 #[derive(Serialize)]
@@ -510,116 +510,161 @@ impl Filters {
     }
 }
 
+pub struct QueryOpts {
+    pub query: String,
+    pub kind: String,
+    pub scope: Option<String>,
+    pub limit: usize,
+    pub regex: bool,
+    pub case_sensitive: bool,
+    pub migemo: bool,
+}
+
 /// Space-separated terms must all match the name (or the full path when a term contains a
 /// path separator). `kind`: "all" | "dir" | "file". `scope`: only results under this folder.
+/// With Migemo, a romaji term also matches Japanese ("kaigi" → 会議).
 #[tauri::command]
 pub async fn search_query(
     state: State<'_, SearchIndex>,
+    migemo: State<'_, crate::migemo::Migemo>,
     query: String,
     kind: String,
     scope: Option<String>,
     limit: usize,
     regex: Option<bool>,
     case_sensitive: Option<bool>,
+    use_migemo: Option<bool>,
 ) -> Result<SearchResult, String> {
     let started = Instant::now();
-    let case_sensitive = case_sensitive.unwrap_or(false);
+    let building = state.building.load(Ordering::SeqCst);
+    let index = state.index.clone();
+    let mg = migemo.inner().clone();
+    let opts = QueryOpts {
+        query,
+        kind,
+        scope,
+        limit,
+        regex: regex.unwrap_or(false),
+        case_sensitive: case_sensitive.unwrap_or(false),
+        migemo: use_migemo.unwrap_or(false),
+    };
+    let (hits, total, indexed) = tauri::async_runtime::spawn_blocking(move || run_query(&index, &mg, opts)).await.map_err(|e| e.to_string())??;
+    Ok(SearchResult { hits, total, indexed, building, millis: started.elapsed().as_millis() as u64 })
+}
+
+impl SearchIndex {
+    pub fn query(&self, migemo: &crate::migemo::Migemo, opts: QueryOpts) -> Result<Vec<Hit>, String> {
+        run_query(&self.index, migemo, opts).map(|r| r.0)
+    }
+}
+
+fn run_query(index: &RwLock<Index>, migemo: &crate::migemo::Migemo, opts: QueryOpts) -> Result<(Vec<Hit>, usize, usize), String> {
+    let QueryOpts { query, kind, scope, limit, regex, case_sensitive, migemo: use_migemo } = opts;
     let (query, filters) = take_filters(&query)?;
     // Regex mode: one pattern matched against the name (or the full path if it mentions a separator).
-    let re = if regex.unwrap_or(false) && !query.trim().is_empty() {
+    let re = if regex && !query.trim().is_empty() {
         Some(crate::grep::build_regex(query.trim(), true, case_sensitive, false)?)
     } else {
         None
     };
     let path_re = query.contains(['/', '\\']);
     let q = if case_sensitive { nfc(&query) } else { nfc(&query.to_lowercase()) };
-    let index = state.index.clone();
-    let building = state.building.load(Ordering::SeqCst);
     let scope = scope.map(|s| nfc(&s));
-
-    let (hits, total, indexed) = tauri::async_runtime::spawn_blocking(move || {
-        let terms: Vec<&str> = q.split_whitespace().collect();
-        let idx = index.read().unwrap();
-        let indexed = idx.items.len();
-        if terms.is_empty() && re.is_none() && !filters.active() {
-            return (Vec::new(), 0, indexed);
-        }
-        // Folders inside the scope, decided once per folder rather than per item.
-        let in_scope: Option<Vec<bool>> = scope.as_ref().map(|sc| {
-            idx.dirs
-                .iter()
-                .map(|d| d.as_deref().is_some_and(|d| d == sc || (d.starts_with(sc.as_str()) && (sc.ends_with(['/', '\\']) || matches!(d.as_bytes().get(sc.len()), Some(b'/' | b'\\'))))))
-                .collect()
-        });
-        let first = terms.first().copied().unwrap_or("");
-        let mut found: Vec<(u8, usize, usize)> = idx
-            .items
-            .par_iter()
-            .enumerate()
-            .filter_map(|(i, it)| {
-                if (kind == "dir" && !it.is_dir) || (kind == "file" && it.is_dir) {
-                    return None;
-                }
-                if in_scope.as_ref().is_some_and(|s| !s[it.dir as usize]) {
-                    return None;
-                }
-                let name = idx.name(it);
-                if !filters.pass(it, name) {
-                    return None;
-                }
-                let plen = idx.dir(it).len() + 1 + name.len();
-                if let Some(re) = &re {
-                    let ok = if path_re { re.is_match(&idx.path(it)) } else { re.is_match(name) };
-                    return ok.then_some((2, plen, i));
-                }
-                let mut full: Option<String> = None;
-                for t in &terms {
-                    let hay: &str = if t.contains(['/', '\\']) { full.get_or_insert_with(|| idx.path(it)) } else { name };
-                    let ok = if case_sensitive { hay.contains(t) } else { contains_ci(hay, t) };
-                    if !ok {
-                        return None;
+    let terms: Vec<&str> = q.split_whitespace().collect();
+    // Migemo alternatives for romaji terms.
+    let alts: Vec<Option<regex::Regex>> = terms
+        .iter()
+        .map(|t| {
+            if !use_migemo || re.is_some() {
+                return None;
+            }
+            let p = migemo.pattern(t)?;
+            regex::RegexBuilder::new(&p).case_insensitive(true).build().ok()
+        })
+        .collect();
+    let idx = index.read().unwrap();
+    let indexed = idx.items.len();
+    if terms.is_empty() && re.is_none() && !filters.active() {
+        return Ok((Vec::new(), 0, indexed));
+    }
+    // Folders inside the scope, decided once per folder rather than per item.
+    let in_scope: Option<Vec<bool>> = scope.as_ref().map(|sc| {
+        idx.dirs
+            .iter()
+            .map(|d| d.as_deref().is_some_and(|d| d == sc || (d.starts_with(sc.as_str()) && (sc.ends_with(['/', '\\']) || matches!(d.as_bytes().get(sc.len()), Some(b'/' | b'\\'))))))
+            .collect()
+    });
+    let first = terms.first().copied().unwrap_or("");
+    let mut found: Vec<(u8, usize, usize)> = idx
+        .items
+        .par_iter()
+        .enumerate()
+        .filter_map(|(i, it)| {
+            if (kind == "dir" && !it.is_dir) || (kind == "file" && it.is_dir) {
+                return None;
+            }
+            if in_scope.as_ref().is_some_and(|s| !s[it.dir as usize]) {
+                return None;
+            }
+            let name = idx.name(it);
+            if !filters.pass(it, name) {
+                return None;
+            }
+            let plen = idx.dir(it).len() + 1 + name.len();
+            if let Some(re) = &re {
+                let ok = if path_re { re.is_match(&idx.path(it)) } else { re.is_match(name) };
+                return ok.then_some((2, plen, i));
+            }
+            let mut full: Option<String> = None;
+            let mut via_migemo = false;
+            for (t, alt) in terms.iter().zip(&alts) {
+                let hay: &str = if t.contains(['/', '\\']) { full.get_or_insert_with(|| idx.path(it)) } else { name };
+                let ok = if case_sensitive { hay.contains(t) } else { contains_ci(hay, t) };
+                if !ok {
+                    if alt.as_ref().is_some_and(|r| r.is_match(name)) {
+                        via_migemo = true;
+                        continue;
                     }
+                    return None;
                 }
-                // Exact name first, then names starting with the query, then the rest.
-                let rank = if name.eq_ignore_ascii_case(&q) {
-                    0
-                } else if name.len() >= first.len() && name.as_bytes()[..first.len()].eq_ignore_ascii_case(first.as_bytes()) {
-                    1
-                } else if first.starts_with('.') && name.len() >= first.len() && name.as_bytes()[name.len() - first.len()..].eq_ignore_ascii_case(first.as_bytes()) {
-                    // ".js" finds files ending in .js before "package.json".
-                    1
-                } else {
-                    2
-                };
-                Some((rank, plen, i))
-            })
-            .collect();
-        let total = found.len();
-        if found.len() > limit {
-            found.select_nth_unstable(limit);
-            found.truncate(limit);
-        }
-        found.sort_unstable();
-        let hits = found
-            .into_iter()
-            .map(|(_, _, i)| {
-                let it = &idx.items[i];
-                Hit {
-                    path: idx.path(it),
-                    name: idx.name(it).to_string(),
-                    parent: idx.dir(it).to_string(),
-                    is_dir: it.is_dir,
-                    size: it.size,
-                    modified: it.mtime as u64 * 1000,
-                }
-            })
-            .collect();
-        (hits, total, indexed)
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-
-    Ok(SearchResult { hits, total, indexed, building, millis: started.elapsed().as_millis() as u64 })
+            }
+            // Exact name first, then names starting with the query, then the rest.
+            let rank = if via_migemo {
+                2
+            } else if name.eq_ignore_ascii_case(&q) {
+                0
+            } else if name.len() >= first.len() && name.as_bytes()[..first.len()].eq_ignore_ascii_case(first.as_bytes()) {
+                1
+            } else if first.starts_with('.') && name.len() >= first.len() && name.as_bytes()[name.len() - first.len()..].eq_ignore_ascii_case(first.as_bytes()) {
+                // ".js" finds files ending in .js before "package.json".
+                1
+            } else {
+                2
+            };
+            Some((rank, plen, i))
+        })
+        .collect();
+    let total = found.len();
+    if found.len() > limit {
+        found.select_nth_unstable(limit);
+        found.truncate(limit);
+    }
+    found.sort_unstable();
+    let hits = found
+        .into_iter()
+        .map(|(_, _, i)| {
+            let it = &idx.items[i];
+            Hit {
+                path: idx.path(it),
+                name: idx.name(it).to_string(),
+                parent: idx.dir(it).to_string(),
+                is_dir: it.is_dir,
+                size: it.size,
+                modified: it.mtime as u64 * 1000,
+            }
+        })
+        .collect();
+    Ok((hits, total, indexed))
 }
 
 #[cfg(test)]

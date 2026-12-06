@@ -25,6 +25,14 @@ interface SavedSession {
   panes: { active: number; tabs: SavedTab[] }[];
 }
 
+function panesFrom(saved: SavedSession | null, home: string): Pane[] {
+  return Array.from({ length: PANE_COUNT }, (_, i) => {
+    const sp = saved?.panes?.[i];
+    const tabs = sp?.tabs?.length ? sp.tabs.map((t) => makeTab(t.path, t)) : [makeTab(home)];
+    return { id: uid(), tabs, active: Math.max(0, Math.min(sp?.active ?? 0, tabs.length - 1)) };
+  });
+}
+
 function makeTab(path: string, saved?: Partial<SavedTab>): Tab {
   const history = saved?.history?.length ? saved.history : [path];
   return {
@@ -84,6 +92,8 @@ interface State {
   drag: { x: number; y: number; label: string; copy: boolean; ok: boolean } | null;
 
   init(): Promise<void>;
+  /** Replace all panes and tabs with a saved arrangement (workspaces). */
+  loadSession(saved: unknown): void;
   tab(paneIdx?: number): Tab;
   findTab(id: string): Tab | undefined;
   paneOf(id: string): number;
@@ -144,11 +154,7 @@ export const useStore = create<State>((set, get) => ({
     const saved = settings.startup === "restore" ? (parse(rawSession) as SavedSession | null) : null;
     applyAppearance(settings);
 
-    const panes: Pane[] = Array.from({ length: PANE_COUNT }, (_, i) => {
-      const sp = saved?.panes?.[i];
-      const tabs = sp?.tabs?.length ? sp.tabs.map((t) => makeTab(t.path, t)) : [makeTab(home)];
-      return { id: uid(), tabs, active: Math.max(0, Math.min(sp?.active ?? 0, tabs.length - 1)) };
-    });
+    const panes = panesFrom(saved, home);
     set({
       home,
       places,
@@ -167,6 +173,13 @@ export const useStore = create<State>((set, get) => ({
     configureSearch(settings);
     applyHotkey(settings);
     void api.discoverServers().then((d) => set({ discovered: d.map((s) => ({ name: s.name, url: s.url })) }));
+  },
+
+  loadSession(raw) {
+    const saved = raw as SavedSession;
+    const s = get();
+    s.panes.forEach((p) => p.tabs.forEach((t) => void api.unwatchDir(t.id)));
+    set({ panes: panesFrom(saved, s.home), layout: saved.layout ?? s.layout, activePane: Math.min(saved.activePane ?? 0, PANE_COUNT - 1) });
   },
 
   tab(paneIdx) {
@@ -442,6 +455,7 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
         path: listing.path,
         listing: t.dirSizes && listing.path === t.path ? withSizes(listing, t.dirSizes) : listing,
         dirSizes: listing.path === t.path ? t.dirSizes : undefined,
+        compare: listing.path === t.path ? t.compare : undefined,
         loading: false,
         error: null,
         offline: false,
@@ -470,7 +484,7 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
     });
     if (wasOffline) toast({ kind: "success", text: `再接続しました: ${listing.path}` });
     // (Re)start watching: needed for a new folder and after a connection came back.
-    if (!opts.keep || wasOffline) {
+    if ((!opts.keep || wasOffline) && !listing.path.startsWith("folio://")) {
       const watched = await api.watchDir(tabId, listing.path);
       patchTab(tabId, { polled: !watched });
     }
@@ -513,6 +527,8 @@ export async function flushAll() {
   saveSession();
   await Promise.all(Object.keys(pending).map(flush));
 }
+
+export const sessionOfState = (s: State): SavedSession => sessionOf(s);
 
 function sessionOf(s: State): SavedSession {
   return {

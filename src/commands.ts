@@ -5,6 +5,7 @@ import { useStore } from "./store";
 import type { Layout } from "./types";
 import { checkForUpdate } from "./updater";
 import { undoLast } from "./undo";
+import * as O from "./organize";
 
 const S = () => useStore.getState();
 
@@ -57,6 +58,20 @@ export const COMMANDS: Command[] = [
   { id: "paste", category: "ファイル操作", title: "貼り付け", keys: ["p p", "mod+v"], run: () => void A.paste() },
   { id: "f5", category: "ファイル操作", title: "反対側のペインへコピー", keys: ["f5"], run: () => void A.transferToOther(false) },
   { id: "f6", category: "ファイル操作", title: "反対側のペインへ移動", keys: ["f6"], run: () => void A.transferToOther(true) },
+  { id: "compare", category: "ペイン", title: "反対側のペインと比較", keys: ["c c"], run: () => O.compare() },
+  { id: "compare-sync", category: "ペイン", title: "新しいもの・こちらにだけあるものを反対側へ同期", keys: ["c y"], run: () => void O.syncToOther() },
+  { id: "compare-mark", category: "ペイン", title: "比較で違うものをマーク", keys: ["c m"], run: () => O.markDifferences() },
+  { id: "compare-clear", category: "ペイン", title: "比較の表示を消す", keys: ["c x"], run: () => O.clearCompare() },
+  { id: "view-grid", category: "表示", title: "一覧 / サムネイル表示を切り替え", keys: ["v"], run: () => A.toggleGrid() },
+  { id: "workspace-save", category: "ワークスペース", title: "ワークスペースとして保存…", keys: ["w s"], run: () => O.saveWorkspace() },
+  { id: "workspace-open", category: "ワークスペース", title: "ワークスペースを開く…", keys: ["w o"], run: () => S().set({ paletteOpen: true }) },
+  ...[0, 1, 2, 3, 4, 5, 6].map((n) => ({
+    id: `tag-${n + 1}`,
+    category: "タグ",
+    title: `タグ ${n + 1} を付ける / 外す`,
+    keys: [`alt+${n + 1}`],
+    run: O.toggleTagN(n),
+  })),
   { id: "undo", category: "ファイル操作", title: "元に戻す", keys: ["mod+z", "u"], run: () => void undoLast() },
   { id: "batch-rename", category: "ファイル操作", title: "一括リネーム…", keys: ["mod+shift+r", "shift+r"], run: () => A.openBatchRename() },
   { id: "dir-size", category: "ファイル操作", title: "フォルダのサイズを計算", keys: ["c s"], run: () => void A.computeDirSizes() },

@@ -13,6 +13,7 @@ import { SearchView } from "./components/Search";
 import { SettingsView } from "./components/Settings";
 import { onKeyDown, onMenu } from "./keys";
 import { installGestures } from "./gestures";
+import { setupMigemo } from "./organize";
 import { applyAppearance } from "./settings";
 import { flushAll, onFolderChanged, paneCount, setWindowShown, useStore, windowShown } from "./store";
 import { autoUpdate } from "./updater";
@@ -23,6 +24,8 @@ export default function App() {
   const layout = useStore((s) => s.layout);
   const showSidebar = useStore((s) => s.settings.showSidebar);
   const showPreview = useStore((s) => s.settings.showPreview);
+  const migemo = useStore((s) => s.settings.migemo);
+  useEffect(() => setupMigemo(), [migemo]);
 
   useEffect(() => {
     void useStore
