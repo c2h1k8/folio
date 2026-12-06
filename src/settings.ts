@@ -18,6 +18,10 @@ export const DEFAULT_SETTINGS: Settings = {
   favorites: [],
   servers: [],
   remotes: {},
+  resident: true,
+  quickHotkey: navigator.userAgent.includes("Mac") ? "alt+space" : "mod+shift+space",
+  editorCommand: "",
+  grepInclude: "",
   searchEnabled: true,
   searchRoots: [],
   searchExcludes: ["node_modules", ".git", "Caches", ".Trash", "$RECYCLE.BIN", "System Volume Information", "AppData"],
@@ -43,3 +47,17 @@ function hexA(hex: string, a: number) {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 }
+
+export const EDITOR_PRESETS: { label: string; cmd: string }[] = navigator.userAgent.includes("Mac")
+  ? [
+      { label: "既定のアプリ", cmd: "" },
+      { label: "VS Code", cmd: "code -g {path}:{line}" },
+      { label: "CotEditor", cmd: "/Applications/CotEditor.app/Contents/SharedSupport/bin/cot -l {line} {path}" },
+      { label: "Sublime Text", cmd: "/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl {path}:{line}" },
+    ]
+  : [
+      { label: "既定のアプリ", cmd: "" },
+      { label: "サクラエディタ", cmd: '"C:\\Program Files (x86)\\sakura\\sakura.exe" -Y={line} {path}' },
+      { label: "VS Code", cmd: "code -g {path}:{line}" },
+      { label: "秀丸エディタ", cmd: '"C:\\Program Files\\Hidemaru\\Hidemaru.exe" /j{line} {path}' },
+    ];

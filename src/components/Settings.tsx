@@ -1,11 +1,12 @@
 import { getVersion } from "@tauri-apps/api/app";
+import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { useEffect, useMemo, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
 import { bindingsOf, chordOf, COMMAND_BY_ID, COMMANDS, formatBinding } from "../commands";
 import { commandFor } from "../keys";
 import { composing, isMac } from "../platform";
-import { ACCENTS } from "../settings";
+import { ACCENTS, EDITOR_PRESETS } from "../settings";
 import { useStore } from "../store";
 import type { Settings as SettingsT } from "../types";
 import { checkForUpdate } from "../updater";
@@ -14,6 +15,7 @@ const SECTIONS = [
   { id: "general", label: "一般" },
   { id: "appearance", label: "外観" },
   { id: "keys", label: "キーボード" },
+  { id: "resident", label: "常駐・クイック検索" },
   { id: "search", label: "検索" },
   { id: "favorites", label: "お気に入り" },
   { id: "network", label: "ネットワーク" },
@@ -51,6 +53,7 @@ export function SettingsView() {
           {section === "general" && <General />}
           {section === "appearance" && <Appearance />}
           {section === "keys" && <Keys recording={recording} setRecording={setRecording} />}
+          {section === "resident" && <Resident />}
           {section === "search" && <SearchSettings />}
           {section === "favorites" && <Favorites />}
           {section === "network" && <Network />}
@@ -312,6 +315,68 @@ function Keys({ recording, setRecording }: { recording: string | null; setRecord
   );
 }
 
+function HotkeyField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [recording, setRecording] = useState(false);
+  useEffect(() => {
+    if (!recording) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (composing(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") return setRecording(false);
+      const c = chordOf(e);
+      // A global shortcut needs a modifier, or it would swallow ordinary typing everywhere.
+      if (!c || !c.includes("+")) return;
+      onChange(c);
+      setRecording(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [recording, onChange]);
+  return (
+    <span className="hotkey">
+      {recording ? <span className="key-recording">修飾キーと一緒に押してください…</span> : value ? <kbd className="big">{formatBinding(value)}</kbd> : <span className="set-desc">なし</span>}
+      <button className="btn small" onClick={() => setRecording(!recording)}>{recording ? "キャンセル" : "変更"}</button>
+      {value && !recording && <button className="btn small ghost" onClick={() => onChange("")}>なし</button>}
+    </span>
+  );
+}
+
+function Resident() {
+  const [s, set] = useSettings();
+  const [autostart, setAutostart] = useState(false);
+  useEffect(() => {
+    void autostartIsOn().then(setAutostart).catch(() => {});
+  }, []);
+  const toggleAutostart = async (v: boolean) => {
+    try {
+      await (v ? autostartOn() : autostartOff());
+      setAutostart(v);
+    } catch (e) {
+      useStore.getState().toast({ kind: "error", text: String(e) });
+    }
+  };
+  const dev = import.meta.env.DEV;
+  return (
+    <>
+      <h2>常駐・クイック検索</h2>
+      <p className="set-note">
+        Folio を{isMac ? "メニューバー" : "タスクトレイ"}に常駐させると、どのアプリを使っていてもショートカット一つで検索窓を呼び出せます。
+        検索インデックスも作られたままなので、すぐに結果が出ます。
+      </p>
+      <Row label="クイック検索のショートカット" desc={dev ? "開発版では登録しません（インストール版と重ならないように）" : "どのアプリからでも検索窓を開きます"}>
+        <HotkeyField value={s.quickHotkey} onChange={(v) => set({ quickHotkey: v })} />
+      </Row>
+      <Row label="ウインドウを閉じても常駐する" desc={`閉じても${isMac ? "メニューバー" : "タスクトレイ"}に残ります。完全に終了するには${isMac ? " ⌘Q か" : ""}アイコンのメニューから「終了」`}>
+        <Toggle value={s.resident} onChange={(v) => set({ resident: v })} />
+      </Row>
+      <Row label="ログイン時に起動" desc={dev ? "開発版では設定できません" : "ウインドウは開かずに裏で起動し、検索の準備をしておきます"}>
+        <Toggle value={autostart} onChange={(v) => !dev && void toggleAutostart(v)} />
+      </Row>
+    </>
+  );
+}
+
 function SearchSettings() {
   const [s, set] = useSettings();
   const [status, setStatus] = useState<{ indexed: number; building: boolean; roots: string[] } | null>(null);
@@ -372,6 +437,28 @@ function SearchSettings() {
           onChange={(e) => setExcludes(e.target.value)}
           onBlur={() => set({ searchExcludes: excludes.split(",").map((x) => x.trim()).filter(Boolean) })}
         />
+      </div>
+      <h2 className="sub">Grep（ファイルの内容の検索）</h2>
+      <div className="set-row column">
+        <div className="set-label">
+          <div>結果を開くエディタ</div>
+          <div className="set-desc">Enter で該当行を開きます。コマンドの {"{path}"} がファイル、{"{line}"} が行番号に置き換わります</div>
+        </div>
+        <div className="presets">
+          {EDITOR_PRESETS.map((p) => (
+            <button key={p.label} className={`btn small${s.editorCommand === p.cmd ? " primary" : ""}`} onClick={() => set({ editorCommand: p.cmd })}>
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <input className="text-input" value={s.editorCommand} placeholder="既定のアプリで開く" spellCheck={false} onChange={(e) => set({ editorCommand: e.target.value })} />
+      </div>
+      <div className="set-row column">
+        <div className="set-label">
+          <div>既定のファイル指定</div>
+          <div className="set-desc">例: *.txt;*.md;*.c;*.h （空ならすべてのファイル）</div>
+        </div>
+        <input className="text-input" value={s.grepInclude} spellCheck={false} onChange={(e) => set({ grepInclude: e.target.value })} />
       </div>
     </>
   );

@@ -1,0 +1,468 @@
+import { listen } from "@tauri-apps/api/event";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, type GrepDone, type GrepHit, type SearchHit, type SearchResult } from "../api";
+import { formatBinding } from "../commands";
+import { composing, isMac, mod } from "../platform";
+import type { Settings } from "../types";
+import { formatDate, formatSize } from "../view";
+import { FileIcon } from "./Icon";
+
+const LIMIT = 500;
+
+export interface PanelActions {
+  /** Show the item in Folio (folder opened, file selected). */
+  reveal: (path: string, isDir: boolean) => void;
+  /** Open with its app. */
+  open: (path: string) => void;
+  close: () => void;
+}
+
+interface Props {
+  settings: Settings;
+  actions: PanelActions;
+  /** Folder Grep starts in, and the "only under this folder" scope for name search. */
+  folder: string;
+  /** Bumped by the host to focus and select the input (quick window shown again). */
+  focusKey?: number;
+  quick?: boolean;
+}
+
+/** Search by name (instant, from the index) or inside files (Grep), shared by the main window and the quick window. */
+export function SearchPanel(props: Props) {
+  const [tab, setTab] = useState<"name" | "grep">("name");
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (mod(e) && (e.key === "1" || e.key === "2")) {
+        e.preventDefault();
+        setTab(e.key === "1" ? "name" : "grep");
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  return (
+    <div className={`search${props.quick ? " quick" : ""}`} onMouseDown={(e) => e.stopPropagation()}>
+      <div className="search-tabs" data-tauri-drag-region>
+        <button className={tab === "name" ? "on" : ""} onClick={() => setTab("name")}>
+          名前で検索 <kbd>{formatBinding("mod+1")}</kbd>
+        </button>
+        <button className={tab === "grep" ? "on" : ""} onClick={() => setTab("grep")}>
+          ファイルの内容（Grep） <kbd>{formatBinding("mod+2")}</kbd>
+        </button>
+      </div>
+      {tab === "name" ? <NameSearch {...props} /> : <GrepSearch {...props} />}
+    </div>
+  );
+}
+
+function Toggle({ on, label, title, onClick }: { on: boolean; label: string; title: string; onClick: () => void }) {
+  return (
+    <button className={`opt${on ? " on" : ""}`} title={title} onClick={onClick} tabIndex={-1}>
+      {label}
+    </button>
+  );
+}
+
+/* ---------- name search ---------- */
+
+function Highlight({ name, query, regex, caseSensitive }: { name: string; query: string; regex: boolean; caseSensitive: boolean }) {
+  const ranges = useMemo(() => {
+    const out: [number, number][] = [];
+    try {
+      if (regex) {
+        const re = new RegExp(query, caseSensitive ? "gu" : "giu");
+        for (const m of name.matchAll(re)) if (m[0]) out.push([m.index!, m.index! + m[0].length]);
+      } else {
+        const hay = caseSensitive ? name : name.toLowerCase();
+        for (const raw of query.split(/\s+/).filter((t) => t && !/[\\/]/.test(t))) {
+          const t = caseSensitive ? raw : raw.toLowerCase();
+          for (let i = hay.indexOf(t); i >= 0; i = hay.indexOf(t, i + 1)) out.push([i, i + t.length]);
+        }
+      }
+    } catch {
+      /* JS and Rust regex syntax differ slightly: no highlight then */
+    }
+    return out;
+  }, [name, query, regex, caseSensitive]);
+  if (!ranges.length) return <>{name}</>;
+  const mark = new Array(name.length).fill(false);
+  ranges.forEach(([a, b]) => mark.fill(true, a, b));
+  const parts: [string, boolean][] = [];
+  for (let i = 0; i < name.length; i++) {
+    if (parts.length && parts[parts.length - 1][1] === mark[i]) parts[parts.length - 1][0] += name[i];
+    else parts.push([name[i], mark[i]]);
+  }
+  return <>{parts.map(([t, m], i) => (m ? <mark key={i}>{t}</mark> : <span key={i}>{t}</span>))}</>;
+}
+
+function NameSearch({ settings, actions, folder, focusKey }: Props) {
+  const [q, setQ] = useState("");
+  const [kind, setKind] = useState<"all" | "dir" | "file">("all");
+  const [here, setHere] = useState(false);
+  const [regex, setRegex] = useState(false);
+  const [caseSensitive, setCase] = useState(false);
+  const [res, setRes] = useState<SearchResult | null>(null);
+  const [err, setErr] = useState("");
+  const [sel, setSel] = useState(0);
+  const [status, setStatus] = useState<{ indexed: number; building: boolean } | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const seq = useRef(0);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [focusKey]);
+
+  useEffect(() => {
+    const tick = () => void api.searchStatus().then(setStatus);
+    tick();
+    const t = setInterval(tick, 800);
+    return () => clearInterval(t);
+  }, []);
+
+  const scope = here ? folder : null;
+  useEffect(() => {
+    const id = ++seq.current;
+    const run = () =>
+      api
+        .searchQuery(q, kind, scope, LIMIT, regex, caseSensitive)
+        .then((r) => {
+          if (id !== seq.current) return;
+          setRes(r);
+          setErr("");
+          setSel(0);
+        })
+        .catch((e) => id === seq.current && setErr(String(e)));
+    void run();
+    const t = status?.building ? setInterval(run, 1500) : undefined;
+    return () => clearInterval(t);
+  }, [q, kind, scope, regex, caseSensitive, status?.building]);
+
+  const hits = res?.hits ?? [];
+  const virt = useVirtualizer({ count: hits.length, getScrollElement: () => listRef.current, estimateSize: () => 44, overscan: 10 });
+  useEffect(() => {
+    if (hits.length) virt.scrollToIndex(sel, { align: "auto" });
+  }, [sel, hits.length, virt]);
+
+  const choose = (h: SearchHit | undefined, how: "show" | "open") => {
+    if (!h) return;
+    if (how === "open") actions.open(h.path);
+    else actions.reveal(h.path, h.isDir);
+  };
+
+  const indexed = status?.indexed ?? res?.indexed ?? 0;
+  return (
+    <>
+      <div className="search-top">
+        <SearchIcon />
+        <input
+          ref={inputRef}
+          autoFocus
+          value={q}
+          spellCheck={false}
+          placeholder={regex ? "正規表現（例: ^IMG_\\d+\\.jpe?g$）" : "ファイル名・フォルダ名（スペース区切りで AND、/ を含むとパスで検索）"}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (composing(e)) return;
+            const down = e.key === "ArrowDown" || (e.ctrlKey && e.key === "n");
+            const up = e.key === "ArrowUp" || (e.ctrlKey && e.key === "p");
+            if (down) { e.preventDefault(); setSel((x) => Math.min(x + 1, hits.length - 1)); }
+            else if (up) { e.preventDefault(); setSel((x) => Math.max(x - 1, 0)); }
+            else if (e.key === "Enter") choose(hits[sel], mod(e) ? "open" : "show");
+            else if (e.key === "Escape") actions.close();
+            else if (e.altKey && e.code === "KeyR") { e.preventDefault(); setRegex((v) => !v); }
+            else if (e.altKey && e.code === "KeyC") { e.preventDefault(); setCase((v) => !v); }
+          }}
+        />
+        <Toggle on={caseSensitive} label="Aa" title={`大文字と小文字を区別 (${formatBinding("alt+c")})`} onClick={() => setCase((v) => !v)} />
+        <Toggle on={regex} label=".*" title={`正規表現 (${formatBinding("alt+r")})`} onClick={() => setRegex((v) => !v)} />
+      </div>
+      <div className="search-bar">
+        <div className="segments small">
+          {([["all", "すべて"], ["dir", "フォルダ"], ["file", "ファイル"]] as const).map(([k, l]) => (
+            <button key={k} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>{l}</button>
+          ))}
+        </div>
+        <label className="check small" title={folder}>
+          <input type="checkbox" checked={here} onChange={(e) => setHere(e.target.checked)} />
+          今のフォルダ以下だけ
+        </label>
+        <span className="search-stat">
+          {err ? <span className="err">{err}</span>
+            : !settings.searchEnabled ? "検索インデックスがオフです（設定 → 検索）"
+            : status?.building ? <><span className="spin" /> インデックス作成中… {indexed.toLocaleString()} 件</>
+            : <>{indexed.toLocaleString()} 件から{res && q.trim() ? ` ${res.total.toLocaleString()} 件 · ${res.millis}ms` : "検索"}</>}
+        </span>
+      </div>
+      <div className="search-list" ref={listRef}>
+        {q.trim() && !err && hits.length === 0 && <div className="palette-empty">見つかりませんでした</div>}
+        {!q.trim() && (
+          <div className="search-help">
+            <div><kbd>Enter</kbd> Folio で表示 <kbd>{formatBinding("mod+enter")}</kbd> アプリで開く <kbd>{formatBinding("alt+r")}</kbd> 正規表現 <kbd>{formatBinding("alt+c")}</kbd> 大文字小文字</div>
+            <div className="set-desc">対象フォルダや除外は 設定 → 検索 で変更できます</div>
+          </div>
+        )}
+        <div style={{ height: virt.getTotalSize(), position: "relative" }}>
+          {virt.getVirtualItems().map((v) => {
+            const h = hits[v.index];
+            const entry = { name: h.name, path: h.path, isDir: h.isDir, isSymlink: false, hidden: false, size: h.size, modified: h.modified, ext: h.isDir ? "" : (h.name.split(".").pop() ?? "").toLowerCase() };
+            return (
+              <div
+                key={h.path}
+                className={`search-item${v.index === sel ? " on" : ""}`}
+                style={{ transform: `translateY(${v.start}px)`, height: 44 }}
+                onMouseMove={() => setSel(v.index)}
+                onClick={() => choose(h, "show")}
+                onDoubleClick={() => choose(h, "open")}
+              >
+                <FileIcon entry={entry} />
+                <div className="search-main">
+                  <div className="search-name"><Highlight name={h.name} query={q} regex={regex} caseSensitive={caseSensitive} /></div>
+                  <div className="search-path">{h.parent}</div>
+                </div>
+                <div className="search-meta">
+                  <span>{h.isDir ? "フォルダ" : formatSize(h.size)}</span>
+                  <span>{formatDate(h.modified, settings.dateFormat)}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        {res && res.total > LIMIT && <div className="search-more">上位 {LIMIT} 件を表示中。語を足して絞り込めます</div>}
+      </div>
+    </>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden>
+      <circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M10.5 10.5l3.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/* ---------- Grep (search inside files) ---------- */
+
+type Row = { kind: "file"; path: string; count: number; encoding: string } | { kind: "hit"; hit: GrepHit };
+
+let grepSeq = 0;
+
+function GrepSearch({ settings, actions, folder, focusKey }: Props) {
+  const [pattern, setPattern] = useState("");
+  const [include, setInclude] = useState(settings.grepInclude);
+  const [root, setRoot] = useState(folder);
+  const [regex, setRegex] = useState(false);
+  const [caseSensitive, setCase] = useState(false);
+  const [word, setWord] = useState(false);
+  const [subdirs, setSubdirs] = useState(true);
+  const [hits, setHits] = useState<GrepHit[]>([]);
+  const [running, setRunning] = useState(false);
+  const [done, setDone] = useState<GrepDone | null>(null);
+  const [err, setErr] = useState("");
+  const [sel, setSel] = useState(0);
+  const runId = useRef(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => setRoot(folder), [folder]);
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [focusKey]);
+
+  useEffect(() => {
+    const a = listen<{ id: number; hits: GrepHit[] }>("grep-hits", (e) => {
+      if (e.payload.id === runId.current) setHits((h) => h.concat(e.payload.hits));
+    });
+    const b = listen<GrepDone>("grep-done", (e) => {
+      if (e.payload.id !== runId.current) return;
+      setDone(e.payload);
+      setRunning(false);
+    });
+    return () => {
+      void a.then((f) => f());
+      void b.then((f) => f());
+      void api.grepCancel();
+    };
+  }, []);
+
+  // Group lines under their file, files in path order.
+  const rows = useMemo<Row[]>(() => {
+    const byFile = new Map<string, GrepHit[]>();
+    for (const h of hits) byFile.set(h.path, [...(byFile.get(h.path) ?? []), h]);
+    const out: Row[] = [];
+    for (const path of [...byFile.keys()].sort()) {
+      const list = byFile.get(path)!.sort((a, b) => a.line - b.line);
+      out.push({ kind: "file", path, count: list.length, encoding: list[0].encoding });
+      for (const hit of list) out.push({ kind: "hit", hit });
+    }
+    return out;
+  }, [hits]);
+
+  // Keep the selection on a result line (not a file header) as results stream in.
+  useEffect(() => {
+    if (rows[sel]?.kind === "file") {
+      const i = rows.findIndex((r, j) => j >= sel && r.kind === "hit");
+      if (i >= 0) setSel(i);
+    }
+  }, [rows, sel]);
+
+  const virt = useVirtualizer({ count: rows.length, getScrollElement: () => listRef.current, estimateSize: () => 26, overscan: 20 });
+  useEffect(() => {
+    if (rows.length) virt.scrollToIndex(sel, { align: "auto" });
+  }, [sel, rows.length, virt]);
+
+  const start = async () => {
+    if (!pattern) return;
+    const id = ++grepSeq;
+    runId.current = id;
+    setHits([]);
+    setDone(null);
+    setErr("");
+    setSel(0);
+    setRunning(true);
+    try {
+      await api.grepStart(id, {
+        pattern, regex, caseSensitive, wholeWord: word, root, include, subdirs,
+        hidden: settings.searchHidden, excludes: settings.searchExcludes,
+      });
+    } catch (e) {
+      setErr(String(e));
+      setRunning(false);
+    }
+  };
+
+  const stop = () => {
+    void api.grepCancel();
+    setRunning(false);
+  };
+
+  const move = (d: number) => {
+    // Skip file header rows.
+    let i = sel;
+    do i += d; while (i >= 0 && i < rows.length && rows[i].kind !== "hit");
+    if (i >= 0 && i < rows.length) setSel(i);
+  };
+
+  const openHit = (r: Row | undefined, how: "edit" | "show" | "open") => {
+    if (!r) return;
+    const path = r.kind === "file" ? r.path : r.hit.path;
+    if (how === "show") return actions.reveal(path, false);
+    if (how === "edit" && settings.editorCommand && r.kind === "hit") {
+      void api.openInEditor(settings.editorCommand, path, r.hit.line).catch((e) => setErr(String(e)));
+      actions.close();
+      return;
+    }
+    actions.open(path);
+  };
+
+  const keys = (e: React.KeyboardEvent) => {
+    if (composing(e)) return;
+    if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) { e.preventDefault(); move(1); }
+    else if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) { e.preventDefault(); move(-1); }
+    else if (e.key === "Enter") {
+      e.preventDefault();
+      // Enter in the pattern field starts the search; on results it opens the line.
+      if (e.currentTarget === inputRef.current && (!hits.length || !done)) void start();
+      else if (e.shiftKey) openHit(rows[sel], "show");
+      else openHit(rows[sel], mod(e) ? "open" : "edit");
+    }
+    else if (e.key === "Escape") running ? stop() : actions.close();
+    else if (e.altKey && e.code === "KeyR") { e.preventDefault(); setRegex((v) => !v); }
+    else if (e.altKey && e.code === "KeyC") { e.preventDefault(); setCase((v) => !v); }
+    else if (e.altKey && e.code === "KeyW") { e.preventDefault(); setWord((v) => !v); }
+  };
+
+  const rel = (p: string) => (p.startsWith(root) ? p.slice(root.length).replace(/^[\\/]/, "") : p);
+
+  return (
+    <>
+      <div className="search-top">
+        <SearchIcon />
+        <input
+          ref={inputRef}
+          autoFocus
+          value={pattern}
+          spellCheck={false}
+          placeholder={regex ? "正規表現（例: TODO|FIXME 、 ^\\s*def \\w+）" : "検索する文字列"}
+          onChange={(e) => { setPattern(e.target.value); setDone(null); }}
+          onKeyDown={keys}
+        />
+        <Toggle on={caseSensitive} label="Aa" title={`大文字と小文字を区別 (${formatBinding("alt+c")})`} onClick={() => setCase((v) => !v)} />
+        <Toggle on={word} label="ab" title={`単語単位 (${formatBinding("alt+w")})`} onClick={() => setWord((v) => !v)} />
+        <Toggle on={regex} label=".*" title={`正規表現 (${formatBinding("alt+r")})`} onClick={() => setRegex((v) => !v)} />
+        {running ? (
+          <button className="btn small" onClick={stop}>中止</button>
+        ) : (
+          <button className="btn small primary" onClick={() => void start()} disabled={!pattern}>検索</button>
+        )}
+      </div>
+      <div className="grep-opts">
+        <label>
+          <span>ファイル</span>
+          <input className="text-input small" value={include} placeholder="*.txt;*.md（空 = すべて）" spellCheck={false} onChange={(e) => setInclude(e.target.value)} onKeyDown={keys} />
+        </label>
+        <label className="grep-folder">
+          <span>フォルダ</span>
+          <input className="text-input small" value={root} spellCheck={false} onChange={(e) => setRoot(e.target.value)} onKeyDown={keys} />
+        </label>
+        <label className="check small">
+          <input type="checkbox" checked={subdirs} onChange={(e) => setSubdirs(e.target.checked)} />
+          サブフォルダも
+        </label>
+      </div>
+      <div className="search-bar">
+        <span className="search-stat left">
+          {err ? <span className="err">{err}</span>
+            : running ? <><span className="spin" /> 検索中… {hits.length.toLocaleString()} 件</>
+            : done ? <>{done.files.toLocaleString()} ファイル中 {done.matchedFiles.toLocaleString()} ファイル · {done.hits.toLocaleString()} 件 · {(done.millis / 1000).toFixed(2)}秒{done.truncated && "（上限 20,000 件で打ち切り）"}</>
+            : <>Enter で検索。文字コード（UTF-8 / Shift_JIS / EUC-JP / UTF-16）は自動判別します</>}
+        </span>
+        <span className="search-stat">
+          <kbd>Enter</kbd> {settings.editorCommand ? "エディタで行を開く" : "開く"} <kbd>⇧Enter</kbd> Folio で表示
+        </span>
+      </div>
+      <div className="search-list grep" ref={listRef}>
+        {done && !hits.length && <div className="palette-empty">見つかりませんでした</div>}
+        <div style={{ height: virt.getTotalSize(), position: "relative" }}>
+          {virt.getVirtualItems().map((v) => {
+            const r = rows[v.index];
+            const style = { transform: `translateY(${v.start}px)`, height: 26 };
+            if (r.kind === "file")
+              return (
+                <div key={`f:${r.path}`} className="grep-file" style={style} title={r.path} onDoubleClick={() => openHit(r, "show")}>
+                  <span className="grep-file-name">{rel(r.path)}</span>
+                  <span className="grep-count">{r.count}</span>
+                  {r.encoding !== "UTF-8" && <span className="grep-enc">{r.encoding}</span>}
+                </div>
+              );
+            return (
+              <div
+                key={`h:${r.hit.path}:${r.hit.line}`}
+                className={`grep-hit${v.index === sel ? " on" : ""}`}
+                style={style}
+                onMouseMove={() => setSel(v.index)}
+                onClick={() => setSel(v.index)}
+                onDoubleClick={() => openHit(r, "edit")}
+              >
+                <span className="grep-line">{r.hit.line}</span>
+                <span className="grep-text">
+                  {r.hit.parts.map(([t, m], i) => (m ? <mark key={i}>{t}</mark> : <span key={i}>{t}</span>))}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {!settings.editorCommand && done && hits.length > 0 && (
+        <div className="grep-tip">
+          ヒント: 設定 → 検索 で{isMac ? " VS Code など" : "サクラエディタなど"}を選ぶと、Enter でその行を直接開けます
+        </div>
+      )}
+    </>
+  );
+}

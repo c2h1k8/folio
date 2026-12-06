@@ -14,11 +14,7 @@ pub fn deliver(app: &AppHandle, paths: Vec<String>) {
     if paths.is_empty() {
         return;
     }
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+    crate::resident::show_main_window(app);
     app.state::<PendingOpens>().0.lock().unwrap().extend(paths.clone());
     let _ = app.emit("open-paths", ());
 }

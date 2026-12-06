@@ -1,8 +1,10 @@
 mod default_app;
 mod fs_ops;
+mod grep;
 mod menu;
 mod network;
 mod persist;
+mod resident;
 mod search;
 mod watcher;
 
@@ -14,14 +16,35 @@ pub fn run() {
             default_app::deliver(app, args.into_iter().skip(1).collect());
         }))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--background"]),
+        ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         // Remembers window size and position between launches.
-        .plugin(tauri_plugin_window_state::Builder::new().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::new()
+                // Visibility is decided at start-up (hidden when launched at login).
+                .with_state_flags(tauri_plugin_window_state::StateFlags::all() - tauri_plugin_window_state::StateFlags::VISIBLE)
+                .with_denylist(&["quick"])
+                .build(),
+        )
         .manage(watcher::Watchers::default())
         .manage(search::SearchIndex::default())
         .manage(default_app::PendingOpens::default())
+        .manage(resident::Hotkey::default())
+        .manage(grep::GrepState::default())
         .setup(|app| {
+            resident::build_tray(app.handle())?;
+            // Launched at login: stay in the menu bar / tray until asked for.
+            if std::env::args().any(|a| a == "--background") {
+                #[cfg(target_os = "macos")]
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            } else {
+                resident::show_main_window(app.handle());
+            }
             // Folders / files given on the command line.
             default_app::deliver(app.handle(), std::env::args().skip(1).collect());
             #[cfg(target_os = "macos")]
@@ -57,6 +80,14 @@ pub fn run() {
             search::search_status,
             search::search_query,
             default_app::take_pending_opens,
+            resident::show_main,
+            resident::hide_main,
+            resident::hide_quick,
+            resident::open_in_main,
+            resident::set_quick_hotkey,
+            grep::grep_start,
+            grep::grep_cancel,
+            grep::open_in_editor,
             default_app::is_default_filer,
             default_app::set_default_filer,
             watcher::watch_dir,
@@ -65,6 +96,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Folio")
         .run(|_app, _event| {
+            // Clicking the Dock icon while the window is hidden brings it back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows: false, .. } = _event {
+                resident::show_main_window(_app);
+            }
             // macOS: folders / files sent by Finder, "Show in Finder" in other apps, `open -a Folio`.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = _event {

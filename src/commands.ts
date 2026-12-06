@@ -170,3 +170,4 @@ export function formatBinding(binding: string): string {
     })
     .join(" ");
 }
+

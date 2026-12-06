@@ -29,10 +29,47 @@ export interface SearchStatus {
   roots: string[];
 }
 
+export interface GrepHit {
+  path: string;
+  line: number;
+  column: number;
+  parts: [string, boolean][];
+  encoding: string;
+}
+export interface GrepDone {
+  id: number;
+  files: number;
+  matchedFiles: number;
+  hits: number;
+  millis: number;
+  truncated: boolean;
+  cancelled: boolean;
+}
+export interface GrepOpts {
+  pattern: string;
+  regex: boolean;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  root: string;
+  include: string;
+  subdirs: boolean;
+  hidden: boolean;
+  excludes: string[];
+}
+
 export const api = {
+  grepStart: (id: number, opts: GrepOpts) => invoke<void>("grep_start", { id, opts }),
+  grepCancel: () => invoke<void>("grep_cancel"),
+  openInEditor: (template: string, path: string, line: number) => invoke<void>("open_in_editor", { template, path, line }),
+  showMain: () => invoke<void>("show_main"),
+  hideMain: () => invoke<void>("hide_main"),
+  hideQuick: () => invoke<void>("hide_quick"),
+  openInMain: (paths: string[]) => invoke<void>("open_in_main", { paths }),
+  setQuickHotkey: (accel: string) => invoke<void>("set_quick_hotkey", { accel }),
   searchConfigure: (roots: string[], excludes: string[], hidden: boolean) => invoke<SearchStatus>("search_configure", { roots, excludes, hidden }),
   searchStatus: () => invoke<SearchStatus>("search_status"),
-  searchQuery: (query: string, kind: string, scope: string | null, limit: number) => invoke<SearchResult>("search_query", { query, kind, scope, limit }),
+  searchQuery: (query: string, kind: string, scope: string | null, limit: number, regex = false, caseSensitive = false) =>
+    invoke<SearchResult>("search_query", { query, kind, scope, limit, regex, caseSensitive }),
   listDir: (path: string) => invoke<Listing>("list_dir", { path }),
   homeDir: () => invoke<string>("home_dir"),
   places: () => invoke<Place[]>("places"),
