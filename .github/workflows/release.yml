@@ -93,6 +93,10 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          shared-key: release
+          # A release runs for a merged pull request, so a cache saved here could only be read
+          # by that pull request again: it would just take space from the CI cache on main.
+          save-if: false
       - run: npm ci
       - uses: tauri-apps/tauri-action@v0
         env:

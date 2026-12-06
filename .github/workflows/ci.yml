@@ -4,6 +4,12 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    paths-ignore: ["**.md", "docs/**", ".github/ISSUE_TEMPLATE/**"]
+  # Also on main, only to keep a build cache there: caches saved by a pull request can't be
+  # read by other pull requests, but a cache saved on main can be read by all of them.
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
 concurrency:
@@ -27,6 +33,11 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          shared-key: check
+          # Saved from main only: one cache per OS that every pull request starts from,
+          # instead of a ~400 MB copy per pull request that pushes the shared one out of
+          # the 10 GB limit.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - run: npm run build
       - run: cargo check --locked
