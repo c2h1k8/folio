@@ -172,6 +172,9 @@ pub async fn zip_extract(sources: Vec<String>, dest: String) -> Result<Vec<Strin
 #[tauri::command]
 pub async fn zip_extract_here(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        if let Some(kind) = other_kind(&path) {
+            return extract_other_here(Path::new(&path), kind).map(|p| p.to_string_lossy().into_owned());
+        }
         let zip = PathBuf::from(&path);
         let parent = zip.parent().ok_or("親フォルダがありません")?.to_path_buf();
         let mut ar = open(&zip)?;
@@ -290,5 +293,103 @@ mod tests {
     fn shift_jis_names() {
         let (raw, _, _) = encoding_rs::SHIFT_JIS.encode("報告書.docx");
         assert_eq!(decode_name(&raw), "報告書.docx");
+    }
+}
+
+/* ---------- tar / tar.gz / 7z (extract only) ---------- */
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum OtherKind {
+    Tar,
+    TarGz,
+    SevenZ,
+}
+
+/// The archive formats other than zip that "extract here" understands, and the name without
+/// the extension ("a.tar.gz" → "a").
+fn other_kind(path: &str) -> Option<OtherKind> {
+    let lower = path.to_lowercase();
+    if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        Some(OtherKind::TarGz)
+    } else if lower.ends_with(".tar") {
+        Some(OtherKind::Tar)
+    } else if lower.ends_with(".7z") {
+        Some(OtherKind::SevenZ)
+    } else {
+        None
+    }
+}
+
+fn stem_of(path: &Path) -> std::ffi::OsString {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let lower = name.to_lowercase();
+    let cut = [".tar.gz", ".tgz", ".tar", ".7z"].iter().find(|e| lower.ends_with(*e)).map(|e| name.len() - e.len()).unwrap_or(name.len());
+    std::ffi::OsString::from(&name[..cut])
+}
+
+/// Extracts next to the archive. A single top folder is kept as is; otherwise the contents go
+/// into a new folder named after the archive. Both libraries refuse entries that would land
+/// outside the folder ("../", absolute paths).
+fn extract_other_here(archive: &Path, kind: OtherKind) -> Result<PathBuf, String> {
+    let parent = archive.parent().ok_or("親フォルダがありません")?;
+    let dir = crate::jobs::unique_target(parent, &stem_of(archive));
+    fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    let res = match kind {
+        OtherKind::Tar | OtherKind::TarGz => {
+            let f = fs::File::open(archive).map_err(|e| e.to_string())?;
+            let reader: Box<dyn std::io::Read> = if kind == OtherKind::TarGz { Box::new(flate2::read::GzDecoder::new(f)) } else { Box::new(f) };
+            let mut ar = tar::Archive::new(reader);
+            ar.set_preserve_permissions(false);
+            ar.unpack(&dir).map_err(|e| e.to_string())
+        }
+        OtherKind::SevenZ => sevenz_rust2::decompress_file(archive, &dir).map_err(|e| e.to_string()),
+    };
+    if let Err(e) = res {
+        let _ = fs::remove_dir_all(&dir);
+        return Err(e);
+    }
+    // One folder inside: move it up instead of nesting it in another folder.
+    let inside: Vec<_> = fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten().filter(|e| e.file_name() != "__MACOSX").collect();
+    if inside.len() == 1 && inside[0].path().is_dir() {
+        let only = inside[0].path();
+        let name = only.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+        let tmp = crate::jobs::unique_target(parent, &std::ffi::OsString::from(".folio-extract"));
+        fs::rename(&only, &tmp).map_err(|e| e.to_string())?;
+        let _ = fs::remove_dir_all(&dir);
+        // Named after the folder inside, once the temporary folder no longer takes the name.
+        let target = crate::jobs::unique_target(parent, &name);
+        fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
+        return Ok(target);
+    }
+    Ok(dir)
+}
+
+#[cfg(test)]
+mod other_tests {
+    use super::*;
+
+    #[test]
+    fn extracts_tar_gz_with_single_top_folder() {
+        let base = std::env::temp_dir().join(format!("folio-tar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("src/proj/sub")).unwrap();
+        fs::write(base.join("src/proj/a.txt"), "A").unwrap();
+        fs::write(base.join("src/proj/sub/b.txt"), "B").unwrap();
+        let out = base.join("proj.tar.gz");
+        {
+            let gz = flate2::write::GzEncoder::new(fs::File::create(&out).unwrap(), flate2::Compression::default());
+            let mut t = tar::Builder::new(gz);
+            t.append_dir_all("proj", base.join("src/proj")).unwrap();
+            t.into_inner().unwrap().finish().unwrap();
+        }
+        assert_eq!(other_kind(out.to_str().unwrap()), Some(OtherKind::TarGz));
+        let got = extract_other_here(&out, OtherKind::TarGz).unwrap();
+        assert_eq!(got.file_name().unwrap(), "proj");
+        assert_eq!(fs::read_to_string(got.join("sub/b.txt")).unwrap(), "B");
+        // Again: the name is taken, so a numbered folder is made.
+        let again = extract_other_here(&out, OtherKind::TarGz).unwrap();
+        assert_ne!(again, got);
+        assert!(again.join("a.txt").exists());
+        fs::remove_dir_all(&base).unwrap();
     }
 }

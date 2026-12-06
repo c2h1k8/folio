@@ -3,7 +3,7 @@ import { api, errText } from "./api";
 import { toAccelerator } from "./platform";
 import { loadVisits, recordVisit } from "./frecency";
 import { applyAppearance, DEFAULT_SETTINGS, mergeSettings } from "./settings";
-import type { Dialog, Layout, Listing, MenuItemDef, Pane, Place, Server, Settings, SortKey, Tab, Toast } from "./types";
+import type { Dialog, Layout, Listing, MenuItemDef, Pane, Place, RulePlanItem, Server, Settings, SortKey, Tab, Toast } from "./types";
 import { visibleEntries } from "./view";
 
 const PANE_COUNT = 4;
@@ -96,6 +96,10 @@ interface State {
   dialog: Dialog | null;
   folderPicker: { title: string; onPick: (path: string) => void } | null;
   imageBatch: string[] | null;
+  /** "Organize photos by date" dialog: the files. */
+  photoOrganize: string[] | null;
+  /** Rules dry run waiting for confirmation. */
+  rulesPlan: RulePlanItem[] | null;
   drag: { x: number; y: number; label: string; copy: boolean; ok: boolean } | null;
 
   init(): Promise<void>;
@@ -150,6 +154,8 @@ export const useStore = create<State>((set, get) => ({
   dialog: null,
   folderPicker: null,
   imageBatch: null,
+  photoOrganize: null,
+  rulesPlan: null,
   drag: null,
 
   set: (p) => set(p),

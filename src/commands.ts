@@ -8,6 +8,7 @@ import { undoLast } from "./undo";
 import * as O from "./organize";
 import { terminalHere, toggleTerminal } from "./terminal";
 import * as D from "./disktools";
+import { previewRules } from "./rules";
 
 const S = () => useStore.getState();
 
@@ -80,7 +81,7 @@ export const COMMANDS: Command[] = [
   { id: "image-batch", category: "ファイル", title: "画像を変換・縮小…", keys: ["c i"], run: () => A.imageBatch() },
   { id: "pdf-merge", category: "ファイル", title: "PDF を結合（マークした順）…", keys: ["p m"], run: () => A.pdfMerge() },
   { id: "zip-create", category: "ファイル", title: "zip に圧縮", keys: ["z c"], run: () => void A.zipCreate() },
-  { id: "zip-extract", category: "ファイル", title: "zip をここに展開", keys: ["z x"], run: () => void A.zipExtractHere() },
+  { id: "zip-extract", category: "ファイル", title: "圧縮ファイル（zip・tar・7z）をここに展開", keys: ["z x"], run: () => void A.zipExtractHere() },
   { id: "terminal", category: "表示", title: "ターミナルを表示 / 隠す", keys: ["ctrl+`"], run: () => toggleTerminal() },
   { id: "terminal-cd", category: "表示", title: "ターミナルをこのフォルダへ移動", keys: ["shift+t"], run: () => terminalHere() },
   { id: "undo", category: "ファイル操作", title: "元に戻す", keys: ["mod+z", "u"], run: () => void undoLast() },
@@ -89,6 +90,9 @@ export const COMMANDS: Command[] = [
   { id: "usage", category: "容量・整理", title: "容量の内訳（大きい順に棒で表示）", keys: ["c u"], run: () => void D.showUsage() },
   { id: "dupes", category: "容量・整理", title: "重複ファイルを探す（このフォルダ以下）", keys: ["c d"], run: D.findDuplicates },
   { id: "dupes-mark", category: "容量・整理", title: "重複の複製をマーク（各グループの最も古いものを残す）", keys: [], run: D.markDuplicateCopies },
+  { id: "photo-organize", category: "容量・整理", title: "写真を撮影日で整理…", keys: ["c p"], run: A.photoOrganize },
+  { id: "rules-run", category: "容量・整理", title: "整理ルールを実行…", keys: ["c r"], run: () => void previewRules() },
+  { id: "rules-settings", category: "容量・整理", title: "整理ルールの設定", keys: [], run: () => useStore.getState().set({ settingsOpen: "rules" }) },
   { id: "go-trash", category: "容量・整理", title: "ゴミ箱の中を見る", keys: ["g r"], run: D.openTrash },
   { id: "trash-restore", category: "容量・整理", title: "ゴミ箱から元の場所に戻す", keys: ["p b"], run: () => void D.restoreFromTrash() },
   { id: "duplicate", category: "ファイル操作", title: "複製", keys: ["mod+d"], run: () => void A.duplicate() },

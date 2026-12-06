@@ -1,5 +1,6 @@
 mod archive;
 mod disktools;
+mod photos;
 mod clipboard;
 mod default_app;
 mod dragout;
@@ -128,6 +129,8 @@ pub fn run() {
             persist::save_json,
             persist::config_dir,
             disktools::trash_restore_items,
+            photos::photo_dates,
+            photos::move_to_paths,
             persist::write_text_file,
             persist::read_text_file,
             search::search_configure,

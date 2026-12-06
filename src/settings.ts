@@ -78,6 +78,7 @@ export const DEFAULT_SETTINGS: Settings = {
   favorites: [],
   favoriteGroups: [],
   servers: [],
+  rules: [],
   remotes: {},
   iconStyle: "system",
   gesturesEnabled: true,

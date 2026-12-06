@@ -17,6 +17,8 @@ import { setupMigemo } from "./organize";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { FolderPicker } from "./components/FolderPicker";
 import { ImageBatch } from "./components/ImageBatch";
+import { PhotoOrganize, RulesConfirm } from "./components/Organize";
+import { startAutoRules } from "./rules";
 import { applyAppearance } from "./settings";
 import { flushAll, onFolderChanged, paneCount, setWindowShown, useStore, windowShown } from "./store";
 import { autoUpdate } from "./updater";
@@ -32,6 +34,7 @@ export default function App() {
   const clipOn = useStore((s) => s.settings.launcher.enabled && s.settings.launcher.clipboard);
   useEffect(() => void api.clipSetEnabled(clipOn), [clipOn]);
   useEffect(() => setupMigemo(), [migemo]);
+  useEffect(() => startAutoRules(), []);
 
   useEffect(() => {
     void useStore
@@ -108,6 +111,8 @@ export default function App() {
       <DialogView />
       <FolderPicker />
       <ImageBatch />
+      <PhotoOrganize />
+      <RulesConfirm />
       <ContextMenu />
       <BatchRename />
       <JobsPanel />
