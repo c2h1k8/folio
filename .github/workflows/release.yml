@@ -35,6 +35,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       tag: ${{ steps.bump.outputs.tag }}
+      release_id: ${{ steps.release.outputs.id }}
     steps:
       - name: Decide level
         id: level
@@ -105,7 +106,10 @@ jobs:
       # workflows=write, which GITHUB_TOKEN can never have, to create a release on a commit
       # whose workflow files differ from main's: if a pull request that changes them were
       # merged during the builds, creating the release afterwards would fail.
-      - name: Create release
+      # It starts as a draft, which nobody else sees: the publish job publishes it once both
+      # builds have uploaded, so no release is ever public without its installers.
+      - name: Create draft release
+        id: release
         if: steps.level.outputs.level != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -114,8 +118,12 @@ jobs:
           PR_TITLE: ${{ steps.level.outputs.title }}
           PR_NUMBER: ${{ steps.level.outputs.number }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists."
+          # A rerun (level: current) reuses the release of the tag, draft or not. The list
+          # includes drafts, which can't be looked up by tag.
+          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.tag_name == $ENV.TAG) | .id' | head -n1)
+          if [ -n "$id" ]; then
+            echo "Release $TAG already exists ($id)."
+            echo "id=$id" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           note=""
@@ -125,7 +133,11 @@ jobs:
           gh api -i -X POST "repos/$GITHUB_REPOSITORY/releases" \
             -f tag_name="$TAG" -f target_commitish="$SHA" \
             -f name="Folio $TAG" -f body="$body" \
-            -F draft=false -F prerelease=false
+            -F draft=true -F prerelease=false > response.txt || { cat response.txt; exit 1; }
+          # The body follows the headers and a blank line.
+          id=$(sed '1,/^\r\{0,1\}$/d' response.txt | jq -r .id)
+          echo "Draft release $TAG: $id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
@@ -165,9 +177,26 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ needs.version.outputs.tag }}
-          # The version job has created the release; this only finds it and uploads to it.
+          # The draft the version job created: this only uploads to it.
+          releaseId: ${{ needs.version.outputs.release_id }}
           releaseName: Folio ${{ needs.version.outputs.tag }}
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
           args: ${{ matrix.args }}
+
+  # Both builds have uploaded their installers and latest.json: make the release public.
+  # Until then it stays a draft, and the in-app updater still sees the previous release.
+  publish:
+    needs: [version, build]
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ID: ${{ needs.version.outputs.release_id }}
+        run: |
+          gh api -i -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" \
+            -F draft=false -f make_latest=true > response.txt || { cat response.txt; exit 1; }
+          echo "Published: $(sed '1,/^\r\{0,1\}$/d' response.txt | jq -r .html_url)"
