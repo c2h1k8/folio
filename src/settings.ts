@@ -13,6 +13,49 @@ export const DEFAULT_GESTURES: Record<string, string> = {
   UR: "nexttab",
 };
 
+/** Window snapping actions, in the order shown in Settings. */
+export const SNAP_ACTIONS: [string, string][] = [
+  ["left", "左半分（もう一度で 2/3 → 1/3）"],
+  ["right", "右半分（もう一度で 2/3 → 1/3）"],
+  ["top", "上半分"],
+  ["bottom", "下半分"],
+  ["maximize", "最大化"],
+  ["almostMaximize", "ほぼ最大化"],
+  ["center", "中央へ"],
+  ["topLeft", "左上 1/4"],
+  ["topRight", "右上 1/4"],
+  ["bottomLeft", "左下 1/4"],
+  ["bottomRight", "右下 1/4"],
+  ["firstThird", "左 1/3"],
+  ["centerThird", "中央 1/3"],
+  ["lastThird", "右 1/3"],
+  ["firstTwoThirds", "左 2/3"],
+  ["lastTwoThirds", "右 2/3"],
+  ["nextDisplay", "次のディスプレイへ"],
+  ["restore", "元の大きさに戻す"],
+];
+
+/** Like Rectangle's defaults: Ctrl+Option (Ctrl+Alt on Windows) + key. */
+export const DEFAULT_SNAP_KEYS: Record<string, string> = {
+  left: "ctrl+alt+left",
+  right: "ctrl+alt+right",
+  top: "ctrl+alt+up",
+  bottom: "ctrl+alt+down",
+  maximize: "ctrl+alt+enter",
+  center: "ctrl+alt+c",
+  topLeft: "ctrl+alt+u",
+  topRight: "ctrl+alt+i",
+  bottomLeft: "ctrl+alt+j",
+  bottomRight: "ctrl+alt+k",
+  firstThird: "ctrl+alt+d",
+  centerThird: "ctrl+alt+f",
+  lastThird: "ctrl+alt+g",
+  firstTwoThirds: "ctrl+alt+e",
+  lastTwoThirds: "ctrl+alt+t",
+  nextDisplay: "ctrl+alt+shift+right",
+  restore: "ctrl+alt+backspace",
+};
+
 export const DEFAULT_SETTINGS: Settings = {
   startup: "restore",
   showHidden: false,
@@ -52,6 +95,8 @@ export const DEFAULT_SETTINGS: Settings = {
   gitStatus: true,
   terminal: true,
   osClipboard: true,
+  winSnap: false,
+  winSnapKeys: DEFAULT_SNAP_KEYS,
   dragOut: true,
   launcher: {
     enabled: true,
@@ -127,5 +172,6 @@ export const TAG_COLORS = ["transparent", "#9a9aa0", "#5ac15e", "#b67ae0", "#4f9
 export function mergeSettings(saved: Partial<Settings> | null | undefined): Settings {
   const s = { ...DEFAULT_SETTINGS, ...(saved ?? {}) } as Settings;
   s.launcher = { ...DEFAULT_SETTINGS.launcher, ...(saved?.launcher ?? {}) };
+  s.winSnapKeys = { ...DEFAULT_SNAP_KEYS, ...(saved?.winSnapKeys ?? {}) };
   return s;
 }

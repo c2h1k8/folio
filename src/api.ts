@@ -134,6 +134,12 @@ export const api = {
   launcherSystemAction: (id: string) => invoke<void>("launcher_system_action", { id }),
   launcherRun: (command: string, cwd: string | null, capture: boolean) => invoke<string>("launcher_run", { command, cwd, capture }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
+  winmgmtSetHotkeys: (map: Record<string, string>) => invoke<{ action: string; accel: string; error: string }[]>("winmgmt_set_hotkeys", { map }),
+  winmgmtApply: (action: string) => invoke<void>("winmgmt_apply", { action }),
+  winmgmtTrusted: (prompt: boolean) => invoke<boolean>("winmgmt_trusted", { prompt }),
+  imageBatch: (paths: string[], opts: { format: string; maxWidth: number; maxHeight: number; quality: number; subfolder: boolean; suffix: string }) =>
+    invoke<{ source: string; output: string | null; error: string | null }[]>("image_batch", { paths, opts }),
+  pdfMerge: (paths: string[], dest: string) => invoke<string>("pdf_merge", { paths, dest }),
   dragOut: (paths: string[], isMove: boolean) => invoke<void>("drag_out", { paths, isMove }),
   zipExtract: (sources: string[], dest: string) => invoke<string[]>("zip_extract", { sources, dest }),
   zipExtractHere: (path: string) => invoke<string>("zip_extract_here", { path }),

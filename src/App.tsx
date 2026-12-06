@@ -16,6 +16,7 @@ import { installGestures } from "./gestures";
 import { setupMigemo } from "./organize";
 import { TerminalPanel } from "./components/TerminalPanel";
 import { FolderPicker } from "./components/FolderPicker";
+import { ImageBatch } from "./components/ImageBatch";
 import { applyAppearance } from "./settings";
 import { flushAll, onFolderChanged, paneCount, setWindowShown, useStore, windowShown } from "./store";
 import { autoUpdate } from "./updater";
@@ -43,6 +44,7 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     installGestures();
     const unlisten = [
+      listen<string>("winmgmt-error", (e) => useStore.getState().toast({ kind: "error", text: e.payload })),
       listen<{ id: string }>("fs-change", (e) => onFolderChanged(e.payload.id)),
       listen("main-shown", () => setWindowShown(true)),
       listen<string>("menu", (e) => onMenu(e.payload)),
@@ -104,6 +106,7 @@ export default function App() {
       <SettingsView />
       <DialogView />
       <FolderPicker />
+      <ImageBatch />
       <ContextMenu />
       <BatchRename />
       <JobsPanel />
