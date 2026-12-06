@@ -9,6 +9,7 @@ import type { Layout, MenuItemDef } from "../types";
 import { LayoutIcon, PlaceIcon } from "./Icon";
 import * as O from "../organize";
 import { TAG_COLORS } from "../settings";
+import { forgetVisit, frecent } from "../frecency";
 
 const LAYOUTS: { id: Layout; label: string }[] = [
   { id: "single", label: "1画面" },
@@ -33,7 +34,7 @@ export function TitleBar() {
         {import.meta.env.DEV && <span className="dev-badge" title="開発版（インストール版とは設定・状態が別です）">DEV</span>}
       </div>
       <div className="titlebar-mid" data-tauri-drag-region>
-        <button className="palette-btn" onClick={() => useStore.getState().set({ paletteOpen: true })}>
+        <button className="palette-btn" onClick={() => useStore.getState().set({ paletteOpen: true, paletteMode: "all" })}>
           <span>コマンドを検索…</span>
           <kbd>{keyOf("palette")}</kbd>
         </button>
@@ -403,10 +404,32 @@ interface PaletteItem {
   sub?: string;
   keys?: string;
   run: () => void;
+  /** Jump list: remove the folder from the history (Shift+Delete). */
+  onForget?: () => void;
+}
+
+const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
+
+/** Folders from the visit history, best first (the jump list). */
+function jumpItems(): PaletteItem[] {
+  const s = useStore.getState();
+  const here = s.tab().path;
+  return frecent()
+    .filter((f) => f.path !== here)
+    .map((f) => ({
+      id: `jump:${f.path}`,
+      title: baseName(f.path),
+      sub: f.path,
+      run: () => showFolder(f.path),
+      onForget: () => forgetVisit(f.path),
+    }));
 }
 
 export function Palette() {
   const open = useStore((s) => s.paletteOpen);
+  const mode = useStore((s) => s.paletteMode);
+  const frecencyOn = useStore((s) => s.settings.frecency);
+  const [, bump] = useState(0);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -414,6 +437,16 @@ export function Palette() {
   const items = useMemo<PaletteItem[]>(() => {
     if (!open) return [];
     const s = useStore.getState();
+    if (mode === "jump") {
+      const list = jumpItems();
+      if (!q.trim()) return list;
+      // Name matches first, then the rest of the path.
+      return list
+        .map((c, i) => ({ c, i, score: fuzzy(q, c.title) ?? (fuzzy(q, c.sub ?? "") ?? Infinity) + 1000 }))
+        .filter((x) => x.score !== Infinity)
+        .sort((a, b) => a.score - b.score || a.i - b.i)
+        .map((x) => x.c);
+    }
     const all: PaletteItem[] = [
       ...COMMANDS.map((c) => ({ id: c.id, title: c.title, sub: c.category, keys: keyOf(c.id), run: c.run })),
       ...s.settings.favorites.map((f) => ({ id: `fav:${f.path}`, title: `お気に入り: ${f.name}`, sub: f.path, run: () => showFolder(f.path) })),
@@ -422,6 +455,7 @@ export function Palette() {
       ...s.settings.workspaces.map((w) => ({ id: `ws:${w.name}`, title: `ワークスペース: ${w.name}`, sub: "タブとペインの並びを切り替える", run: () => O.openWorkspace(w.name) })),
       ...s.settings.savedSearches.map((q) => ({ id: `ss:${q.name}`, title: `保存した検索: ${q.name}`, sub: q.query, run: () => s.newTab(s.activePane, O.searchUrl({ ...q, title: q.name })) })),
       ...s.settings.tagDefs.map((t) => ({ id: `tag:${t.name}`, title: `タグ: ${t.name}`, sub: "このタグの付いた項目を表示", run: () => s.newTab(s.activePane, O.tagUrl(t.name)) })),
+      ...(s.settings.frecency ? jumpItems().slice(0, 40).map((j) => ({ ...j, title: `よく行く: ${j.title}`, onForget: undefined })) : []),
     ];
     const scored = q
       ? all
@@ -434,11 +468,12 @@ export function Palette() {
       return [{ id: "goto-input", title: `移動: ${q.trim()}`, keys: "Enter", run: () => void A.goToPath(q) }, ...scored];
     }
     return scored;
-  }, [open, q]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, q, mode, bump]);
 
   useEffect(() => {
     if (open) { setQ(""); setSel(0); }
-  }, [open]);
+  }, [open, mode]);
   useEffect(() => setSel(0), [q]);
   useEffect(() => {
     listRef.current?.children[sel]?.scrollIntoView({ block: "nearest" });
@@ -458,7 +493,7 @@ export function Palette() {
         <input
           autoFocus
           className="palette-input"
-          placeholder="コマンド、お気に入り、パス（~/ や C:\ 、smb:// から）を入力"
+          placeholder={mode === "jump" ? "よく行くフォルダ（名前の一部を入力）" : "コマンド、お気に入り、パス（~/ や C:\\ 、smb:// から）を入力"}
           value={q}
           spellCheck={false}
           onChange={(e) => setQ(e.target.value)}
@@ -469,6 +504,11 @@ export function Palette() {
             if (down) { e.preventDefault(); setSel((s) => Math.min(s + 1, items.length - 1)); }
             else if (up) { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
             else if (e.key === "Enter") run(sel);
+            else if (e.key === "Delete" && e.shiftKey && items[sel]?.onForget) {
+              e.preventDefault();
+              items[sel].onForget!();
+              bump((n) => n + 1);
+            }
             else if (e.key === "Escape") close();
           }}
         />
@@ -482,8 +522,21 @@ export function Palette() {
               {c.keys && <kbd>{c.keys}</kbd>}
             </div>
           ))}
-          {items.length === 0 && <div className="palette-empty">該当するものはありません</div>}
+          {items.length === 0 && (
+            <div className="palette-empty">
+              {mode === "jump" && !q
+                ? frecencyOn
+                  ? "まだ記録がありません。フォルダを開くと、よく行く順にここへ並びます"
+                  : "「よく行くフォルダ」の記録はオフです（設定 → 機能）"
+                : "該当するものはありません"}
+            </div>
+          )}
         </div>
+        {mode === "jump" && items.length > 0 && (
+          <div className="palette-foot">
+            <kbd>Enter</kbd> 開く　<kbd>{isMac ? "⇧⌦" : "Shift+Delete"}</kbd> 記録から外す
+          </div>
+        )}
       </div>
     </div>
   );

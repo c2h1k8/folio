@@ -8,6 +8,7 @@ import { commandFor } from "../keys";
 import { composing, isMac } from "../platform";
 import { gestureLabel } from "../gestures";
 import { COLUMNS } from "./FileList";
+import { clearVisits } from "../frecency";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { ACCENTS, mergeSettings, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
 import { useStore } from "../store";
@@ -481,6 +482,12 @@ function Features() {
       <h2>機能</h2>
       <p className="set-note">使わない機能はここでオフにできます。</p>
       <MigemoRow />
+      <Row label="よく行くフォルダへジャンプ" desc={`開いたフォルダを回数と新しさで記録し、${formatBinding(bindingsOf("jump")[0] ?? "g j")} で名前の一部から飛べます（この PC にだけ保存）`}>
+        <span className="hotkey">
+          <Toggle value={s.frecency} onChange={(v) => set({ frecency: v })} />
+          <button className="btn small ghost" onClick={() => { clearVisits(); useStore.getState().toast({ kind: "success", text: "記録を消しました" }); }}>記録を消す</button>
+        </span>
+      </Row>
       <Row label="タグ" desc={isMac ? "Finder と同じタグ。ファイル一覧の色の点とサイドバーの「タグ」" : "色ラベル（Folio 内で管理）。ファイル一覧の色の点とサイドバーの「タグ」"}>
         <Toggle value={s.showTags} onChange={(v) => set({ showTags: v })} />
       </Row>
