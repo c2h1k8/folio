@@ -1132,6 +1132,7 @@ dependencies = [
  "encoding_rs",
  "globset",
  "jwalk",
+ "libc",
  "mdns-sd",
  "notify",
  "notify-debouncer-mini",
@@ -1156,6 +1157,7 @@ dependencies = [
  "unicode-normalization",
  "windows-sys 0.59.0",
  "winreg 0.55.0",
+ "xattr",
 ]
 
 [[package]]

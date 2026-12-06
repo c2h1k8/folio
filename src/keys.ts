@@ -1,3 +1,4 @@
+import { useJobs } from "./jobs";
 import { bindingsOf, chordOf, COMMANDS, runCommand } from "./commands";
 import { composing } from "./platform";
 import { useStore } from "./store";
@@ -44,7 +45,7 @@ export function onKeyDown(e: KeyboardEvent) {
   const s = S();
   if (!s.ready || composing(e)) return;
   // Dialogs and text fields handle their own keys.
-  if (s.paletteOpen || s.settingsOpen || s.dialog || s.searchOpen) return;
+  if (s.paletteOpen || s.settingsOpen || s.dialog || s.searchOpen || s.batchRename || useJobs.getState().conflicts.length) return;
   if ((e.target as HTMLElement).closest("input, textarea, select")) return;
   if (s.menu) s.set({ menu: null });
 

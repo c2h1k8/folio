@@ -6,7 +6,8 @@ import { api } from "../api";
 import { bindingsOf, chordOf, COMMAND_BY_ID, COMMANDS, formatBinding } from "../commands";
 import { commandFor } from "../keys";
 import { composing, isMac } from "../platform";
-import { ACCENTS, EDITOR_PRESETS } from "../settings";
+import { gestureLabel } from "../gestures";
+import { ACCENTS, DEFAULT_GESTURES, EDITOR_PRESETS } from "../settings";
 import { useStore } from "../store";
 import type { Settings as SettingsT } from "../types";
 import { checkForUpdate } from "../updater";
@@ -15,6 +16,7 @@ const SECTIONS = [
   { id: "general", label: "一般" },
   { id: "appearance", label: "外観" },
   { id: "keys", label: "キーボード" },
+  { id: "gestures", label: "マウスジェスチャー" },
   { id: "resident", label: "常駐・クイック検索" },
   { id: "search", label: "検索" },
   { id: "favorites", label: "お気に入り" },
@@ -53,6 +55,7 @@ export function SettingsView() {
           {section === "general" && <General />}
           {section === "appearance" && <Appearance />}
           {section === "keys" && <Keys recording={recording} setRecording={setRecording} />}
+          {section === "gestures" && <Gestures />}
           {section === "resident" && <Resident />}
           {section === "search" && <SearchSettings />}
           {section === "favorites" && <Favorites />}
@@ -111,7 +114,14 @@ function General() {
       <Row label="フォルダを先頭に表示">
         <Toggle value={s.foldersFirst} onChange={(v) => set({ foldersFirst: v })} />
       </Row>
-      <Row label="ゴミ箱に入れる前に確認" desc="ゴミ箱からはいつでも元に戻せます">
+      <Row label="同じ名前の項目があるとき" desc="コピー・移動先に同じ名前があったときの扱い（フォルダは「置き換え」で中身を結合）">
+        <Segments
+          value={s.conflictPolicy}
+          options={[["ask", "毎回たずねる"], ["keepBoth", "両方残す"], ["newer", "新しい方"], ["replace", "置き換え"], ["skip", "スキップ"]]}
+          onChange={(v) => set({ conflictPolicy: v })}
+        />
+      </Row>
+      <Row label="ゴミ箱に入れる前に確認" desc="⌘Z / Ctrl+Z で元に戻すこともできます">
         <Toggle value={s.confirmTrash} onChange={(v) => set({ confirmTrash: v })} />
       </Row>
       <Row label="ピン留めタブを固定" desc="ピン留めしたタブで別のフォルダを開くと、新しいタブで開きます">
@@ -342,6 +352,72 @@ function HotkeyField({ value, onChange }: { value: string; onChange: (v: string)
       <button className="btn small" onClick={() => setRecording(!recording)}>{recording ? "キャンセル" : "変更"}</button>
       {value && !recording && <button className="btn small ghost" onClick={() => onChange("")}>なし</button>}
     </span>
+  );
+}
+
+function Gestures() {
+  const [s, set] = useSettings();
+  const [draft, setDraft] = useState("");
+  const [cmd, setCmd] = useState("back");
+  const entries = Object.entries(s.gestures).sort(([a], [b]) => a.length - b.length || a.localeCompare(b));
+  const add = (g: string) => {
+    if (!draft) return;
+    set({ gestures: { ...s.gestures, [draft]: g } });
+    setDraft("");
+  };
+  return (
+    <>
+      <h2>マウスジェスチャー</h2>
+      <p className="set-note">
+        ファイル一覧の上で<strong>右ボタンを押したまま</strong>動かして離すと、コマンドを実行します。動かさずに右クリックすれば、いつも通りメニューが出ます。
+      </p>
+      <Row label="マウスジェスチャーを使う">
+        <Toggle value={s.gesturesEnabled} onChange={(v) => set({ gesturesEnabled: v })} />
+      </Row>
+      <div className="gesture-list">
+        {entries.map(([g, id]) => (
+          <div key={g} className="gesture-row">
+            <span className="gesture-arrows">{gestureLabel(g)}</span>
+            <select className="text-input small" value={id} onChange={(e) => set({ gestures: { ...s.gestures, [g]: e.target.value } })}>
+              {COMMANDS.map((c) => (
+                <option key={c.id} value={c.id}>{c.category} › {c.title}</option>
+              ))}
+            </select>
+            <button
+              className="btn small ghost"
+              onClick={() => {
+                const next = { ...s.gestures };
+                delete next[g];
+                set({ gestures: next });
+              }}
+            >
+              削除
+            </button>
+          </div>
+        ))}
+      </div>
+      <h2 className="sub">ジェスチャーを追加</h2>
+      <div className="gesture-add">
+        <span className="gesture-pad">
+          {(["U", "D", "L", "R"] as const).map((d) => (
+            <button key={d} className="btn small" onClick={() => setDraft((v) => (v.endsWith(d) || v.length >= 4 ? v : v + d))}>{gestureLabel(d)}</button>
+          ))}
+        </span>
+        <span className="gesture-arrows draft">{draft ? gestureLabel(draft) : "矢印を押して形を作る"}</span>
+        {draft && <button className="btn small ghost" onClick={() => setDraft("")}>やり直す</button>}
+        <select className="text-input small" value={cmd} onChange={(e) => setCmd(e.target.value)}>
+          {COMMANDS.map((c) => (
+            <option key={c.id} value={c.id}>{c.category} › {c.title}</option>
+          ))}
+        </select>
+        <button className="btn small primary" disabled={!draft} onClick={() => add(cmd)}>
+          {draft && s.gestures[draft] ? "置き換える" : "追加"}
+        </button>
+      </div>
+      <div style={{ marginTop: 16 }}>
+        <button className="btn small ghost" onClick={() => set({ gestures: DEFAULT_GESTURES })}>既定に戻す</button>
+      </div>
+    </>
   );
 }
 

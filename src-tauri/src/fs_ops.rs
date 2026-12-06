@@ -215,15 +215,178 @@ pub fn reveal_path(path: String) -> Result<(), String> {
     tauri_plugin_opener::reveal_item_in_dir(path).map_err(|e| e.to_string())
 }
 
-/// Moves items to the OS trash / Recycle Bin, so "Put Back" keeps working.
-#[tauri::command]
-pub async fn trash_paths(paths: Vec<String>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || trash::delete_all(&paths).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+#[derive(Serialize, serde::Deserialize, Clone)]
+pub struct Trashed {
+    original: String,
+    /// Where it is in the trash (macOS), for undo; empty when unknown.
+    trashed: String,
 }
 
-fn validate_name(name: &str) -> Result<(), String> {
+/// Moves items to the OS trash / Recycle Bin, so "Put Back" keeps working, and reports where
+/// they went so Folio can undo it.
+#[tauri::command]
+pub async fn trash_paths(paths: Vec<String>) -> Result<Vec<Trashed>, String> {
+    tauri::async_runtime::spawn_blocking(move || trash_imp::delete(paths)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn untrash(items: Vec<Trashed>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || trash_imp::restore(items)).await.map_err(|e| e.to_string())?
+}
+
+#[cfg(target_os = "macos")]
+mod trash_imp {
+    use super::Trashed;
+    use std::process::Command;
+
+    /// Finder does the deleting (so Put Back works) and tells where each item went.
+    const DELETE: &str = r#"on run argv
+set out to {}
+tell application "Finder"
+repeat with p in argv
+set r to delete (POSIX file (contents of p) as alias)
+set end of out to POSIX path of (r as alias)
+end repeat
+end tell
+set AppleScript's text item delimiters to linefeed
+return out as text
+end run"#;
+
+    const RESTORE: &str = r#"on run argv
+tell application "Finder"
+repeat with i from 1 to (count argv) by 3
+set moved to move (POSIX file (item i of argv) as alias) to (POSIX file (item (i + 1) of argv) as alias)
+if name of moved is not (item (i + 2) of argv) then set name of moved to (item (i + 2) of argv)
+end repeat
+end tell
+end run"#;
+
+    fn osa(script: &str, args: &[String]) -> Result<String, String> {
+        let out = Command::new("osascript").arg("-e").arg(script).args(args).output().map_err(|e| e.to_string())?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+        } else {
+            let err = String::from_utf8_lossy(&out.stderr);
+            Err(err.split(": ").last().unwrap_or(&err).trim().to_string())
+        }
+    }
+
+    pub fn delete(paths: Vec<String>) -> Result<Vec<Trashed>, String> {
+        let out = osa(DELETE, &paths)?;
+        let places: Vec<&str> = out.lines().collect();
+        Ok(paths
+            .into_iter()
+            .enumerate()
+            .map(|(i, original)| Trashed { original, trashed: places.get(i).map(|p| p.trim_end_matches('/').to_string()).unwrap_or_default() })
+            .collect())
+    }
+
+    pub fn restore(items: Vec<Trashed>) -> Result<(), String> {
+        let mut args = Vec::new();
+        for it in items.iter().filter(|i| !i.trashed.is_empty()) {
+            let p = std::path::Path::new(&it.original);
+            args.push(it.trashed.clone());
+            args.push(p.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default());
+            args.push(p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        }
+        if args.is_empty() {
+            return Err("ゴミ箱の中の場所がわかりません".into());
+        }
+        osa(RESTORE, &args).map(|_| ())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod trash_imp {
+    use super::Trashed;
+
+    pub fn delete(paths: Vec<String>) -> Result<Vec<Trashed>, String> {
+        trash::delete_all(&paths).map_err(|e| e.to_string())?;
+        Ok(paths.into_iter().map(|original| Trashed { original, trashed: String::new() }).collect())
+    }
+
+    #[cfg(windows)]
+    pub fn restore(items: Vec<Trashed>) -> Result<(), String> {
+        use trash::os_limited;
+        let all = os_limited::list().map_err(|e| e.to_string())?;
+        let mut pick = Vec::new();
+        for it in &items {
+            // The most recently deleted item that came from this exact place.
+            if let Some(found) = all
+                .iter()
+                .filter(|t| t.original_path().to_string_lossy().eq_ignore_ascii_case(&it.original))
+                .max_by_key(|t| t.time_deleted)
+            {
+                pick.push(found.clone());
+            }
+        }
+        if pick.is_empty() {
+            return Err("ごみ箱に見つかりません".into());
+        }
+        os_limited::restore_all(pick).map_err(|e| e.to_string())
+    }
+
+    #[cfg(not(windows))]
+    pub fn restore(_items: Vec<Trashed>) -> Result<(), String> {
+        Err("この OS では元に戻せません".into())
+    }
+}
+
+#[derive(Serialize)]
+pub struct Size {
+    bytes: u64,
+    files: u64,
+}
+
+/// Total size of a folder (all files below it), read in parallel.
+#[tauri::command]
+pub async fn dir_size(path: String) -> Result<Size, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (bytes, files) = jwalk::WalkDir::new(&path)
+            .skip_hidden(false)
+            .follow_links(false)
+            .into_iter()
+            .flatten()
+            .filter(|e| !e.file_type.is_dir())
+            .fold((0u64, 0u64), |(b, f), e| (b + e.metadata().map(|m| m.len()).unwrap_or(0), f + 1));
+        Size { bytes, files }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+pub struct Space {
+    free: u64,
+    total: u64,
+}
+
+#[tauri::command]
+pub async fn disk_space(path: String) -> Option<Space> {
+    tauri::async_runtime::spawn_blocking(move || space_of(&path)).await.ok().flatten()
+}
+
+#[cfg(unix)]
+fn space_of(path: &str) -> Option<Space> {
+    let c = std::ffi::CString::new(path).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    let unit = st.f_frsize as u64;
+    Some(Space { free: st.f_bavail as u64 * unit, total: st.f_blocks as u64 * unit })
+}
+
+#[cfg(windows)]
+fn space_of(path: &str) -> Option<Space> {
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+    let (mut free, mut total, mut _all) = (0u64, 0u64, 0u64);
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, &mut _all) };
+    (ok != 0).then_some(Space { free, total })
+}
+
+pub(crate) fn validate_name(name: &str) -> Result<(), String> {
     let bad = name.is_empty()
         || name == "."
         || name == ".."
@@ -255,93 +418,6 @@ pub fn create_dir(parent: String, name: String) -> Result<String, String> {
     }
     fs::create_dir(&p).map_err(|e| e.to_string())?;
     Ok(s(&p))
-}
-
-/// Finds a free name like "report 2.txt" when the target already exists.
-fn unique_target(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
-    let first = dir.join(name);
-    if !first.exists() {
-        return first;
-    }
-    let orig = Path::new(name);
-    let stem = orig.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let ext = orig.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (2..)
-        .map(|n| dir.join(format!("{stem} {n}{ext}")))
-        .find(|p| !p.exists())
-        .expect("unbounded range always yields")
-}
-
-fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
-    let meta = fs::symlink_metadata(from)?;
-    if meta.is_dir() {
-        fs::create_dir(to)?;
-        for item in fs::read_dir(from)? {
-            let item = item?;
-            copy_recursive(&item.path(), &to.join(item.file_name()))?;
-        }
-    } else if meta.file_type().is_symlink() {
-        let target = fs::read_link(from)?;
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(target, to)?;
-        #[cfg(windows)]
-        {
-            if fs::metadata(from).map(|m| m.is_dir()).unwrap_or(false) {
-                std::os::windows::fs::symlink_dir(target, to)?;
-            } else {
-                std::os::windows::fs::symlink_file(target, to)?;
-            }
-        }
-    } else {
-        fs::copy(from, to)?;
-    }
-    Ok(())
-}
-
-fn transfer(sources: Vec<String>, dest: String, is_move: bool) -> Result<Vec<String>, String> {
-    let dest_dir = PathBuf::from(&dest);
-    if !dest_dir.is_dir() {
-        return Err(format!("コピー先が見つかりません: {dest}"));
-    }
-    let mut created = Vec::new();
-    for src in sources {
-        let from = PathBuf::from(&src);
-        let Some(name) = from.file_name() else { continue };
-        if dest_dir.starts_with(&from) {
-            return Err(format!("フォルダをそれ自身の中にコピーできません: {src}"));
-        }
-        // Moving within the same folder is a no-op.
-        if is_move && from.parent() == Some(dest_dir.as_path()) {
-            continue;
-        }
-        let to = unique_target(&dest_dir, name);
-        let res = if is_move {
-            // rename is instant on the same volume; across volumes fall back to copy + delete.
-            fs::rename(&from, &to).or_else(|_| {
-                copy_recursive(&from, &to)?;
-                if from.is_dir() { fs::remove_dir_all(&from) } else { fs::remove_file(&from) }
-            })
-        } else {
-            copy_recursive(&from, &to)
-        };
-        res.map_err(|e| format!("{src}: {e}"))?;
-        created.push(s(&to));
-    }
-    Ok(created)
-}
-
-#[tauri::command]
-pub async fn copy_paths(sources: Vec<String>, dest: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || transfer(sources, dest, false))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn move_paths(sources: Vec<String>, dest: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || transfer(sources, dest, true))
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 /// `\\server` on Windows: its shares shown as folders.

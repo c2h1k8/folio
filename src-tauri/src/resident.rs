@@ -26,6 +26,7 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        let _ = w.emit("main-shown", ());
     }
 }
 

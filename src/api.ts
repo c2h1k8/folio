@@ -29,6 +29,42 @@ export interface SearchStatus {
   roots: string[];
 }
 
+export interface Trashed {
+  original: string;
+  trashed: string;
+}
+export type Choice = "ask" | "replace" | "skip" | "keepBoth" | "newer";
+export interface JobProgress {
+  id: number;
+  totalBytes: number;
+  doneBytes: number;
+  totalFiles: number;
+  doneFiles: number;
+  current: string;
+  bytesPerSec: number;
+  paused: boolean;
+  scanning: boolean;
+}
+export interface JobConflict {
+  id: number;
+  from: string;
+  to: string;
+  isDir: boolean;
+  fromSize: number;
+  fromModified: number;
+  toSize: number;
+  toModified: number;
+}
+export interface JobDone {
+  id: number;
+  moved: [string, string][];
+  created: string[];
+  skipped: number;
+  replaced: number;
+  cancelled: boolean;
+  error: string | null;
+}
+
 export interface GrepHit {
   path: string;
   line: number;
@@ -75,12 +111,18 @@ export const api = {
   places: () => invoke<Place[]>("places"),
   openPath: (path: string) => invoke<void>("open_path", { path }),
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
-  trashPaths: (paths: string[]) => invoke<void>("trash_paths", { paths }),
+  trashPaths: (paths: string[]) => invoke<Trashed[]>("trash_paths", { paths }),
+  untrash: (items: Trashed[]) => invoke<void>("untrash", { items }),
+  jobTransfer: (sources: string[], dest: string, isMove: boolean, policy: Choice) => invoke<number>("job_transfer", { sources, dest, isMove, policy }),
+  jobRestore: (pairs: { from: string; to: string }[]) => invoke<number>("job_restore", { pairs }),
+  jobControl: (id: number, action: "pause" | "resume" | "cancel") => invoke<void>("job_control", { id, action }),
+  jobResolve: (id: number, choice: Choice, applyAll: boolean) => invoke<void>("job_resolve", { id, choice, applyAll }),
+  renameBatch: (items: { from: string; to: string }[]) => invoke<[string, string][]>("rename_batch", { items }),
+  dirSize: (path: string) => invoke<{ bytes: number; files: number }>("dir_size", { path }),
+  diskSpace: (path: string) => invoke<{ free: number; total: number } | null>("disk_space", { path }),
   renamePath: (path: string, newName: string) => invoke<string>("rename_path", { path, newName }),
   createDir: (parent: string, name: string) => invoke<string>("create_dir", { parent, name }),
   createFile: (parent: string, name: string) => invoke<string>("create_file", { parent, name }),
-  copyPaths: (sources: string[], dest: string) => invoke<string[]>("copy_paths", { sources, dest }),
-  movePaths: (sources: string[], dest: string) => invoke<string[]>("move_paths", { sources, dest }),
   openTerminal: (path: string) => invoke<void>("open_terminal", { path }),
   quickLook: (path: string) => invoke<void>("quick_look", { path }),
   readPreview: (path: string) => invoke<Preview>("read_preview", { path }),

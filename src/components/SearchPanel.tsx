@@ -115,12 +115,23 @@ function NameSearch({ settings, actions, folder, focusKey }: Props) {
     inputRef.current?.select();
   }, [focusKey]);
 
+  // Status is polled only while the index is being built (the quick window stays loaded,
+  // hidden, all day: it must not keep working in the background).
   useEffect(() => {
-    const tick = () => void api.searchStatus().then(setStatus);
+    let timer = 0;
+    let stop = false;
+    const tick = () =>
+      void api.searchStatus().then((st) => {
+        if (stop) return;
+        setStatus(st);
+        if (st.building) timer = window.setTimeout(tick, 800);
+      });
     tick();
-    const t = setInterval(tick, 800);
-    return () => clearInterval(t);
-  }, []);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
+  }, [focusKey]);
 
   const scope = here ? folder : null;
   useEffect(() => {
@@ -162,7 +173,7 @@ function NameSearch({ settings, actions, folder, focusKey }: Props) {
           autoFocus
           value={q}
           spellCheck={false}
-          placeholder={regex ? "正規表現（例: ^IMG_\\d+\\.jpe?g$）" : "ファイル名・フォルダ名（スペース区切りで AND、/ を含むとパスで検索）"}
+          placeholder={regex ? "正規表現（例: ^IMG_\\d+\\.jpe?g$）" : "名前で検索（スペースで AND・ext:pdf・dm:7d・size:>100mb）"}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (composing(e)) return;
@@ -201,6 +212,12 @@ function NameSearch({ settings, actions, folder, focusKey }: Props) {
         {!q.trim() && (
           <div className="search-help">
             <div><kbd>Enter</kbd> Folio で表示 <kbd>{formatBinding("mod+enter")}</kbd> アプリで開く <kbd>{formatBinding("alt+r")}</kbd> 正規表現 <kbd>{formatBinding("alt+c")}</kbd> 大文字小文字</div>
+            <div className="search-syntax">
+              <span><code>ext:xlsx;csv</code> 拡張子</span>
+              <span><code>dm:7d</code> 7日以内に更新（today・2w・3m）</span>
+              <span><code>size:&gt;100mb</code> サイズ</span>
+              <span><code>docs/ 会議</code> パスも含めて検索</span>
+            </div>
             <div className="set-desc">対象フォルダや除外は 設定 → 検索 で変更できます</div>
           </div>
         )}

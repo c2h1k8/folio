@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as A from "../actions";
+import { api } from "../api";
 import { beginDrag, dragJustEnded } from "../dnd";
 import { composing } from "../platform";
 import { useStore } from "../store";
@@ -204,6 +205,27 @@ function Footer({ tab }: { tab: Tab }) {
           </span>
         )}
       </span>
+      <DiskSpace path={tab.path} listing={tab.listing} />
     </div>
+  );
+}
+
+/** Free space on the disk the folder is on (re-read when the folder's contents change). */
+function DiskSpace({ path, listing }: { path: string; listing: Tab["listing"] }) {
+  const [space, setSpace] = useState<{ free: number; total: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void api.diskSpace(path).then((s) => alive && setSpace(s)).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [path, listing]);
+  if (!space || !space.total) return null;
+  const used = 1 - space.free / space.total;
+  return (
+    <span className={`footer-space${used > 0.9 ? " low" : ""}`} title={`空き ${formatSize(space.free)} / ${formatSize(space.total)}`}>
+      <span className="space-bar"><span style={{ width: `${used * 100}%` }} /></span>
+      空き {formatSize(space.free)}
+    </span>
   );
 }

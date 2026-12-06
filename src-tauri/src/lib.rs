@@ -2,6 +2,7 @@ mod default_app;
 mod fs_ops;
 mod grep;
 mod icons;
+mod jobs;
 mod menu;
 mod network;
 mod persist;
@@ -37,6 +38,7 @@ pub fn run() {
         .manage(default_app::PendingOpens::default())
         .manage(resident::Hotkey::default())
         .manage(grep::GrepState::default())
+        .manage(jobs::Jobs::default())
         .register_asynchronous_uri_scheme_protocol("icon", {
             let cache = icons::IconCache::default();
             move |ctx, request, responder| icons::handle(ctx.app_handle(), cache.clone(), request, responder)
@@ -69,8 +71,6 @@ pub fn run() {
             fs_ops::rename_path,
             fs_ops::create_dir,
             fs_ops::create_file,
-            fs_ops::copy_paths,
-            fs_ops::move_paths,
             fs_ops::open_terminal,
             fs_ops::quick_look,
             fs_ops::read_preview,
@@ -90,6 +90,14 @@ pub fn run() {
             resident::hide_quick,
             resident::open_in_main,
             resident::set_quick_hotkey,
+            fs_ops::untrash,
+            fs_ops::dir_size,
+            fs_ops::disk_space,
+            jobs::job_transfer,
+            jobs::job_restore,
+            jobs::job_control,
+            jobs::job_resolve,
+            jobs::rename_batch,
             grep::grep_start,
             grep::grep_cancel,
             grep::open_in_editor,

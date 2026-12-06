@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { api, errText } from "./api";
 import { toAccelerator } from "./platform";
 import { applyAppearance, DEFAULT_SETTINGS } from "./settings";
-import type { Dialog, Layout, MenuItemDef, Pane, Place, Server, Settings, SortKey, Tab, Toast } from "./types";
+import type { Dialog, Layout, Listing, MenuItemDef, Pane, Place, Server, Settings, SortKey, Tab, Toast } from "./types";
 import { visibleEntries } from "./view";
 
 const PANE_COUNT = 4;
@@ -31,7 +31,7 @@ function makeTab(path: string, saved?: Partial<SavedTab>): Tab {
     id: uid(),
     path,
     listing: null,
-    loading: true,
+    loading: false, // tabs not on screen are read when first shown
     error: null,
     history,
     histIndex: Math.min(saved?.histIndex ?? history.length - 1, history.length - 1),
@@ -75,6 +75,8 @@ interface State {
   paletteOpen: boolean;
   settingsOpen: string | null;
   searchOpen: boolean;
+  /** Paths being renamed in the batch rename dialog. */
+  batchRename: string[] | null;
   pendingKeys: string;
   filterFocus: string | null;
   menu: { x: number; y: number; items: (MenuItemDef | null)[] } | null;
@@ -122,6 +124,7 @@ export const useStore = create<State>((set, get) => ({
   paletteOpen: false,
   settingsOpen: null,
   searchOpen: false,
+  batchRename: null,
   pendingKeys: "",
   filterFocus: null,
   menu: null,
@@ -155,7 +158,12 @@ export const useStore = create<State>((set, get) => ({
       activePane: Math.min(saved?.activePane ?? 0, PANE_COUNT - 1),
       ready: true,
     });
-    for (const pane of panes) for (const tab of pane.tabs) void loadInto(tab.id, tab.path, { initial: true });
+    // Only tabs on screen are read now; the rest load when first shown (restoring many tabs,
+    // some on a NAS, no longer slows down start-up).
+    loadShownTabs();
+    useStore.subscribe((st, prev) => {
+      if (st.panes !== prev.panes || st.layout !== prev.layout) loadShownTabs();
+    });
     configureSearch(settings);
     applyHotkey(settings);
     void api.discoverServers().then((d) => set({ discovered: d.map((s) => ({ name: s.name, url: s.url })) }));
@@ -355,6 +363,44 @@ function parse(raw: string | null) {
 
 /* ---------- loading folders ---------- */
 
+/** Folder sizes computed earlier, put into the listing so the size column and sort use them. */
+export function withSizes(listing: Listing, sizes: Record<string, number>): Listing {
+  return { ...listing, entries: listing.entries.map((e) => (e.isDir && sizes[e.path] !== undefined ? { ...e, size: sizes[e.path] } : e)) };
+}
+
+/** Loads tabs that are on screen but have never been read. */
+const requested = new Set<string>();
+function loadShownTabs() {
+  const s = useStore.getState();
+  for (const p of s.panes.slice(0, paneCount(s.layout))) {
+    const t = p.tabs[p.active];
+    // (New tabs start with loading: true, so "already asked for" is tracked separately.)
+    if (t && !t.listing && !requested.has(t.id)) {
+      requested.add(t.id);
+      void loadInto(t.id, t.path, { initial: true });
+    }
+  }
+}
+
+/** Whether the main window is on screen (it stays alive, hidden, while Folio is resident). */
+let shown = true;
+const dirty = new Set<string>();
+export function setWindowShown(v: boolean) {
+  shown = v;
+  if (v) {
+    // Catch up on folders that changed while hidden.
+    const ids = [...dirty];
+    dirty.clear();
+    ids.forEach((id) => void useStore.getState().refresh(id));
+  }
+}
+export const windowShown = () => shown && !document.hidden;
+/** A watched folder changed: reload now, or once the window is shown again. */
+export function onFolderChanged(tabId: string) {
+  if (windowShown()) void useStore.getState().refresh(tabId);
+  else dirty.add(tabId);
+}
+
 const inflight = new Set<string>();
 
 /** The share a network path lives on: /Volumes/<name> on macOS, \\host\share on Windows. */
@@ -377,6 +423,7 @@ async function learnRemote(path: string) {
 }
 
 async function loadInto(tabId: string, path: string, opts: NavOpts) {
+  requested.add(tabId);
   const { patchTab, findTab, toast } = useStore.getState();
   const before = findTab(tabId);
   if (!before) return;
@@ -393,7 +440,8 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
       const next: Tab = {
         ...t,
         path: listing.path,
-        listing,
+        listing: t.dirSizes && listing.path === t.path ? withSizes(listing, t.dirSizes) : listing,
+        dirSizes: listing.path === t.path ? t.dirSizes : undefined,
         loading: false,
         error: null,
         offline: false,

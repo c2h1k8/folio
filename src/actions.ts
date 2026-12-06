@@ -1,6 +1,9 @@
-import { api, errText } from "./api";
+import { api, errText, type Choice, type JobDone } from "./api";
+import { formatBinding } from "./commands";
+import { runJob } from "./jobs";
+import { recordUndo } from "./undo";
 import { isMac } from "./platform";
-import { mountRoot, paneCount, useStore } from "./store";
+import { mountRoot, paneCount, useStore, withSizes } from "./store";
 import type { Entry, Layout, SortKey } from "./types";
 import { visibleEntries } from "./view";
 
@@ -197,17 +200,32 @@ export function copy(mode: "copy" | "cut" = "copy") {
   S().toast({ kind: "info", text: `${paths.length} 項目を${mode === "copy" ? "コピー" : "切り取り"}` });
 }
 
-async function transfer(paths: string[], dest: string, move: boolean) {
+const summary = (d: JobDone, verb: string) =>
+  [`${d.created.length} 項目を${verb}しました`, d.skipped && `${d.skipped} 項目はスキップ`, d.replaced && `置き換えた ${d.replaced} 項目はゴミ箱へ`].filter(Boolean).join("・");
+
+/** Copy / move as a background job (progress, pause, cancel, same-name questions) with undo. */
+async function transfer(paths: string[], dest: string, move: boolean, policy?: Choice) {
   const s = S();
   const verb = move ? "移動" : "コピー";
-  const busy = s.toast({ kind: "info", text: `${paths.length} 項目を${verb}中…`, sticky: true });
   try {
-    const created = await (move ? api.movePaths(paths, dest) : api.copyPaths(paths, dest));
-    s.dismissToast(busy);
-    s.toast({ kind: "success", text: `${created.length} 項目を${verb}しました` });
-    return created;
+    const d = await runJob(`${paths.length} 項目を${verb}`, () => api.jobTransfer(paths, dest, move, policy ?? s.settings.conflictPolicy));
+    if (d.cancelled) s.toast({ kind: "info", text: `${verb}を中止しました（済んだ分はそのままです）` });
+    else if (d.error) s.toast({ kind: "error", text: `${verb}に失敗: ${d.error}` });
+    else s.toast({ kind: "success", text: summary(d, verb) });
+    if (d.moved.length) {
+      if (move) {
+        const back = d.moved.map(([from, to]) => ({ from: to, to: from }));
+        recordUndo("移動", async () => {
+          const r = await runJob("移動を元に戻す", () => api.jobRestore(back));
+          if (r.error) throw r.error;
+        });
+      } else {
+        const created = d.created;
+        recordUndo("コピー", async () => void (await api.trashPaths(created)));
+      }
+    }
+    return d.created;
   } catch (e) {
-    s.dismissToast(busy);
     s.toast({ kind: "error", text: `${verb}に失敗: ${errText(e)}` });
   } finally {
     refreshPath(dest);
@@ -240,7 +258,7 @@ export async function transferToOther(move: boolean) {
 export async function duplicate() {
   const { tab } = current();
   const paths = selection();
-  if (paths.length) await transfer(paths, tab.path, false);
+  if (paths.length) await transfer(paths, tab.path, false, "keepBoth");
 }
 
 export async function trash(skipConfirm = false) {
@@ -260,8 +278,9 @@ export async function trash(skipConfirm = false) {
     return;
   }
   try {
-    await api.trashPaths(paths);
-    s.toast({ kind: "success", text: `${paths.length} 項目をゴミ箱に移動しました` });
+    const items = await api.trashPaths(paths);
+    recordUndo("ゴミ箱に入れる", () => api.untrash(items));
+    s.toast({ kind: "success", text: `${paths.length} 項目をゴミ箱に移動しました（${formatBinding("mod+z")} で元に戻す）` });
     s.patchTab(tab.id, { marked: [] });
   } catch (e) {
     s.toast({ kind: "error", text: `ゴミ箱に移動できません: ${errText(e)}` });
@@ -287,7 +306,9 @@ export async function commitRename(tabId: string, path: string, newName: string)
   s.patchTab(tabId, { renaming: null });
   if (!newName || newName === nameOf(path)) return;
   try {
-    await api.renamePath(path, newName);
+    const to = await api.renamePath(path, newName);
+    const oldName = nameOf(path);
+    recordUndo("名前の変更", async () => void (await api.renameBatch([{ from: to, to: oldName }])));
     await focusName(tabId, newName);
   } catch (e) {
     s.toast({ kind: "error", text: errText(e) });
@@ -306,6 +327,7 @@ export async function newFolder() {
   const name = freeName("新規フォルダ");
   try {
     const path = await api.createDir(tab.path, name);
+    recordUndo("新規フォルダ", async () => void (await api.trashPaths([path])));
     // Like Finder: the new folder is created and its name is ready to type over.
     await focusName(tab.id, name, path);
   } catch (e) {
@@ -318,6 +340,7 @@ export async function newFile() {
   const name = freeName("新規ファイル", ".txt");
   try {
     const path = await api.createFile(tab.path, name);
+    recordUndo("新規ファイル", async () => void (await api.trashPaths([path])));
     await focusName(tab.id, name, path);
   } catch (e) {
     s.toast({ kind: "error", text: errText(e) });
@@ -506,4 +529,56 @@ export async function openExternal() {
     if (isDir && existing >= 0) return s.activateTab(s.activePane, existing);
     s.newTab(s.activePane, dirs[i], isDir ? undefined : p.split(/[\\/]/).pop());
   });
+}
+
+/* ---------- batch rename, folder sizes ---------- */
+
+export function openBatchRename() {
+  const paths = selection();
+  if (!paths.length) return;
+  // One item selected: the whole folder is usually what's meant… but only if nothing is marked.
+  const { tab } = current();
+  const all = paths.length === 1 && !tab.marked.length ? visibleEntries(tab, S().settings).map((e) => e.path) : paths;
+  S().set({ batchRename: all });
+}
+
+export async function applyBatchRename(items: { from: string; to: string }[]) {
+  const s = S();
+  try {
+    const done = await api.renameBatch(items);
+    s.set({ batchRename: null });
+    s.toast({ kind: "success", text: `${done.length} 項目の名前を変更しました` });
+    if (done.length) {
+      const back = done.map(([from, to]) => ({ from: to, to: nameOf(from) }));
+      recordUndo("一括リネーム", async () => void (await api.renameBatch(back)));
+    }
+    refreshPath(current().tab.path);
+  } catch (e) {
+    s.toast({ kind: "error", text: errText(e) });
+  }
+}
+
+/** Sizes of the selected folders (or every folder here when none is selected). */
+export async function computeDirSizes() {
+  const { s, tab } = current();
+  const vis = visibleEntries(tab, s.settings);
+  const marked = tab.marked.length ? new Set(tab.marked) : null;
+  const dirs = vis.filter((e) => e.isDir && (!marked || marked.has(e.path)));
+  if (!dirs.length) return s.toast({ kind: "info", text: "フォルダがありません" });
+  const busy = s.toast({ kind: "info", text: `${dirs.length} 個のフォルダのサイズを計算中…`, sticky: true });
+  const sizes: Record<string, number> = { ...(tab.dirSizes ?? {}) };
+  let next = 0;
+  // A few at a time: in parallel, but not so many that a NAS chokes.
+  const worker = async () => {
+    while (next < dirs.length) {
+      const d = dirs[next++];
+      const r = await api.dirSize(d.path).catch(() => null);
+      if (r) sizes[d.path] = r.bytes;
+      const t = S().findTab(tab.id);
+      if (t?.listing && t.path === tab.path) S().patchTab(tab.id, { dirSizes: { ...sizes }, listing: withSizes(t.listing, { ...sizes }) });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, dirs.length) }, worker));
+  s.dismissToast(busy);
+  s.toast({ kind: "success", text: "フォルダのサイズを計算しました（サイズ順に並べ替えられます）" });
 }

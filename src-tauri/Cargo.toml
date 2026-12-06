@@ -42,10 +42,18 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSData", "NSDictionary", "NSGeometry"] }
 objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSGraphicsContext", "objc2-core-foundation"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+xattr = "1"
+
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_NetworkManagement_WNet", "Win32_NetworkManagement_NetManagement", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_Com"] }
 png = "0.18"
+
+# The dev build is optimized a little so searching a large index stays snappy while developing.
+[profile.dev]
+opt-level = 1
 
 [profile.release]
 codegen-units = 1
