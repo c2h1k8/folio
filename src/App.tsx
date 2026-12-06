@@ -40,6 +40,7 @@ export default function App() {
       .then(() => {
         autoUpdate();
         void openExternal();
+        if (import.meta.env.DEV) void import("./devDriver").then((d) => d.startDevDriver());
       });
     window.addEventListener("keydown", onKeyDown);
     installGestures();

@@ -1,4 +1,5 @@
 mod archive;
+mod disktools;
 mod clipboard;
 mod default_app;
 mod dragout;
@@ -126,6 +127,7 @@ pub fn run() {
             persist::load_json,
             persist::save_json,
             persist::config_dir,
+            disktools::trash_restore_items,
             persist::write_text_file,
             persist::read_text_file,
             search::search_configure,

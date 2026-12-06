@@ -85,6 +85,8 @@ interface State {
   /** "jump": the palette lists folders you go to often (g j). */
   paletteMode: "all" | "jump";
   settingsOpen: string | null;
+  /** Text in the search field of the settings. */
+  settingsQuery: string;
   searchOpen: boolean;
   /** Paths being renamed in the batch rename dialog. */
   batchRename: string[] | null;
@@ -139,6 +141,7 @@ export const useStore = create<State>((set, get) => ({
   paletteOpen: false,
   paletteMode: "all",
   settingsOpen: null,
+  settingsQuery: "",
   searchOpen: false,
   batchRename: null,
   pendingKeys: "",
@@ -476,6 +479,7 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
         listing: t.dirSizes && listing.path === t.path ? withSizes(listing, t.dirSizes) : listing,
         dirSizes: listing.path === t.path ? t.dirSizes : undefined,
         compare: listing.path === t.path ? t.compare : undefined,
+        usage: listing.path === t.path ? t.usage : undefined,
         loading: false,
         error: null,
         offline: false,

@@ -12,6 +12,10 @@ export interface Entry {
   /** Search results / tag views: the folder the item is in. */
   dir?: string;
   tags?: TagDef[];
+  /** Duplicate view: the group of identical files (1, 2, …). */
+  group?: number;
+  /** Trash view: where the item came from, when known. */
+  original?: string;
 }
 
 export interface TagDef {
@@ -75,6 +79,8 @@ export interface Tab {
   editingPath: boolean;
   /** True when the OS refused a watcher (e.g. some network shares): refresh by polling. */
   polled: boolean;
+  /** "Space used" view: a bar per item for its share of the folder (c u). */
+  usage?: boolean;
   /** Folder sizes computed on request (path → bytes). */
   dirSizes?: Record<string, number>;
   /** Result of comparing with the other pane (name → state). */
@@ -107,6 +113,8 @@ export interface Toast {
 export interface Favorite {
   name: string;
   path: string;
+  /** Folder in the favorites, as names joined with "/" ("仕事/顧客"); none = top level. */
+  group?: string;
 }
 
 export interface Server {
@@ -131,10 +139,16 @@ export interface Settings {
   /** Columns shown in the file list. Narrow panes drop the less important ones first. */
   columns: Record<ColumnKey, boolean>;
   showSidebar: boolean;
+  /** Sidebar groups folded away (ids such as "fav", "tags"). */
+  sidebarCollapsed: string[];
+  /** Sidebar groups not shown at all. */
+  sidebarHidden: string[];
   showPreview: boolean;
   /** Command id → key bindings that replace the defaults. */
   keymap: Record<string, string[]>;
   favorites: Favorite[];
+  /** Folders of the favorites in display order (also keeps empty ones). */
+  favoriteGroups: string[];
   tagDefs: TagDef[];
   savedSearches: SavedSearch[];
   workspaces: Workspace[];
