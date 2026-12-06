@@ -140,6 +140,8 @@ export interface Settings {
   workspaces: Workspace[];
   /** Features that can be switched off (Settings → 機能). */
   migemo: boolean;
+  /** Remember the folders you visit, for "jump to a frequent folder" (g j). */
+  frecency: boolean;
   showTags: boolean;
   thumbnails: boolean;
   zipBrowse: boolean;

@@ -617,6 +617,30 @@ pub struct Preview {
     text: Option<String>,
     count: Option<usize>,
     truncated: bool,
+    /// Folders: the first items (folders first, then by name).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    items: Vec<PreviewItem>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewItem {
+    name: String,
+    is_dir: bool,
+}
+
+/// The first items of a folder for the preview, and how many there are.
+fn folder_preview(p: &Path) -> (Option<usize>, Vec<PreviewItem>) {
+    let Ok(rd) = fs::read_dir(p) else { return (None, Vec::new()) };
+    let mut all: Vec<PreviewItem> = rd
+        .flatten()
+        .map(|e| PreviewItem { name: e.file_name().to_string_lossy().into_owned(), is_dir: e.file_type().map(|t| t.is_dir()).unwrap_or(false) })
+        .filter(|i| !i.name.starts_with('.'))
+        .collect();
+    let count = all.len();
+    all.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    all.truncate(40);
+    (Some(count), all)
 }
 
 /// Content for the preview pane: the start of text files, or the item count of folders.
@@ -626,8 +650,8 @@ pub async fn read_preview(path: String) -> Result<Preview, String> {
         let p = PathBuf::from(&path);
         let meta = fs::metadata(&p).map_err(|e| e.to_string())?;
         if meta.is_dir() {
-            let count = fs::read_dir(&p).map(|rd| rd.count()).ok();
-            return Ok(Preview { kind: "dir".into(), text: None, count, truncated: false });
+            let (count, items) = folder_preview(&p);
+            return Ok(Preview { kind: "dir".into(), text: None, count, truncated: false, items });
         }
         const LIMIT: usize = 128 * 1024;
         use std::io::Read;
@@ -645,8 +669,8 @@ pub async fn read_preview(path: String) -> Result<Preview, String> {
         }
         .filter(|t| !t.contains('\0'));
         Ok(match text {
-            Some(t) => Preview { kind: "text".into(), text: Some(t), count: None, truncated: meta.len() as usize > LIMIT },
-            None => Preview { kind: "binary".into(), text: None, count: None, truncated: false },
+            Some(t) => Preview { kind: "text".into(), text: Some(t), count: None, truncated: meta.len() as usize > LIMIT, items: Vec::new() },
+            None => Preview { kind: "binary".into(), text: None, count: None, truncated: false, items: Vec::new() },
         })
     })
     .await

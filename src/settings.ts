@@ -90,6 +90,7 @@ export const DEFAULT_SETTINGS: Settings = {
   savedSearches: [],
   workspaces: [],
   migemo: true,
+  frecency: true,
   showTags: true,
   thumbnails: true,
   zipBrowse: true,

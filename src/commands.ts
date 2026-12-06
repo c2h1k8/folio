@@ -43,6 +43,7 @@ export const COMMANDS: Command[] = [
   { id: "go-desktop", category: "移動", title: "デスクトップへ", keys: ["g shift+d"], run: () => A.goPlace("desktop") },
   { id: "go-documents", category: "移動", title: "書類へ", keys: ["g c"], run: () => A.goPlace("documents") },
   { id: "go-downloads", category: "移動", title: "ダウンロードへ", keys: ["g d"], run: () => A.goPlace("downloads") },
+  { id: "jump", category: "移動", title: "よく行くフォルダへジャンプ…", keys: ["g j", "mod+e"], run: () => S().set({ paletteOpen: true, paletteMode: "jump" }) },
   { id: "goto", category: "移動", title: "パスを入力して移動…", keys: ["mod+l"], run: () => S().patchTab(A.current().tab.id, { editingPath: true }) },
   { id: "search", category: "移動", title: "PC 全体からファイル / フォルダを検索", keys: ["mod+f", "mod+shift+f"], run: () => S().set({ searchOpen: true }) },
   { id: "filter", category: "移動", title: "絞り込み", keys: ["/"], run: () => S().set({ filterFocus: A.current().tab.id }) },
@@ -65,7 +66,7 @@ export const COMMANDS: Command[] = [
   { id: "compare-clear", category: "ペイン", title: "比較の表示を消す", keys: ["c x"], run: () => O.clearCompare() },
   { id: "view-grid", category: "表示", title: "一覧 / サムネイル表示を切り替え", keys: ["v"], run: () => A.toggleGrid() },
   { id: "workspace-save", category: "ワークスペース", title: "ワークスペースとして保存…", keys: ["w s"], run: () => O.saveWorkspace() },
-  { id: "workspace-open", category: "ワークスペース", title: "ワークスペースを開く…", keys: ["w o"], run: () => S().set({ paletteOpen: true }) },
+  { id: "workspace-open", category: "ワークスペース", title: "ワークスペースを開く…", keys: ["w o"], run: () => S().set({ paletteOpen: true, paletteMode: "all" }) },
   ...[0, 1, 2, 3, 4, 5, 6].map((n) => ({
     id: `tag-${n + 1}`,
     category: "タグ",
@@ -126,7 +127,7 @@ export const COMMANDS: Command[] = [
   { id: "sort-ext", category: "表示", title: "並べ替え: 種類", keys: ["s e"], run: () => A.setSort("ext") },
   { id: "refresh", category: "表示", title: "再読み込み", keys: ["mod+r"], run: () => void S().refresh(A.current().tab.id) },
 
-  { id: "palette", category: "その他", title: "コマンドパレット", keys: ["mod+k", ":", "mod+shift+p"], run: () => S().set({ paletteOpen: true }) },
+  { id: "palette", category: "その他", title: "コマンドパレット", keys: ["mod+k", ":", "mod+shift+p"], run: () => S().set({ paletteOpen: true, paletteMode: "all" }) },
   { id: "settings", category: "その他", title: "設定", keys: ["mod+,"], run: () => S().set({ settingsOpen: "general" }) },
   { id: "shortcuts", category: "その他", title: "キーボードショートカット", keys: ["?"], run: () => S().set({ settingsOpen: "keys" }) },
   { id: "check-update", category: "その他", title: "アップデートを確認", keys: [], run: () => void checkForUpdate(true) },

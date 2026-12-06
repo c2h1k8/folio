@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api, errText } from "./api";
 import { toAccelerator } from "./platform";
+import { loadVisits, recordVisit } from "./frecency";
 import { applyAppearance, DEFAULT_SETTINGS, mergeSettings } from "./settings";
 import type { Dialog, Layout, Listing, MenuItemDef, Pane, Place, Server, Settings, SortKey, Tab, Toast } from "./types";
 import { visibleEntries } from "./view";
@@ -81,6 +82,8 @@ interface State {
   closedTabs: string[];
   toasts: Toast[];
   paletteOpen: boolean;
+  /** "jump": the palette lists folders you go to often (g j). */
+  paletteMode: "all" | "jump";
   settingsOpen: string | null;
   searchOpen: boolean;
   /** Paths being renamed in the batch rename dialog. */
@@ -134,6 +137,7 @@ export const useStore = create<State>((set, get) => ({
   closedTabs: [],
   toasts: [],
   paletteOpen: false,
+  paletteMode: "all",
   settingsOpen: null,
   searchOpen: false,
   batchRename: null,
@@ -153,6 +157,7 @@ export const useStore = create<State>((set, get) => ({
       api.places(),
       api.loadJson("settings").catch(() => null),
       api.loadJson("session").catch(() => null),
+      loadVisits(),
     ]);
     const settings: Settings = mergeSettings(parse(rawSettings) as Partial<Settings>);
     const saved = settings.startup === "restore" ? (parse(rawSession) as SavedSession | null) : null;
@@ -498,6 +503,7 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
       return next;
     });
     if (wasOffline) toast({ kind: "success", text: `再接続しました: ${listing.path}` });
+    if (!opts.keep && !opts.initial && st.settings.frecency) recordVisit(listing.path);
     // (Re)start watching: needed for a new folder and after a connection came back.
     if ((!opts.keep || wasOffline) && !listing.path.startsWith("folio://")) {
       const watched = await api.watchDir(tabId, listing.path);

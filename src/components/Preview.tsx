@@ -9,6 +9,12 @@ import { FileIcon, kindOf } from "./Icon";
 const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif", "heic", "tif", "tiff"]);
 const VIDEO = new Set(["mp4", "mov", "m4v", "webm"]);
 const AUDIO = new Set(["mp3", "wav", "m4a", "aac", "ogg", "flac"]);
+const MARKDOWN = new Set(["md", "markdown", "mdown", "mkd"]);
+
+type Rich = typeof import("../richPreview");
+let rich: Promise<Rich> | null = null;
+/** The colouring / Markdown code is loaded the first time it is needed. */
+const loadRich = () => (rich ??= import("../richPreview"));
 
 /** Shows the item under the cursor of the active pane. */
 export function PreviewPanel() {
@@ -28,6 +34,7 @@ export function PreviewPanel() {
 function PreviewBody({ entry, dateFormat }: { entry: Entry; dateFormat: "absolute" | "relative" }) {
   const [data, setData] = useState<PreviewData | null>(null);
   const [failed, setFailed] = useState(false);
+  const [dims, setDims] = useState<string | null>(null);
   const ext = entry.ext;
   const media = IMAGE.has(ext) || VIDEO.has(ext) || AUDIO.has(ext) || ext === "pdf";
 
@@ -40,16 +47,29 @@ function PreviewBody({ entry, dateFormat }: { entry: Entry; dateFormat: "absolut
 
   const src = media ? convertFileSrc(entry.path) : "";
   let body: React.ReactNode;
-  if (IMAGE.has(ext) && !failed) body = <img className="preview-img" src={src} alt="" draggable={false} onError={() => setFailed(true)} />;
+  if (IMAGE.has(ext) && !failed)
+    body = (
+      <img
+        className="preview-img"
+        src={src}
+        alt=""
+        draggable={false}
+        onError={() => setFailed(true)}
+        onLoad={(e) => e.currentTarget.naturalWidth && setDims(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)}
+      />
+    );
   else if (VIDEO.has(ext)) body = <video className="preview-img" src={src} controls muted />;
   else if (AUDIO.has(ext)) body = <audio src={src} controls />;
   else if (ext === "pdf") body = <iframe className="preview-pdf" src={src} title={entry.name} />;
-  else if (data?.kind === "text")
+  else if (data?.kind === "text") body = <TextPreview entry={entry} text={data.text ?? ""} truncated={data.truncated} />;
+  else if (data?.kind === "dir" && data.items?.length)
     body = (
-      <pre className="preview-text">
-        {data.text}
-        {data.truncated && "\n…（先頭のみ表示）"}
-      </pre>
+      <ul className="preview-items">
+        {data.items.map((it) => (
+          <li key={it.name} className={it.isDir ? "dir" : ""}>{it.name}</li>
+        ))}
+        {(data.count ?? 0) > data.items.length && <li className="more">ほか {(data.count ?? 0) - data.items.length} 項目</li>}
+      </ul>
     );
   else
     body = (
@@ -61,12 +81,15 @@ function PreviewBody({ entry, dateFormat }: { entry: Entry; dateFormat: "absolut
   const rows: [string, string][] = [
     ["種類", entry.isDir ? "フォルダ" : entry.ext ? `${entry.ext.toUpperCase()} ファイル` : "ファイル"],
     ...(entry.isDir ? (data?.count !== undefined ? [["項目数", `${data.count} 項目`] as [string, string]] : []) : [["サイズ", formatSize(entry.size)] as [string, string]]),
+    ...(dims ? [["大きさ", `${dims} px`] as [string, string]] : []),
     ["更新日", formatDate(entry.modified, dateFormat)],
+    ...(entry.created ? [["作成日", formatDate(entry.created, dateFormat)] as [string, string]] : []),
     ["場所", entry.path],
   ];
+  const textual = data?.kind === "text" || (data?.kind === "dir" && !!data.items?.length);
   return (
     <>
-      <div className={`preview-media k-${kindOf(entry)}`}>{body}</div>
+      <div className={`preview-media k-${kindOf(entry)}${textual ? " textual" : ""}`}>{body}</div>
       <div className="preview-name">{entry.name}</div>
       <dl className="preview-meta">
         {rows.map(([k, v]) => (
@@ -79,3 +102,104 @@ function PreviewBody({ entry, dateFormat }: { entry: Entry; dateFormat: "absolut
     </>
   );
 }
+
+/** Text files: Markdown rendered, CSV / TSV as a table, code coloured, anything else as is. */
+function TextPreview({ entry, text, truncated }: { entry: Entry; text: string; truncated: boolean }) {
+  const ext = entry.ext;
+  const [html, setHtml] = useState<string | null>(null);
+  const [mdSource, setMdSource] = useState(false);
+  const md = MARKDOWN.has(ext) && !mdSource;
+
+  useEffect(() => {
+    let alive = true;
+    setHtml(null);
+    void loadRich().then((r) => {
+      if (!alive) return;
+      if (md) setHtml(r.renderMarkdown(text, entry.path));
+      else {
+        const lang = r.languageOf(ext);
+        if (lang) setHtml(r.highlight(text, lang));
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [text, ext, md, entry.path]);
+
+  const more = truncated && <div className="preview-more">…（先頭のみ表示）</div>;
+  if (ext === "csv" || ext === "tsv") return <><CsvTable text={text} tab={ext === "tsv"} />{more}</>;
+  if (md && html !== null)
+    return (
+      <>
+        <div
+          className="preview-md"
+          onClick={(e) => {
+            const a = (e.target as HTMLElement).closest("a");
+            if (!a) return;
+            e.preventDefault();
+            const href = a.getAttribute("href") ?? "";
+            if (/^https?:\/\//i.test(href)) void api.openUrl(href);
+          }}
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+        <button className="btn small ghost preview-toggle" onClick={() => setMdSource(true)}>ソースを表示</button>
+        {more}
+      </>
+    );
+  return (
+    <>
+      {html !== null ? <pre className="preview-text hl" dangerouslySetInnerHTML={{ __html: html }} /> : <pre className="preview-text">{text}</pre>}
+      {MARKDOWN.has(ext) && <button className="btn small ghost preview-toggle" onClick={() => setMdSource(false)}>表示に戻す</button>}
+      {more}
+    </>
+  );
+}
+
+/** A small CSV / TSV reader: quoted fields with commas, quotes and line breaks inside. */
+export function parseCsv(text: string, sep: string, maxRows = 200): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length && rows.length < maxRows; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; }
+        else quoted = false;
+      } else field += ch;
+    } else if (ch === '"' && field === "") quoted = true;
+    else if (ch === sep) { row.push(field); field = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = "";
+    } else field += ch;
+  }
+  if ((field || row.length) && rows.length < maxRows) rows.push([...row, field]);
+  return rows;
+}
+
+function CsvTable({ text, tab }: { text: string; tab: boolean }) {
+  const rows = parseCsv(text.replace(/^\uFEFF/, ""), tab ? "\t" : ",");
+  if (!rows.length) return null;
+  const [head, ...body] = rows;
+  const cols = Math.min(30, Math.max(...rows.map((r) => r.length)));
+  return (
+    <div className="preview-table">
+      <table>
+        <thead>
+          <tr>{Array.from({ length: cols }, (_, i) => <th key={i}>{head[i] ?? ""}</th>)}</tr>
+        </thead>
+        <tbody>
+          {body.map((r, i) => (
+            <tr key={i}>{Array.from({ length: cols }, (_, j) => <td key={j}>{r[j] ?? ""}</td>)}</tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+

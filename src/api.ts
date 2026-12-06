@@ -6,6 +6,8 @@ export interface Preview {
   text?: string;
   count?: number;
   truncated: boolean;
+  /** Folders: the first items (hidden ones left out). */
+  items?: { name: string; isDir: boolean }[];
 }
 
 export interface SearchHit {
