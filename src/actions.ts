@@ -772,6 +772,8 @@ async function busy<T>(label: string, fn: () => Promise<T>): Promise<T> {
 /** A path inside a zip file being browsed like a folder. */
 export const inZip = (path: string) => /\.zip[\\/]/i.test(path) || (/\.zip$/i.test(path) && S().panes.some((p) => p.tabs.some((t) => t.path === path)));
 const isZipFile = (e: Entry) => !e.isDir && e.ext === "zip";
+/** Archives "extract here" understands: zip, tar, tar.gz / tgz, 7z. */
+export const isArchiveFile = (e: Entry) => !e.isDir && (/^(zip|tar|tgz|7z)$/.test(e.ext) || /\.tar\.gz$/i.test(e.name));
 
 /** Items inside a zip can only be copied out or opened. */
 function zipReadOnly(paths: string[]) {
@@ -801,8 +803,8 @@ export async function zipCreate() {
 /** Extracts the selected zip files next to them. */
 export async function zipExtractHere() {
   const { s, tab } = current();
-  const zips = (tab.listing?.entries ?? []).filter((e) => selection().includes(e.path) && isZipFile(e));
-  if (!zips.length) return s.toast({ kind: "info", text: "zip ファイルを選んでください" });
+  const zips = (tab.listing?.entries ?? []).filter((e) => selection().includes(e.path) && isArchiveFile(e));
+  if (!zips.length) return s.toast({ kind: "info", text: "zip・tar・tar.gz・7z ファイルを選んでください" });
   for (const z of zips) {
     try {
       const out = await busy(`${z.name} を展開`, () => api.zipExtractHere(z.path));
@@ -835,6 +837,17 @@ export function imageBatch() {
   const paths = selection().filter((p) => IMAGE_EXT.test(p) && !/\.zip[\\/]/i.test(p));
   if (!paths.length) return S().toast({ kind: "info", text: "画像ファイルを選んでください" });
   S().set({ imageBatch: paths });
+}
+
+/** Photos by date: the selected pictures, or every picture here when one or none is selected. */
+export function photoOrganize() {
+  const { s, tab } = current();
+  if (!realFolder()) return;
+  const images = (tab.listing?.entries ?? []).filter((e) => !e.isDir && IMAGE_EXT.test(e.name));
+  const picked = selection().filter((p) => IMAGE_EXT.test(p));
+  const paths = picked.length > 1 ? picked : images.map((e) => e.path);
+  if (!paths.length) return s.toast({ kind: "info", text: "このフォルダに写真がありません" });
+  s.set({ photoOrganize: paths });
 }
 
 /** Joins the selected PDFs, in the order they were marked, into one file here. */

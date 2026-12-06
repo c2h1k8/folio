@@ -769,3 +769,26 @@ select.text-input { appearance: auto; }
 /* names win over the folder shown next to them (search, tags, duplicates) */
 .c-name .name { flex: 0 1 auto; min-width: min(8em, 40%); }
 .row-dir { flex: 1 1 0; }
+
+/* organizing rules */
+.rule-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; background: var(--bg-2); }
+.rule-card.off { opacity: .6; }
+.rule-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.rule-title { flex: 1; font-weight: 600; }
+.rule-grid { display: grid; grid-template-columns: 96px 1fr; gap: 8px 12px; align-items: center; font-size: 12px; }
+.rule-grid > span:nth-child(odd) { color: var(--text-2); }
+.rule-path { display: flex; gap: 6px; }
+.rule-path .text-input { flex: 1; }
+.rule-days { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
+.rule-days .text-input { width: 72px; }
+.rule-row { grid-template-columns: minmax(0,1fr) 64px minmax(0,1.3fr) 120px; }
+.rule-verb { font-size: 11px; text-align: center; border-radius: 4px; color: var(--accent); }
+.rule-verb.trash { color: var(--danger, #ff6b81); }
+.rule-name { color: var(--dim); font-size: 11px; text-align: right; }
+.photo-nodate { margin-left: 6px; font-size: 10px; color: var(--dim); border: 1px solid var(--line-2); border-radius: 4px; padding: 0 4px; }
+
+/* one pane: nothing to tell apart, so no focus frame */
+.layout-single .pane.active { border-color: var(--line); box-shadow: none; }
+.layout-single .pane.active::before { opacity: 0; }
+.layout-single .pane-num { display: none; }
+.dialog.batch:focus, .dialog.wide:focus { outline: none; }

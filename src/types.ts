@@ -18,6 +18,38 @@ export interface Entry {
   original?: string;
 }
 
+/** An automatic organizing rule: files in `folder` that match are moved, trashed or tagged. */
+export interface Rule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  folder: string;
+  /** Extensions, comma or space separated ("jpg png"); empty matches any file. */
+  exts: string;
+  /** Text in the name, or a pattern with * and ?; empty matches any name. */
+  pattern: string;
+  /** Only files not changed for this many days (0 = any age). */
+  olderDays: number;
+  action: "move" | "trash" | "tag";
+  /** Move: a folder, absolute or inside `folder`; {yyyy} {mm} {ext} use the file's date and type. */
+  target: string;
+  /** Tag: the tag's name. */
+  tag: string;
+  /** Run every hour without asking (not for "trash"). */
+  auto: boolean;
+}
+
+export interface RulePlanItem {
+  rule: string;
+  path: string;
+  name: string;
+  action: Rule["action"];
+  dest?: string;
+  /** The destination as shown: relative to the rule's folder when inside it. */
+  destLabel?: string;
+  tag?: string;
+}
+
 export interface TagDef {
   name: string;
   /** Finder colour number: 0 none, 1 grey, 2 green, 3 purple, 4 blue, 5 yellow, 6 red, 7 orange. */
@@ -170,6 +202,8 @@ export interface Settings {
   /** Launcher (quick window). */
   launcher: LauncherSettings;
   servers: Server[];
+  /** Organizing rules (settings → 整理ルール). */
+  rules: Rule[];
   /** "system": the icons the OS shows (the app that opens the file); "simple": Folio's own. */
   iconStyle: "system" | "simple";
   gesturesEnabled: boolean;

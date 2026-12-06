@@ -12,7 +12,8 @@ import { clearVisits } from "../frecency";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { ACCENTS, mergeSettings, SIDEBAR_GROUPS, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
 import { useStore } from "../store";
-import type { Settings as SettingsT } from "../types";
+import type { Rule, Settings as SettingsT } from "../types";
+import { newRule, previewRules } from "../rules";
 import { checkForUpdate } from "../updater";
 
 const SECTIONS = [
@@ -26,6 +27,7 @@ const SECTIONS = [
   { id: "windows", label: "ウインドウ整列" },
   { id: "search", label: "検索" },
   { id: "favorites", label: "お気に入り" },
+  { id: "rules", label: "整理ルール" },
   { id: "network", label: "ネットワーク" },
   { id: "about", label: "情報" },
 ];
@@ -40,6 +42,7 @@ const VIEWS: Record<string, () => React.ReactNode> = {
   resident: () => <Resident />,
   search: () => <SearchSettings />,
   favorites: () => <Favorites />,
+  rules: () => <Rules />,
   network: () => <Network />,
   about: () => <About />,
 };
@@ -889,6 +892,94 @@ function Favorites() {
           <button className="btn small danger" onClick={() => A.removeFavorite(f.path)}>削除</button>
         </div>
       ))}
+    </>
+  );
+}
+
+function Rules() {
+  const rules = useStore((s) => s.settings.rules);
+  const save = (next: Rule[]) => useStore.getState().updateSettings(() => ({ rules: next }));
+  const patch = (id: string, p: Partial<Rule>) => save(rules.map((r) => (r.id === id ? { ...r, ...p } : r)));
+  const pick = async (r: Rule, key: "folder" | "target") => {
+    const dir = await openDialog({ directory: true, defaultPath: r.folder || undefined });
+    if (typeof dir === "string") patch(r.id, { [key]: dir });
+  };
+  const add = () => {
+    const r = newRule();
+    const here = useStore.getState().tab().path;
+    if (!here.startsWith("folio://")) r.folder = here;
+    save([...rules, r]);
+  };
+  return (
+    <>
+      <h2>整理ルール</h2>
+      <p className="set-note">
+        フォルダに入ったファイルを、条件に合わせて移動・ゴミ箱・タグ付けします。実行前に一覧で確認でき、「元に戻す」でまとめて戻せます。
+        1 つのファイルには、上にあるルールが先に当てはまります。
+      </p>
+      <div className="keys-toolbar">
+        <button className="btn primary" onClick={add}>ルールを追加</button>
+        <button className="btn" disabled={!rules.some((r) => r.enabled)} onClick={() => void previewRules()}>すべて実行…</button>
+      </div>
+      {rules.length === 0 && <div className="set-empty">ルールはまだありません。例: 「ダウンロードの PDF を 書類/PDF へ」「30 日以上前の .tmp をゴミ箱へ」</div>}
+      {rules.map((r, i) => (
+        <div key={r.id} className={`rule-card${r.enabled ? "" : " off"}`}>
+          <div className="rule-head">
+            <Toggle value={r.enabled} onChange={(v) => patch(r.id, { enabled: v })} />
+            <input className="text-input rule-title" value={r.name} onChange={(e) => patch(r.id, { name: e.target.value })} />
+            <button className="btn small" disabled={i === 0} title="上へ" onClick={() => save([...rules.slice(0, i - 1), r, rules[i - 1], ...rules.slice(i + 1)])}>↑</button>
+            <button className="btn small" onClick={() => void previewRules(r.id)}>実行…</button>
+            <button className="btn small danger" onClick={() => save(rules.filter((x) => x.id !== r.id))}>削除</button>
+          </div>
+          <div className="rule-grid">
+            <span>対象フォルダ</span>
+            <div className="rule-path">
+              <input className="text-input" placeholder="/Users/…/Downloads" value={r.folder} onChange={(e) => patch(r.id, { folder: e.target.value })} />
+              <button className="btn small" onClick={() => void pick(r, "folder")}>選ぶ…</button>
+            </div>
+            <span>拡張子</span>
+            <input className="text-input" placeholder="pdf docx（空欄ならすべて）" value={r.exts} onChange={(e) => patch(r.id, { exts: e.target.value })} />
+            <span>名前</span>
+            <input className="text-input" placeholder="含む文字、または *.tmp のような形（空欄ならすべて）" value={r.pattern} onChange={(e) => patch(r.id, { pattern: e.target.value })} />
+            <span>古さ</span>
+            <label className="rule-days">
+              <input className="text-input" type="number" min={0} value={r.olderDays} onChange={(e) => patch(r.id, { olderDays: Math.max(0, Number(e.target.value) || 0) })} />
+              日以上 更新がないもの（0 なら問わない）
+            </label>
+            <span>すること</span>
+            <Segments<Rule["action"]>
+              value={r.action}
+              options={[["move", "移動"], ["tag", "タグを付ける"], ["trash", "ゴミ箱に入れる"]]}
+              onChange={(v) => patch(r.id, { action: v, auto: v === "trash" ? false : r.auto })}
+            />
+            {r.action === "move" && (
+              <>
+                <span>移動先</span>
+                <div className="rule-path">
+                  <input className="text-input" placeholder="PDF、{yyyy}-{mm}、または絶対パス" value={r.target} onChange={(e) => patch(r.id, { target: e.target.value })} />
+                  <button className="btn small" onClick={() => void pick(r, "target")}>選ぶ…</button>
+                </div>
+                <span />
+                <span className="set-desc">フォルダ名だけなら対象フォルダの中に作ります。{"{yyyy}"} {"{mm}"} {"{dd}"} は更新日、{"{ext}"} は拡張子になります。</span>
+              </>
+            )}
+            {r.action === "tag" && (
+              <>
+                <span>タグ</span>
+                <input className="text-input" list="rule-tags" placeholder="タグの名前" value={r.tag} onChange={(e) => patch(r.id, { tag: e.target.value })} />
+              </>
+            )}
+            <span>自動</span>
+            <label className="check">
+              <input type="checkbox" disabled={r.action === "trash"} checked={r.auto} onChange={(e) => patch(r.id, { auto: e.target.checked })} />
+              {r.action === "trash" ? "ゴミ箱に入れるルールは、確認してから実行します" : "確認せずに 1 時間ごとに実行する（Folio を開いている間）"}
+            </label>
+          </div>
+        </div>
+      ))}
+      <datalist id="rule-tags">
+        {useStore.getState().settings.tagDefs.map((t) => <option key={t.name} value={t.name} />)}
+      </datalist>
     </>
   );
 }
