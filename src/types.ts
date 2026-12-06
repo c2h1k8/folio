@@ -47,6 +47,8 @@ export interface Tab {
   editingPath: boolean;
   /** True when the OS refused a watcher (e.g. some network shares): refresh by polling. */
   polled: boolean;
+  /** Folder sizes computed on request (path → bytes). */
+  dirSizes?: Record<string, number>;
   pinned: boolean;
   /** The folder could not be read (e.g. the NAS went offline). The last listing stays visible. */
   offline: boolean;
@@ -85,6 +87,8 @@ export interface Settings {
   showHidden: boolean;
   foldersFirst: boolean;
   confirmTrash: boolean;
+  /** When an item with the same name exists at the destination. */
+  conflictPolicy: "ask" | "keepBoth" | "replace" | "skip" | "newer";
   pinnedOpensNewTab: boolean;
   autoUpdate: boolean;
   theme: "dark" | "light" | "system";
@@ -100,6 +104,9 @@ export interface Settings {
   servers: Server[];
   /** "system": the icons the OS shows (the app that opens the file); "simple": Folio's own. */
   iconStyle: "system" | "simple";
+  gesturesEnabled: boolean;
+  /** Mouse gesture ("DR") → command id. */
+  gestures: Record<string, string>;
   /** Keep running in the menu bar / tray when the window is closed. */
   resident: boolean;
   /** Global shortcut for quick search, in binding notation ("alt+space"); "" = none. */

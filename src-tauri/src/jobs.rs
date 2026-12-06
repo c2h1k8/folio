@@ -1,0 +1,546 @@
+//! Copy / move as background jobs: progress (bytes, files, speed), pause, cancel, and a
+//! question to the user when an item with the same name already exists.
+//!
+//! Events: "job-progress", "job-conflict" (the job waits for `job_resolve`), "job-done".
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, State};
+
+#[derive(Default)]
+pub struct Jobs {
+    next: AtomicU64,
+    map: Mutex<HashMap<u64, Arc<Ctl>>>,
+}
+
+#[derive(Default)]
+struct Ctl {
+    cancel: AtomicBool,
+    pause: AtomicBool,
+    answer: Mutex<Option<(Choice, bool)>>,
+    cv: Condvar,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum Choice {
+    Ask,
+    /// Files: replace (the old one goes to the trash). Folders: merge into the existing one.
+    Replace,
+    Skip,
+    KeepBoth,
+    /// Replace only when the incoming item is newer.
+    Newer,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pair {
+    from: String,
+    to: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Progress {
+    id: u64,
+    total_bytes: u64,
+    done_bytes: u64,
+    total_files: u64,
+    done_files: u64,
+    current: String,
+    bytes_per_sec: u64,
+    paused: bool,
+    scanning: bool,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Conflict {
+    id: u64,
+    from: String,
+    to: String,
+    is_dir: bool,
+    from_size: u64,
+    from_modified: u64,
+    to_size: u64,
+    to_modified: u64,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Done {
+    id: u64,
+    /// Top-level items as (source, where it ended up): what undo needs.
+    moved: Vec<(String, String)>,
+    created: Vec<String>,
+    skipped: usize,
+    /// Items that were replaced went to the trash.
+    replaced: usize,
+    cancelled: bool,
+    error: Option<String>,
+}
+
+struct Run {
+    app: AppHandle,
+    id: u64,
+    ctl: Arc<Ctl>,
+    is_move: bool,
+    policy: Choice,
+    total_bytes: u64,
+    total_files: u64,
+    done_bytes: u64,
+    done_files: u64,
+    started: Instant,
+    last_emit: Instant,
+    current: String,
+    out: Done,
+}
+
+#[derive(Debug)]
+enum Stop {
+    Cancelled,
+    Fail(String),
+}
+type R<T> = Result<T, Stop>;
+
+fn io(path: &Path) -> impl Fn(std::io::Error) -> Stop + '_ {
+    move |e| Stop::Fail(format!("{}: {e}", path.display()))
+}
+
+fn mtime(m: &fs::Metadata) -> u64 {
+    m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Finds a free name like "report 2.txt".
+pub fn unique_target(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    let first = dir.join(name);
+    if fs::symlink_metadata(&first).is_err() {
+        return first;
+    }
+    let orig = Path::new(name);
+    let stem = orig.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = orig.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2..).map(|n| dir.join(format!("{stem} {n}{ext}"))).find(|p| fs::symlink_metadata(p).is_err()).unwrap()
+}
+
+#[cfg(unix)]
+fn same_device(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev(),
+        _ => false,
+    }
+}
+#[cfg(windows)]
+fn same_device(a: &Path, b: &Path) -> bool {
+    let root = |p: &Path| p.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase());
+    root(a) == root(b)
+}
+
+impl Run {
+    fn check(&mut self) -> R<()> {
+        while self.ctl.pause.load(Ordering::Relaxed) && !self.ctl.cancel.load(Ordering::Relaxed) {
+            self.emit(true);
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        if self.ctl.cancel.load(Ordering::Relaxed) { Err(Stop::Cancelled) } else { Ok(()) }
+    }
+
+    fn emit(&mut self, force: bool) {
+        if !force && self.last_emit.elapsed() < Duration::from_millis(120) {
+            return;
+        }
+        self.last_emit = Instant::now();
+        let secs = self.started.elapsed().as_secs_f64().max(0.001);
+        let _ = self.app.emit(
+            "job-progress",
+            Progress {
+                id: self.id,
+                total_bytes: self.total_bytes,
+                done_bytes: self.done_bytes,
+                total_files: self.total_files,
+                done_files: self.done_files,
+                current: self.current.clone(),
+                bytes_per_sec: (self.done_bytes as f64 / secs) as u64,
+                paused: self.ctl.pause.load(Ordering::Relaxed),
+                scanning: false,
+            },
+        );
+    }
+
+    /// What to do about an existing `to`: from the policy, an earlier "apply to all", or by asking.
+    fn decide(&mut self, from: &Path, to: &Path, from_meta: &fs::Metadata) -> R<Choice> {
+        if self.policy != Choice::Ask {
+            return Ok(self.policy);
+        }
+        let to_meta = fs::symlink_metadata(to).map_err(io(to))?;
+        *self.ctl.answer.lock().unwrap() = None;
+        let _ = self.app.emit(
+            "job-conflict",
+            Conflict {
+                id: self.id,
+                from: from.to_string_lossy().into_owned(),
+                to: to.to_string_lossy().into_owned(),
+                is_dir: from_meta.is_dir() && to_meta.is_dir(),
+                from_size: from_meta.len(),
+                from_modified: mtime(from_meta),
+                to_size: to_meta.len(),
+                to_modified: mtime(&to_meta),
+            },
+        );
+        let mut answer = self.ctl.answer.lock().unwrap();
+        loop {
+            if self.ctl.cancel.load(Ordering::Relaxed) {
+                return Err(Stop::Cancelled);
+            }
+            if let Some((choice, all)) = *answer {
+                if all {
+                    self.policy = choice;
+                }
+                return Ok(choice);
+            }
+            answer = self.ctl.cv.wait_timeout(answer, Duration::from_millis(200)).unwrap().0;
+        }
+    }
+
+    /// Copies (or moves) `from` to exactly `to`, resolving a clash at `to` first.
+    /// Returns where it ended up, or None when skipped.
+    fn put(&mut self, from: &Path, to: &Path) -> R<Option<PathBuf>> {
+        self.check()?;
+        let meta = fs::symlink_metadata(from).map_err(io(from))?;
+        let mut to = to.to_path_buf();
+        let mut merge = false;
+        if fs::symlink_metadata(&to).is_ok() {
+            if self.is_move && from == to {
+                return Ok(Some(to));
+            }
+            let choice = self.decide(from, &to, &meta)?;
+            let to_meta = fs::symlink_metadata(&to).map_err(io(&to))?;
+            let both_dirs = meta.is_dir() && to_meta.is_dir();
+            match choice {
+                Choice::Skip => return self.skip(&meta),
+                Choice::KeepBoth | Choice::Ask => to = unique_target(to.parent().unwrap(), to.file_name().unwrap()),
+                Choice::Newer if !both_dirs && mtime(&meta) <= mtime(&to_meta) => return self.skip(&meta),
+                _ if both_dirs => merge = true,
+                _ => {
+                    trash::delete(&to).map_err(|e| Stop::Fail(format!("{}: {e}", to.display())))?;
+                    self.out.replaced += 1;
+                }
+            }
+        }
+        // Moving on the same volume: a rename, instant whatever the size.
+        if self.is_move && !merge && same_device(from, to.parent().unwrap_or(&to)) && fs::rename(from, &to).is_ok() {
+            self.count_done(from, &meta);
+            return Ok(Some(to));
+        }
+        if meta.is_dir() {
+            if !merge {
+                fs::create_dir(&to).map_err(io(&to))?;
+            }
+            let mut children: Vec<_> = fs::read_dir(from).map_err(io(from))?.flatten().collect();
+            children.sort_by_key(|c| c.file_name());
+            for c in children {
+                self.put(&c.path(), &to.join(c.file_name()))?;
+            }
+            let _ = fs::set_permissions(&to, meta.permissions());
+            if self.is_move {
+                // Only if everything inside went (skipped items keep the folder).
+                let _ = fs::remove_dir(from);
+            }
+        } else if meta.file_type().is_symlink() {
+            let target = fs::read_link(from).map_err(io(from))?;
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&target, &to).map_err(io(&to))?;
+            #[cfg(windows)]
+            {
+                let r = if fs::metadata(from).map(|m| m.is_dir()).unwrap_or(false) {
+                    std::os::windows::fs::symlink_dir(&target, &to)
+                } else {
+                    std::os::windows::fs::symlink_file(&target, &to)
+                };
+                r.map_err(io(&to))?;
+            }
+            if self.is_move {
+                fs::remove_file(from).map_err(io(from))?;
+            }
+            self.done_files += 1;
+        } else {
+            self.copy_file(from, &to, &meta)?;
+            if self.is_move {
+                fs::remove_file(from).map_err(io(from))?;
+            }
+        }
+        Ok(Some(to))
+    }
+
+    fn skip(&mut self, meta: &fs::Metadata) -> R<Option<PathBuf>> {
+        self.out.skipped += 1;
+        if meta.is_file() {
+            self.done_bytes += meta.len();
+            self.done_files += 1;
+        }
+        Ok(None)
+    }
+
+    fn count_done(&mut self, from: &Path, meta: &fs::Metadata) {
+        let (bytes, files) = if meta.is_dir() { tally(from) } else { (meta.len(), 1) };
+        self.done_bytes += bytes;
+        self.done_files += files;
+        self.emit(false);
+    }
+
+    fn copy_file(&mut self, from: &Path, to: &Path, meta: &fs::Metadata) -> R<()> {
+        self.current = from.to_string_lossy().into_owned();
+        self.emit(false);
+        let len = meta.len();
+        // Small files, and files on the same disk (APFS clones them instantly), go through the
+        // OS copy, which also keeps extended attributes (Finder tags…). Big files to another
+        // disk or a NAS are copied in chunks so progress, pause and cancel work mid-file.
+        if len < 8 << 20 || same_device(from, to.parent().unwrap_or(to)) {
+            fs::copy(from, to).map_err(io(from))?;
+            self.done_bytes += len;
+            self.done_files += 1;
+            return Ok(());
+        }
+        let tmp = to.with_file_name(format!(".{}.folio-part", to.file_name().unwrap().to_string_lossy()));
+        let result = (|| -> R<()> {
+            let mut src = fs::File::open(from).map_err(io(from))?;
+            let mut dst = fs::File::create(&tmp).map_err(io(to))?;
+            let mut buf = vec![0u8; 4 << 20];
+            loop {
+                self.check()?;
+                let n = src.read(&mut buf).map_err(io(from))?;
+                if n == 0 {
+                    break;
+                }
+                dst.write_all(&buf[..n]).map_err(io(to))?;
+                self.done_bytes += n as u64;
+                self.emit(false);
+            }
+            dst.flush().map_err(io(to))?;
+            let _ = dst.set_modified(meta.modified().unwrap_or(UNIX_EPOCH));
+            drop(dst);
+            let _ = fs::set_permissions(&tmp, meta.permissions());
+            copy_xattrs(from, &tmp);
+            fs::rename(&tmp, to).map_err(io(to))
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&tmp);
+        } else {
+            self.done_files += 1;
+        }
+        result
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn copy_xattrs(from: &Path, to: &Path) {
+    if let Ok(names) = xattr::list(from) {
+        for n in names {
+            if let Ok(Some(v)) = xattr::get(from, &n) {
+                let _ = xattr::set(to, &n, &v);
+            }
+        }
+    }
+}
+#[cfg(not(target_os = "macos"))]
+fn copy_xattrs(_from: &Path, _to: &Path) {}
+
+/// Total bytes and files below a path.
+fn tally(path: &Path) -> (u64, u64) {
+    let Ok(meta) = fs::symlink_metadata(path) else { return (0, 0) };
+    if !meta.is_dir() {
+        return (meta.len(), 1);
+    }
+    jwalk::WalkDir::new(path)
+        .skip_hidden(false)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+        .filter(|e| !e.file_type.is_dir())
+        .fold((0, 0), |(b, f), e| (b + e.metadata().map(|m| m.len()).unwrap_or(0), f + 1))
+}
+
+fn start(app: AppHandle, jobs: &Jobs, is_move: bool, policy: Choice, pairs: Vec<(PathBuf, PathBuf)>) -> u64 {
+    let id = jobs.next.fetch_add(1, Ordering::SeqCst) + 1;
+    let ctl = Arc::new(Ctl::default());
+    jobs.map.lock().unwrap().insert(id, ctl.clone());
+    std::thread::spawn(move || {
+        let _ = app.emit(
+            "job-progress",
+            Progress { id, total_bytes: 0, done_bytes: 0, total_files: 0, done_files: 0, current: String::new(), bytes_per_sec: 0, paused: false, scanning: true },
+        );
+        let (total_bytes, total_files) = pairs.iter().map(|(f, _)| tally(f)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        let mut run = Run {
+            app: app.clone(),
+            id,
+            ctl,
+            is_move,
+            policy,
+            total_bytes,
+            total_files,
+            done_bytes: 0,
+            done_files: 0,
+            started: Instant::now(),
+            last_emit: Instant::now() - Duration::from_secs(1),
+            current: String::new(),
+            out: Done { id, ..Default::default() },
+        };
+        for (from, to) in &pairs {
+            match run.put(from, to) {
+                Ok(Some(dest)) => {
+                    let dest = dest.to_string_lossy().into_owned();
+                    run.out.created.push(dest.clone());
+                    run.out.moved.push((from.to_string_lossy().into_owned(), dest));
+                }
+                Ok(None) => {}
+                Err(Stop::Cancelled) => {
+                    run.out.cancelled = true;
+                    break;
+                }
+                Err(Stop::Fail(e)) => {
+                    run.out.error = Some(e);
+                    break;
+                }
+            }
+        }
+        run.emit(true);
+        let _ = app.emit("job-done", run.out.clone());
+        use tauri::Manager;
+        app.state::<Jobs>().map.lock().unwrap().remove(&id);
+    });
+    id
+}
+
+/// Copies or moves `sources` into the folder `dest`.
+#[tauri::command]
+pub fn job_transfer(app: AppHandle, jobs: State<Jobs>, sources: Vec<String>, dest: String, is_move: bool, policy: Choice) -> Result<u64, String> {
+    let dest_dir = PathBuf::from(&dest);
+    if !dest_dir.is_dir() {
+        return Err(format!("コピー先が見つかりません: {dest}"));
+    }
+    let mut pairs = Vec::new();
+    for src in sources {
+        let from = PathBuf::from(&src);
+        let Some(name) = from.file_name() else { continue };
+        if dest_dir.starts_with(&from) {
+            return Err(format!("フォルダをそれ自身の中に入れることはできません: {src}"));
+        }
+        if is_move && from.parent() == Some(dest_dir.as_path()) {
+            continue; // already there
+        }
+        // Copying into the same folder is "duplicate": always a new name.
+        let to = if from.parent() == Some(dest_dir.as_path()) { unique_target(&dest_dir, name) } else { dest_dir.join(name) };
+        pairs.push((from, to));
+    }
+    Ok(start(app, &jobs, is_move, policy, pairs))
+}
+
+/// Moves items to exact places (undo of a move or rename).
+#[tauri::command]
+pub fn job_restore(app: AppHandle, jobs: State<Jobs>, pairs: Vec<Pair>) -> u64 {
+    let pairs = pairs.into_iter().map(|p| (PathBuf::from(p.from), PathBuf::from(p.to))).collect();
+    start(app, &jobs, true, Choice::Ask, pairs)
+}
+
+#[tauri::command]
+pub fn job_control(jobs: State<Jobs>, id: u64, action: String) {
+    if let Some(ctl) = jobs.map.lock().unwrap().get(&id) {
+        match action.as_str() {
+            "pause" => ctl.pause.store(true, Ordering::Relaxed),
+            "resume" => ctl.pause.store(false, Ordering::Relaxed),
+            _ => {
+                ctl.cancel.store(true, Ordering::Relaxed);
+                ctl.cv.notify_all();
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn job_resolve(jobs: State<Jobs>, id: u64, choice: Choice, apply_all: bool) {
+    if let Some(ctl) = jobs.map.lock().unwrap().get(&id) {
+        *ctl.answer.lock().unwrap() = Some((choice, apply_all));
+        ctl.cv.notify_all();
+    }
+}
+
+/// Renames many items at once. Goes through temporary names first, so swaps and chains
+/// ("a"→"b", "b"→"c") work. Returns (old path, new path) for undo.
+#[tauri::command]
+pub fn rename_batch(items: Vec<Pair>) -> Result<Vec<(String, String)>, String> {
+    let mut plan = Vec::new();
+    let sources: std::collections::HashSet<PathBuf> = items.iter().map(|p| PathBuf::from(&p.from)).collect();
+    let mut targets = std::collections::HashSet::new();
+    for p in &items {
+        crate::fs_ops::validate_name(&p.to)?;
+        let from = PathBuf::from(&p.from);
+        let to = from.with_file_name(&p.to);
+        if from == to {
+            continue;
+        }
+        let case_only = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
+        if !targets.insert(to.to_string_lossy().to_lowercase()) {
+            return Err(format!("同じ名前が重なります: {}", p.to));
+        }
+        if to.exists() && !case_only && !sources.contains(&to) {
+            return Err(format!("同じ名前の項目がすでにあります: {}", p.to));
+        }
+        plan.push((from, to));
+    }
+    let mut staged = Vec::new();
+    for (i, (from, to)) in plan.iter().enumerate() {
+        let tmp = from.with_file_name(format!(".folio-rename-{}-{i}", std::process::id()));
+        if let Err(e) = fs::rename(from, &tmp) {
+            for (f, t, _) in staged.iter().rev() {
+                let _ = fs::rename(t, f);
+            }
+            return Err(format!("{}: {e}", from.display()));
+        }
+        staged.push((from.clone(), tmp, to.clone()));
+    }
+    let mut done = Vec::new();
+    for (from, tmp, to) in &staged {
+        if let Err(e) = fs::rename(tmp, to) {
+            let _ = fs::rename(tmp, from);
+            return Err(format!("{}: {e}", to.display()));
+        }
+        done.push((from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned()));
+    }
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_rename_swaps_and_chains() {
+        let d = std::env::temp_dir().join(format!("folio-rename-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        for n in ["a", "b", "c"] {
+            fs::write(d.join(n), n).unwrap();
+        }
+        let p = |n: &str| d.join(n).to_string_lossy().into_owned();
+        // a→b, b→a (swap), c→d
+        let done = rename_batch(vec![
+            Pair { from: p("a"), to: "b".into() },
+            Pair { from: p("b"), to: "a".into() },
+            Pair { from: p("c"), to: "d".into() },
+        ])
+        .unwrap();
+        assert_eq!(done.len(), 3);
+        assert_eq!(fs::read_to_string(d.join("b")).unwrap(), "a");
+        assert_eq!(fs::read_to_string(d.join("a")).unwrap(), "b");
+        assert_eq!(fs::read_to_string(d.join("d")).unwrap(), "c");
+        assert!(rename_batch(vec![Pair { from: p("a"), to: "x".into() }, Pair { from: p("b"), to: "x".into() }]).is_err());
+        fs::remove_dir_all(&d).ok();
+    }
+}

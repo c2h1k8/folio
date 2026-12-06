@@ -39,8 +39,11 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
           { label: "複製", keys: "mod+d", run: () => void A.duplicate() },
           { label: "パスをコピー", run: () => void A.copyPath() },
           { label: "名前を変更", keys: "f2", disabled: many, run: A.startRename },
+          { label: "一括リネーム…", keys: "mod+shift+r", run: A.openBatchRename },
         ]
       : []),
+    null,
+    { label: "フォルダのサイズを計算", keys: "c s", run: () => void A.computeDirSizes() },
     null,
     { label: "新規フォルダ", keys: "mod+shift+n", run: () => void A.newFolder() },
     { label: "新規ファイル", keys: "mod+alt+n", run: () => void A.newFile() },
@@ -158,7 +161,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                     )}
                   </span>
                   <span className="c-mod">{formatDate(entry.modified, settings.dateFormat)}</span>
-                  <span className="c-size">{entry.isDir ? "—" : formatSize(entry.size)}</span>
+                  <span className="c-size">{entry.isDir ? (tab.dirSizes?.[entry.path] !== undefined ? formatSize(entry.size) : "—") : formatSize(entry.size)}</span>
                   <span className="c-ext">{entry.isDir ? "フォルダ" : entry.ext.toUpperCase() || "—"}</span>
                 </div>
               );

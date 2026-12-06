@@ -7,38 +7,68 @@ export interface ViewOpts {
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-let cache = new WeakMap<object, { key: string; result: Entry[] }>();
+/** Extra filter matching (Migemo: romaji also finds Japanese names); null when off. */
+let extraMatcher: ((query: string) => ((name: string) => boolean) | null) | null = null;
+let matcherVersion = 0;
+export function setFilterMatcher(m: typeof extraMatcher) {
+  extraMatcher = m;
+  matcherVersion++;
+}
 
-/** Entries as shown in a tab: hidden files, filter and sort applied. */
+let sorted = new WeakMap<object, { key: string; result: Entry[] }>();
+let filtered = new WeakMap<object, { key: string; result: Entry[] }>();
+/** NFC + lowercase names, computed once per entry (normalize is slow on big folders). */
+const folded = new WeakMap<Entry, string>();
+const fold = (e: Entry) => {
+  let f = folded.get(e);
+  if (f === undefined) folded.set(e, (f = e.name.normalize("NFC").toLowerCase()));
+  return f;
+};
+
+/**
+ * Entries as shown in a tab: hidden files, filter and sort applied. Sorting is cached per
+ * listing, so typing in the filter only filters (re-sorting tens of thousands of names with a
+ * locale-aware collator on each keystroke is what made big folders lag).
+ */
 export function visibleEntries(tab: Tab, opts: ViewOpts): Entry[] {
   const { showHidden, foldersFirst } = opts;
   const listing = tab.listing;
   if (!listing) return [];
-  const key = `${showHidden}|${foldersFirst}|${tab.filter}|${tab.sort.key}|${tab.sort.asc}`;
-  const hit = cache.get(listing);
-  if (hit && hit.key === key) return hit.result;
-
+  const sortKey = `${showHidden}|${foldersFirst}|${tab.sort.key}|${tab.sort.asc}|${listing.entries.length}`;
+  let base = sorted.get(listing);
+  if (!base || base.key !== sortKey) {
+    const dir = tab.sort.asc ? 1 : -1;
+    const result = listing.entries
+      .filter((e) => showHidden || !e.hidden)
+      .sort((a, b) => {
+        if (foldersFirst && a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+        let c = 0;
+        switch (tab.sort.key) {
+          case "size": c = a.size - b.size; break;
+          case "modified": c = a.modified - b.modified; break;
+          case "ext": c = collator.compare(a.ext, b.ext); break;
+        }
+        return (c || collator.compare(a.name, b.name)) * dir;
+      });
+    base = { key: sortKey, result };
+    sorted.set(listing, base);
+    filtered.delete(listing);
+  }
+  if (!tab.filter) return base.result;
+  const fkey = `${sortKey}|${tab.filter}|${matcherVersion}`;
+  const hit = filtered.get(listing);
+  if (hit && hit.key === fkey) return hit.result;
   // NFC: macOS keeps many Japanese names decomposed (か + ゛), while typed text is composed.
   const q = tab.filter.normalize("NFC").toLowerCase();
-  const dir = tab.sort.asc ? 1 : -1;
-  const result = listing.entries
-    .filter((e) => (showHidden || !e.hidden) && (!q || e.name.normalize("NFC").toLowerCase().includes(q)))
-    .sort((a, b) => {
-      if (foldersFirst && a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-      let c = 0;
-      switch (tab.sort.key) {
-        case "size": c = a.size - b.size; break;
-        case "modified": c = a.modified - b.modified; break;
-        case "ext": c = collator.compare(a.ext, b.ext); break;
-      }
-      return (c || collator.compare(a.name, b.name)) * dir;
-    });
-  cache.set(listing, { key, result });
+  const match = extraMatcher?.(tab.filter) ?? null;
+  const result = base.result.filter((e) => fold(e).includes(q) || (match?.(e.name) ?? false));
+  filtered.set(listing, { key: fkey, result });
   return result;
 }
 
 export function resetViewCache() {
-  cache = new WeakMap();
+  sorted = new WeakMap();
+  filtered = new WeakMap();
 }
 
 export function formatSize(n: number): string {

@@ -118,6 +118,12 @@ function drop(p: DragPayload, t: Target, copy: boolean) {
     // A plain drop moves (like Finder within a disk); Option / Ctrl copies.
     void A.dropInto(p.paths, t.path!, !copy);
   } else if (p.kind === "tab") {
+    // Option / Ctrl: open the same folder there too (the tab stays where it was).
+    if (copy) {
+      const path = s.panes[p.pane].tabs[p.index]?.path;
+      if (path) s.newTab(t.pane!, path);
+      return;
+    }
     if (t.drop === "tab") s.moveTab(p.pane, p.index, t.pane!, t.index!);
     else s.moveTab(p.pane, p.index, t.pane!, s.panes[t.pane!].tabs.length);
   } else {

@@ -1,10 +1,24 @@
 import type { Settings } from "./types";
 
+/** Mouse gestures: U / D / L / R strokes → command id. */
+export const DEFAULT_GESTURES: Record<string, string> = {
+  L: "back",
+  R: "forward",
+  U: "parent",
+  D: "newtab",
+  DR: "closetab",
+  DL: "reopen",
+  UD: "refresh",
+  UL: "prevtab",
+  UR: "nexttab",
+};
+
 export const DEFAULT_SETTINGS: Settings = {
   startup: "restore",
   showHidden: false,
   foldersFirst: true,
   confirmTrash: false,
+  conflictPolicy: "ask",
   pinnedOpensNewTab: true,
   autoUpdate: true,
   theme: "dark",
@@ -19,6 +33,8 @@ export const DEFAULT_SETTINGS: Settings = {
   servers: [],
   remotes: {},
   iconStyle: "system",
+  gesturesEnabled: true,
+  gestures: DEFAULT_GESTURES,
   resident: true,
   quickHotkey: navigator.userAgent.includes("Mac") ? "alt+space" : "mod+shift+space",
   editorCommand: "",

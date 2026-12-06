@@ -7,11 +7,14 @@ import { api } from "./api";
 import { listenExternalDrops } from "./dnd";
 import { Pane } from "./components/Pane";
 import { PreviewPanel } from "./components/Preview";
+import { ConflictDialog, JobsPanel } from "./components/Jobs";
+import { BatchRename } from "./components/BatchRename";
 import { SearchView } from "./components/Search";
 import { SettingsView } from "./components/Settings";
 import { onKeyDown, onMenu } from "./keys";
+import { installGestures } from "./gestures";
 import { applyAppearance } from "./settings";
-import { flushAll, paneCount, useStore } from "./store";
+import { flushAll, onFolderChanged, paneCount, setWindowShown, useStore, windowShown } from "./store";
 import { autoUpdate } from "./updater";
 
 export default function App() {
@@ -30,8 +33,10 @@ export default function App() {
         void openExternal();
       });
     window.addEventListener("keydown", onKeyDown);
+    installGestures();
     const unlisten = [
-      listen<{ id: string }>("fs-change", (e) => void useStore.getState().refresh(e.payload.id)),
+      listen<{ id: string }>("fs-change", (e) => onFolderChanged(e.payload.id)),
+      listen("main-shown", () => setWindowShown(true)),
       listen<string>("menu", (e) => onMenu(e.payload)),
       listenExternalDrops(),
       listen("open-paths", () => void openExternal()),
@@ -41,22 +46,27 @@ export default function App() {
         // Resident: closing the window keeps Folio in the menu bar / tray (quit from there or ⌘Q).
         if (useStore.getState().settings.resident) {
           e.preventDefault();
+          setWindowShown(false);
           await api.hideMain();
         }
       }),
     ];
     const timers = [
       // Folders the OS cannot watch (often network shares) are refreshed while visible.
-      window.setInterval(() => refreshVisible((t) => t.polled && !t.offline), 4000),
+      // (All of these pause while the window is hidden in the menu bar / tray.)
+      window.setInterval(() => windowShown() && refreshVisible((t) => t.polled && !t.offline), 4000),
       // Tabs whose folder became unreachable retry on their own and recover when it's back.
-      window.setInterval(() => refreshVisible((t) => t.offline), 5000),
+      window.setInterval(() => windowShown() && refreshVisible((t) => t.offline), 5000),
       // Newly plugged drives / mounted shares appear in the sidebar.
-      window.setInterval(() => void useStore.getState().reloadPlaces(), 5000),
+      window.setInterval(() => windowShown() && void useStore.getState().reloadPlaces(), 5000),
     ];
     const media = matchMedia("(prefers-color-scheme: dark)");
     const onScheme = () => applyAppearance(useStore.getState().settings);
     media.addEventListener("change", onScheme);
-    const onHide = () => void flushAll();
+    const onHide = () => {
+      if (document.hidden) void flushAll();
+      else setWindowShown(true);
+    };
     document.addEventListener("visibilitychange", onHide);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
@@ -83,6 +93,9 @@ export default function App() {
       <SettingsView />
       <DialogView />
       <ContextMenu />
+      <BatchRename />
+      <JobsPanel />
+      <ConflictDialog />
       <Toasts />
       <DragGhost />
     </div>

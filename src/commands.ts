@@ -4,6 +4,7 @@ import { isMac } from "./platform";
 import { useStore } from "./store";
 import type { Layout } from "./types";
 import { checkForUpdate } from "./updater";
+import { undoLast } from "./undo";
 
 const S = () => useStore.getState();
 
@@ -56,6 +57,9 @@ export const COMMANDS: Command[] = [
   { id: "paste", category: "ファイル操作", title: "貼り付け", keys: ["p p", "mod+v"], run: () => void A.paste() },
   { id: "f5", category: "ファイル操作", title: "反対側のペインへコピー", keys: ["f5"], run: () => void A.transferToOther(false) },
   { id: "f6", category: "ファイル操作", title: "反対側のペインへ移動", keys: ["f6"], run: () => void A.transferToOther(true) },
+  { id: "undo", category: "ファイル操作", title: "元に戻す", keys: ["mod+z", "u"], run: () => void undoLast() },
+  { id: "batch-rename", category: "ファイル操作", title: "一括リネーム…", keys: ["mod+shift+r", "shift+r"], run: () => A.openBatchRename() },
+  { id: "dir-size", category: "ファイル操作", title: "フォルダのサイズを計算", keys: ["c s"], run: () => void A.computeDirSizes() },
   { id: "duplicate", category: "ファイル操作", title: "複製", keys: ["mod+d"], run: () => void A.duplicate() },
   { id: "trash", category: "ファイル操作", title: "ゴミ箱に入れる", keys: ["d shift+d", "mod+backspace", "delete"], run: () => void A.trash() },
   { id: "rename", category: "ファイル操作", title: "名前を変更", keys: ["r", "f2"], run: A.startRename },
