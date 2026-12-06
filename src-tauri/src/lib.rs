@@ -8,6 +8,7 @@ mod grep;
 mod icons;
 mod jobs;
 mod launcher;
+mod media;
 mod menu;
 mod migemo;
 mod network;
@@ -17,6 +18,7 @@ mod search;
 mod tags;
 mod terminal;
 mod watcher;
+mod winmgmt;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -49,6 +51,7 @@ pub fn run() {
         .manage(jobs::Jobs::default())
         .manage(terminal::Terminals::default())
         .manage(clipboard::ClipHistory::default())
+        .manage(winmgmt::WinHotkeys::default())
         .manage(migemo::Migemo::default())
         .register_asynchronous_uri_scheme_protocol("icon", {
             let cache = icons::IconCache::default();
@@ -76,6 +79,11 @@ pub fn run() {
         })
         .on_menu_event(|app, event| menu::forward(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
+            media::image_batch,
+            media::pdf_merge,
+            winmgmt::winmgmt_set_hotkeys,
+            winmgmt::winmgmt_apply,
+            winmgmt::winmgmt_trusted,
             clipboard::clip_history,
             clipboard::clip_set_enabled,
             clipboard::clip_remove,
