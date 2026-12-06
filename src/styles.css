@@ -293,6 +293,8 @@ kbd {
 .side-title-btn:hover { color: var(--text); background: var(--panel); }
 .side-title-btn.spinning { animation: spin 1s linear infinite; }
 .side-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.side-action { flex: none; color: var(--dim); font-size: 11px; line-height: 1; padding: 3px 4px; border-radius: 4px; }
+.side-action:hover { color: var(--text); background: var(--bg); }
 .side-badge { font-family: var(--mono); font-size: 9px; color: var(--ok); border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; opacity: .8; }
 .side-item.dim { opacity: .55; }
 .side-item.dim:hover { opacity: 1; }

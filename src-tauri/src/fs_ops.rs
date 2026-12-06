@@ -52,6 +52,8 @@ pub struct Place {
     name: String,
     path: String,
     kind: String,
+    /// A volume Folio can eject or disconnect (never the startup disk or an internal drive).
+    ejectable: bool,
 }
 
 fn s(p: &Path) -> String {
@@ -207,7 +209,7 @@ pub fn places() -> Vec<Place> {
     let mut out = Vec::new();
     let mut push = |name: &str, p: Option<PathBuf>, kind: &str| {
         if let Some(p) = p.filter(|p| p.is_dir()) {
-            out.push(Place { name: name.into(), path: s(&p), kind: kind.into() });
+            out.push(Place { name: name.into(), path: s(&p), kind: kind.into(), ejectable: false });
         }
     };
     push("ホーム", dirs::home_dir(), "home");
@@ -225,6 +227,7 @@ pub fn places() -> Vec<Place> {
             let p = v.path();
             out.push(Place {
                 name: v.file_name().to_string_lossy().into_owned(),
+                ejectable: crate::eject::ejectable(&p),
                 path: s(&p),
                 kind: "volume".into(),
             });
@@ -234,12 +237,13 @@ pub fn places() -> Vec<Place> {
     for letter in b'A'..=b'Z' {
         let root = format!("{}:\\", letter as char);
         if Path::new(&root).exists() {
-            out.push(Place { name: root.clone(), path: root, kind: "volume".into() });
+            let ejectable = crate::eject::ejectable(Path::new(&root));
+            out.push(Place { name: root.clone(), path: root, kind: "volume".into(), ejectable });
         }
     }
     #[cfg(target_os = "linux")]
     {
-        out.push(Place { name: "/".into(), path: "/".into(), kind: "volume".into() });
+        out.push(Place { name: "/".into(), path: "/".into(), kind: "volume".into(), ejectable: false });
         for base in ["/media", "/mnt"] {
             if let Ok(rd) = fs::read_dir(base) {
                 for v in rd.flatten() {
@@ -247,6 +251,7 @@ pub fn places() -> Vec<Place> {
                         name: v.file_name().to_string_lossy().into_owned(),
                         path: s(&v.path()),
                         kind: "volume".into(),
+                        ejectable: false,
                     });
                 }
             }

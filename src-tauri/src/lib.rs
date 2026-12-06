@@ -1,5 +1,6 @@
 mod archive;
 mod disktools;
+mod eject;
 mod photos;
 mod clipboard;
 mod default_app;
@@ -125,6 +126,7 @@ pub fn run() {
             fs_ops::dirs_of,
             network::discover_servers,
             network::connect_server,
+            eject::eject_volume,
             persist::load_json,
             persist::save_json,
             persist::config_dir,

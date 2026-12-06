@@ -629,6 +629,28 @@ export async function connectTo(url: string, save = false) {
   }
 }
 
+/** Ejects a drive (or disconnects a network share) shown under 場所 in the sidebar. */
+export async function ejectVolume(path: string, name: string) {
+  const s = S();
+  const root = /[\\/]$/.test(path) ? path : path + (path.includes("\\") ? "\\" : "/");
+  const inside = (p: string) => p === path || p.startsWith(root);
+  const tabs = s.panes.flatMap((p) => p.tabs).filter((t) => inside(t.path));
+  // A folder being watched keeps the drive busy (Windows refuses to eject it): stop watching
+  // first. Refreshing afterwards watches again, or marks the tab offline once the drive is gone.
+  await Promise.all(tabs.map((t) => api.unwatchDir(t.id)));
+  const busy = s.toast({ kind: "info", text: `${name} を取り出し中…`, sticky: true });
+  try {
+    await api.ejectVolume(path);
+    s.toast({ kind: "success", text: `${name} を取り出しました` });
+  } catch (e) {
+    s.toast({ kind: "error", text: errText(e) });
+  } finally {
+    s.dismissToast(busy);
+    await s.reloadPlaces();
+    await Promise.all(tabs.map((t) => S().refresh(t.id)));
+  }
+}
+
 export function removeServer(url: string) {
   S().updateSettings((st) => ({ servers: st.servers.filter((x) => x.url !== url) }));
 }
