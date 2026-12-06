@@ -36,6 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.bump.outputs.tag }}
+      sha: ${{ steps.bump.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,9 +65,15 @@ jobs:
             git commit -am "chore(release): v$version"
             git push origin HEAD:main
           fi
-          git tag "v$version"
-          git push origin "v$version"
+          # A rerun for a version already tagged (level: current) keeps the existing tag.
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            git fetch origin "refs/tags/v$version:refs/tags/v$version"
+          else
+            git tag "v$version"
+            git push origin "v$version"
+          fi
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-list -n 1 "v$version")" >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
@@ -105,6 +112,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ needs.version.outputs.tag }}
+          # Without this the release targets github.sha, which for a pull_request event is a
+          # commit of the pull request, not the tagged release commit: GitHub refuses that
+          # with "Resource not accessible by integration".
+          releaseCommitish: ${{ needs.version.outputs.sha }}
           releaseName: Folio ${{ needs.version.outputs.tag }}
           releaseBody: |
             ${{ github.event.pull_request.title && format('{0} (#{1})', github.event.pull_request.title, github.event.pull_request.number) || '' }}
