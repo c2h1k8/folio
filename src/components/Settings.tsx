@@ -526,9 +526,6 @@ function Features() {
       <Row label="マウスジェスチャー" desc="割り当ては「マウスジェスチャー」で変更">
         <Toggle value={s.gesturesEnabled} onChange={(v) => set({ gesturesEnabled: v })} />
       </Row>
-      <Row label="ウインドウを閉じても常駐する" desc="クイック検索のショートカットは「常駐・クイック検索」で変更">
-        <Toggle value={s.resident} onChange={(v) => set({ resident: v })} />
-      </Row>
     </>
   );
 }
