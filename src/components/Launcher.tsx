@@ -127,6 +127,7 @@ const fileEntry = (h: { path: string; name: string; isDir: boolean }): Entry => 
   hidden: false,
   size: 0,
   modified: 0,
+  created: 0,
   ext: h.isDir ? "" : (h.name.includes(".") ? h.name.split(".").pop()!.toLowerCase() : ""),
 });
 

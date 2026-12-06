@@ -34,6 +34,22 @@ pub fn config_dir(app: AppHandle) -> String {
     app.path().app_config_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// Settings export: writes text to a file the user chose in a save dialog.
+#[tauri::command]
+pub fn write_text_file(path: String, data: String) -> Result<(), String> {
+    fs::write(&path, data).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Settings import: reads a file the user chose (small files only).
+#[tauri::command]
+pub fn read_text_file(path: String) -> Result<String, String> {
+    let meta = fs::metadata(&path).map_err(|e| format!("{path}: {e}"))?;
+    if meta.len() > 8 * 1024 * 1024 {
+        return Err("ファイルが大きすぎます".into());
+    }
+    fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))
+}
+
 static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Remembers the config folder for code that has no AppHandle at hand.

@@ -46,6 +46,7 @@ export function visibleEntries(tab: Tab, opts: ViewOpts): Entry[] {
         switch (tab.sort.key) {
           case "size": c = a.size - b.size; break;
           case "modified": c = a.modified - b.modified; break;
+          case "created": c = a.created - b.created; break;
           case "ext": c = collator.compare(a.ext, b.ext); break;
         }
         return (c || collator.compare(a.name, b.name)) * dir;
@@ -81,10 +82,12 @@ export function formatSize(n: number): string {
 }
 
 const dtf = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+const dtfShort = new Intl.DateTimeFormat(undefined, { year: "2-digit", month: "2-digit", day: "2-digit" });
 const rtf = new Intl.RelativeTimeFormat("ja", { numeric: "auto" });
-export function formatDate(ms: number, mode: "absolute" | "relative" = "absolute"): string {
+export function formatDate(ms: number, mode: "absolute" | "relative" | "short" = "absolute"): string {
   if (!ms) return "—";
   if (mode === "absolute") return dtf.format(ms);
+  if (mode === "short") return dtfShort.format(ms);
   const diff = (ms - Date.now()) / 1000;
   const units: [Intl.RelativeTimeFormatUnit, number][] = [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60]];
   for (const [unit, sec] of units) if (Math.abs(diff) >= sec) return rtf.format(Math.round(diff / sec), unit);

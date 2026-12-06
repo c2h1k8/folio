@@ -1,13 +1,15 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
 import { bindingsOf, chordOf, COMMAND_BY_ID, COMMANDS, formatBinding } from "../commands";
 import { commandFor } from "../keys";
 import { composing, isMac } from "../platform";
 import { gestureLabel } from "../gestures";
-import { ACCENTS, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
+import { COLUMNS } from "./FileList";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { ACCENTS, mergeSettings, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
 import { useStore } from "../store";
 import type { Settings as SettingsT } from "../types";
 import { checkForUpdate } from "../updater";
@@ -27,9 +29,49 @@ const SECTIONS = [
   { id: "about", label: "情報" },
 ];
 
+const VIEWS: Record<string, () => React.ReactNode> = {
+  general: () => <General />,
+  appearance: () => <Appearance />,
+  features: () => <Features />,
+  launcher: () => <LauncherSettingsView />,
+  windows: () => <WindowSnap />,
+  gestures: () => <Gestures />,
+  resident: () => <Resident />,
+  search: () => <SearchSettings />,
+  favorites: () => <Favorites />,
+  network: () => <Network />,
+  about: () => <About />,
+};
+
+const norm = (t: string) => t.normalize("NFKC").toLowerCase();
+
 export function SettingsView() {
   const section = useStore((s) => s.settingsOpen);
   const [recording, setRecording] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [hits, setHits] = useState(0);
+
+  // Searching: every section is rendered, and rows whose text doesn't match are hidden.
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || !q.trim()) return;
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    const match = (t: string) => words.every((w) => norm(t).includes(w));
+    let total = 0;
+    body.querySelectorAll<HTMLElement>(".settings-section").forEach((sec) => {
+      const whole = match(sec.dataset.label ?? "");
+      let n = 0;
+      sec.querySelectorAll<HTMLElement>(".set-row, .list-row").forEach((row) => {
+        const ok = whole || match(row.textContent ?? "");
+        row.style.display = ok ? "" : "none";
+        if (ok) n++;
+      });
+      sec.style.display = n ? "" : "none";
+      total += n;
+    });
+    setHits(total);
+  });
 
   useEffect(() => {
     if (!section) return;
@@ -47,26 +89,51 @@ export function SettingsView() {
       <div className="settings" onMouseDown={(e) => e.stopPropagation()}>
         <nav className="settings-nav">
           <div className="settings-heading">設定</div>
+          <input
+            className="text-input small sans settings-find"
+            placeholder="設定を検索"
+            value={q}
+            spellCheck={false}
+            autoFocus
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (composing(e)) return;
+              if (e.key !== "Escape") return;
+              e.stopPropagation();
+              if (q) setQ("");
+              else close();
+            }}
+          />
           {SECTIONS.map((s) => (
-            <button key={s.id} className={section === s.id ? "on" : ""} onClick={() => useStore.getState().set({ settingsOpen: s.id })}>
+            <button
+              key={s.id}
+              className={!q.trim() && section === s.id ? "on" : ""}
+              onClick={() => {
+                setQ("");
+                useStore.getState().set({ settingsOpen: s.id });
+              }}
+            >
               {s.label}
             </button>
           ))}
         </nav>
-        <div className="settings-body">
+        <div className={`settings-body${q.trim() ? " searching" : ""}`} ref={bodyRef}>
           <button className="settings-close" onClick={close} aria-label="閉じる">×</button>
-          {section === "general" && <General />}
-          {section === "appearance" && <Appearance />}
-          {section === "keys" && <Keys recording={recording} setRecording={setRecording} />}
-          {section === "features" && <Features />}
-          {section === "launcher" && <LauncherSettingsView />}
-          {section === "windows" && <WindowSnap />}
-          {section === "gestures" && <Gestures />}
-          {section === "resident" && <Resident />}
-          {section === "search" && <SearchSettings />}
-          {section === "favorites" && <Favorites />}
-          {section === "network" && <Network />}
-          {section === "about" && <About />}
+          {q.trim() ? (
+            <>
+              {SECTIONS.filter((x) => VIEWS[x.id]).map((x) => (
+                <div key={x.id} className="settings-section" data-label={x.label}>
+                  <div className="settings-section-title">{x.label}</div>
+                  {VIEWS[x.id]()}
+                </div>
+              ))}
+              {hits === 0 && <div className="set-empty">「{q}」に一致する設定はありません。ショートカットは「キーボード」で検索できます</div>}
+            </>
+          ) : section === "keys" ? (
+            <Keys recording={recording} setRecording={setRecording} />
+          ) : (
+            VIEWS[section]?.()
+          )}
         </div>
       </div>
     </div>
@@ -195,6 +262,16 @@ function Appearance() {
       </Row>
       <Row label="行の間隔">
         <Segments value={s.density} options={[["compact", "詰める"], ["normal", "標準"], ["comfy", "ゆったり"]]} onChange={(v) => set({ density: v })} />
+      </Row>
+      <Row label="表示する列" desc="ファイル一覧の列の見出しを右クリックしても選べます。ペインが狭いときは日付を短くし、種類 → 作成日 → 更新日 → サイズの順に省きます">
+        <span className="checks">
+          {COLUMNS.map((c) => (
+            <label key={c.key} className="check">
+              <input type="checkbox" checked={s.columns[c.key]} onChange={(e) => set({ columns: { ...s.columns, [c.key]: e.target.checked } })} />
+              {c.label}
+            </label>
+          ))}
+        </span>
       </Row>
       <Row label="日付の表示">
         <Segments value={s.dateFormat} options={[["absolute", "2026/12/06 10:30"], ["relative", "3日前"]]} onChange={(v) => set({ dateFormat: v })} />
@@ -848,9 +925,55 @@ function About() {
       <Row label="アップデート" desc="GitHub Releases から最新版を確認します">
         <button className="btn" onClick={() => void checkForUpdate(true)}>今すぐ確認</button>
       </Row>
+      <Row label="設定の書き出し・読み込み" desc="ほかの PC へ同じ設定を持っていけます（お気に入り・キー割り当て・ランチャー・ルールなど。NAS の接続先の記録は含みません）">
+        <span className="hotkey">
+          <button className="btn" onClick={() => void exportSettings()}>書き出す…</button>
+          <button className="btn" onClick={() => void importSettings()}>読み込む…</button>
+        </span>
+      </Row>
       <Row label="設定の保存場所" desc={dir}>
         <button className="btn" onClick={() => void api.openPath(dir)}>開く</button>
       </Row>
     </>
   );
+}
+
+async function exportSettings() {
+  const st = useStore.getState();
+  const d = new Date();
+  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+  const path = await saveDialog({ defaultPath: `folio-settings-${stamp}.json`, filters: [{ name: "Folio の設定", extensions: ["json"] }] });
+  if (!path) return;
+  const { remotes: _machineSpecific, ...settings } = st.settings;
+  try {
+    await api.writeTextFile(path, JSON.stringify({ app: "folio", format: 1, settings }, null, 2));
+    st.toast({ kind: "success", text: "設定を書き出しました" });
+  } catch (e) {
+    st.toast({ kind: "error", text: String(e) });
+  }
+}
+
+async function importSettings() {
+  const st = useStore.getState();
+  const path = await openDialog({ multiple: false, directory: false, filters: [{ name: "Folio の設定", extensions: ["json"] }] });
+  if (!path || Array.isArray(path)) return;
+  let data: { app?: string; settings?: Partial<SettingsT> };
+  try {
+    data = JSON.parse(await api.readTextFile(path));
+  } catch (e) {
+    return void st.toast({ kind: "error", text: `読み込めません: ${String(e)}` });
+  }
+  if (data?.app !== "folio" || typeof data.settings !== "object") return void st.toast({ kind: "error", text: "Folio の設定ファイルではありません" });
+  st.set({
+    dialog: {
+      title: "設定を読み込みますか？",
+      message: "今の設定は、読み込んだ設定で置き換わります。",
+      confirmLabel: "読み込む",
+      onConfirm: () => {
+        const next = mergeSettings({ ...data.settings, remotes: useStore.getState().settings.remotes });
+        useStore.getState().updateSettings(next);
+        useStore.getState().toast({ kind: "success", text: "設定を読み込みました" });
+      },
+    },
+  });
 }

@@ -16,6 +16,8 @@ pub struct Entry {
     size: u64,
     /// Milliseconds since the Unix epoch; 0 when unknown.
     modified: u64,
+    /// Creation time in ms since the Unix epoch; 0 when the file system doesn't record it.
+    created: u64,
     ext: String,
     /// Search results and tag views: the folder each item is in.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,6 +64,11 @@ fn is_hidden(name: &str, _meta: &fs::Metadata) -> bool {
     name.starts_with('.')
 }
 
+/// A file time as milliseconds since the Unix epoch (0 when unavailable).
+fn millis(t: std::io::Result<std::time::SystemTime>) -> u64 {
+    t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
 fn crumbs_for(path: &Path) -> Vec<Crumb> {
     let mut out: Vec<Crumb> = path
         .ancestors()
@@ -100,6 +107,7 @@ fn read_listing(path: &Path) -> Result<Listing, String> {
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
+        let created = millis(meta.created());
         let is_dir = meta.is_dir();
         let ext = if is_dir {
             String::new()
@@ -117,6 +125,7 @@ fn read_listing(path: &Path) -> Result<Listing, String> {
             is_symlink,
             size: if is_dir { 0 } else { meta.len() },
             modified,
+            created,
             ext,
             dir: None,
         });
@@ -142,6 +151,7 @@ fn zip_listing(path: &Path, zip: &Path, inner: &str) -> Result<Listing, String> 
             is_symlink: false,
             size: z.size,
             modified: z.modified,
+            created: 0,
             dir: None,
             tags: Vec::new(),
         })
@@ -477,6 +487,7 @@ fn share_listing(path: &str, shares: Vec<String>) -> Listing {
                 hidden: false,
                 size: 0,
                 modified: 0,
+                created: 0,
                 ext: String::new(),
                 dir: None,
                 tags: Vec::new(),
@@ -504,7 +515,8 @@ fn entries_for(paths: impl IntoIterator<Item = String>) -> Vec<Entry> {
                 is_dir,
                 is_symlink: false,
                 size: if is_dir { 0 } else { meta.len() },
-                modified: meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0),
+                modified: millis(meta.modified()),
+                created: millis(meta.created()),
             })
         })
         .collect()

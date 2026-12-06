@@ -69,6 +69,7 @@ export const DEFAULT_SETTINGS: Settings = {
   fontSize: 13,
   density: "normal",
   dateFormat: "absolute",
+  columns: { modified: true, created: false, size: true, ext: true },
   showSidebar: true,
   showPreview: false,
   keymap: {},
@@ -173,5 +174,6 @@ export function mergeSettings(saved: Partial<Settings> | null | undefined): Sett
   const s = { ...DEFAULT_SETTINGS, ...(saved ?? {}) } as Settings;
   s.launcher = { ...DEFAULT_SETTINGS.launcher, ...(saved?.launcher ?? {}) };
   s.winSnapKeys = { ...DEFAULT_SNAP_KEYS, ...(saved?.winSnapKeys ?? {}) };
+  s.columns = { ...DEFAULT_SETTINGS.columns, ...(saved?.columns ?? {}) };
   return s;
 }

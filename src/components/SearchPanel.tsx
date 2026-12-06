@@ -241,7 +241,7 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
         <div style={{ height: virt.getTotalSize(), position: "relative" }}>
           {virt.getVirtualItems().map((v) => {
             const h = hits[v.index];
-            const entry = { name: h.name, path: h.path, isDir: h.isDir, isSymlink: false, hidden: false, size: h.size, modified: h.modified, ext: h.isDir ? "" : (h.name.split(".").pop() ?? "").toLowerCase() };
+            const entry = { name: h.name, path: h.path, isDir: h.isDir, isSymlink: false, hidden: false, size: h.size, modified: h.modified, created: 0, ext: h.isDir ? "" : (h.name.split(".").pop() ?? "").toLowerCase() };
             return (
               <div
                 key={h.path}
