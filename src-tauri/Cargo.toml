@@ -58,6 +58,10 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Shell", 
 [profile.dev]
 opt-level = 1
 
+# The dev build is optimized a little so searching a large index stays snappy while developing.
+[profile.dev]
+opt-level = 1
+
 [profile.release]
 codegen-units = 1
 lto = true
