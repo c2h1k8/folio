@@ -140,6 +140,9 @@ export interface Settings {
   terminal: boolean;
   /** Copy in Folio also puts the files on the OS clipboard (paste in Finder / Explorer). */
   osClipboard: boolean;
+  /** Window snapping with global shortcuts (Rectangle / FancyZones style). */
+  winSnap: boolean;
+  winSnapKeys: Record<string, string>;
   dragOut: boolean;
   /** Launcher (quick window). */
   launcher: LauncherSettings;

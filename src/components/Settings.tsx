@@ -7,7 +7,7 @@ import { bindingsOf, chordOf, COMMAND_BY_ID, COMMANDS, formatBinding } from "../
 import { commandFor } from "../keys";
 import { composing, isMac } from "../platform";
 import { gestureLabel } from "../gestures";
-import { ACCENTS, DEFAULT_GESTURES, EDITOR_PRESETS } from "../settings";
+import { ACCENTS, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
 import { useStore } from "../store";
 import type { Settings as SettingsT } from "../types";
 import { checkForUpdate } from "../updater";
@@ -20,6 +20,7 @@ const SECTIONS = [
   { id: "gestures", label: "マウスジェスチャー" },
   { id: "resident", label: "常駐・クイック検索" },
   { id: "launcher", label: "ランチャー" },
+  { id: "windows", label: "ウインドウ整列" },
   { id: "search", label: "検索" },
   { id: "favorites", label: "お気に入り" },
   { id: "network", label: "ネットワーク" },
@@ -59,6 +60,7 @@ export function SettingsView() {
           {section === "keys" && <Keys recording={recording} setRecording={setRecording} />}
           {section === "features" && <Features />}
           {section === "launcher" && <LauncherSettingsView />}
+          {section === "windows" && <WindowSnap />}
           {section === "gestures" && <Gestures />}
           {section === "resident" && <Resident />}
           {section === "search" && <SearchSettings />}
@@ -459,6 +461,40 @@ function ListEditor<T extends object>({ items, fields, blank, onChange, addLabel
       ))}
       <button className="btn small" onClick={() => onChange([...items, { ...blank }])}>{addLabel}</button>
     </div>
+  );
+}
+
+function WindowSnap() {
+  const [s, set] = useSettings();
+  const [trusted, setTrusted] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (isMac) void api.winmgmtTrusted(false).then(setTrusted);
+  }, []);
+  return (
+    <>
+      <h2>ウインドウ整列</h2>
+      <p className="set-note">
+        ショートカットで、前面にあるほかのアプリのウインドウを画面の半分・1/3・四隅・最大化などに並べます（Rectangle / FancyZones のような機能）。ランチャーで「左半分」などと入力しても使えます。
+      </p>
+      <Row label="ウインドウ整列を使う" desc={import.meta.env.DEV ? "開発版ではショートカットを登録しません" : undefined}>
+        <Toggle value={s.winSnap} onChange={(v) => set({ winSnap: v })} />
+      </Row>
+      {isMac && (
+        <Row label="アクセシビリティの許可" desc="ほかのアプリのウインドウを動かすには、システム設定 → プライバシーとセキュリティ → アクセシビリティ で Folio をオンにします">
+          {trusted ? (
+            <span className="set-desc">許可されています</span>
+          ) : (
+            <button className="btn small primary" onClick={() => void api.winmgmtTrusted(true).then(setTrusted)}>許可を求める</button>
+          )}
+        </Row>
+      )}
+      {SNAP_ACTIONS.map(([id, label]) => (
+        <Row key={id} label={label}>
+          <HotkeyField value={s.winSnapKeys[id] ?? ""} onChange={(v) => set({ winSnapKeys: { ...s.winSnapKeys, [id]: v } })} />
+        </Row>
+      ))}
+      <button className="btn small ghost" onClick={() => set({ winSnapKeys: DEFAULT_SNAP_KEYS })}>既定に戻す</button>
+    </>
   );
 }
 

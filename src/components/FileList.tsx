@@ -54,6 +54,8 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
       : []),
     null,
     ...(entry && !entry.isDir && entry.ext === "zip" ? [{ label: "ここに展開", keys: "z x", run: () => void A.zipExtractHere() }] : []),
+    ...(entry && !entry.isDir && /^(jpe?g|png|webp|gif|bmp|tiff?|heic|heif)$/.test(entry.ext) ? [{ label: "画像を変換・縮小…", keys: "c i", run: () => A.imageBatch() }] : []),
+    ...(entry && !entry.isDir && entry.ext === "pdf" ? [{ label: "PDF を結合（マークした順）…", keys: "p m", run: () => A.pdfMerge() }] : []),
     ...(entry ? [{ label: "zip に圧縮", keys: "z c", run: () => void A.zipCreate() }] : []),
     ...(entry ? [{ label: "フォルダを選んでコピー…", keys: "shift+f5", run: () => A.transferTo(false) }, { label: "フォルダを選んで移動…", keys: "shift+f6", run: () => A.transferTo(true) }] : []),
     { label: "フォルダのサイズを計算", keys: "c s", run: () => void A.computeDirSizes() },

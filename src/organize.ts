@@ -57,7 +57,11 @@ export async function toggleTag(tag: TagDef, paths = selection(), force?: boolea
   } catch (e) {
     s.toast({ kind: "error", text: errText(e) });
   }
-  for (const p of s.panes) void s.refresh(p.tabs[p.active].id);
+  // The folders on screen, and every tag view (also ones in background tabs).
+  for (const p of s.panes)
+    p.tabs.forEach((t, i) => {
+      if (i === p.active || (t.listing && t.path.startsWith("folio://tag"))) void s.refresh(t.id);
+    });
 }
 
 export const toggleTagN = (n: number) => () => {

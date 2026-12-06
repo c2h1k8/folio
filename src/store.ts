@@ -90,6 +90,7 @@ interface State {
   menu: { x: number; y: number; items: (MenuItemDef | null)[] } | null;
   dialog: Dialog | null;
   folderPicker: { title: string; onPick: (path: string) => void } | null;
+  imageBatch: string[] | null;
   drag: { x: number; y: number; label: string; copy: boolean; ok: boolean } | null;
 
   init(): Promise<void>;
@@ -141,6 +142,7 @@ export const useStore = create<State>((set, get) => ({
   menu: null,
   dialog: null,
   folderPicker: null,
+  imageBatch: null,
   drag: null,
 
   set: (p) => set(p),
@@ -174,6 +176,7 @@ export const useStore = create<State>((set, get) => ({
     });
     configureSearch(settings);
     applyHotkey(settings);
+    applySnapKeys(settings);
     void api.discoverServers().then((d) => set({ discovered: d.map((s) => ({ name: s.name, url: s.url })) }));
   },
 
@@ -336,6 +339,7 @@ export const useStore = create<State>((set, get) => ({
     set({ settings });
     if (searchChanged) configureSearch(settings);
     if (settings.quickHotkey !== s.settings.quickHotkey) applyHotkey(settings);
+    if (settings.winSnap !== s.settings.winSnap || settings.winSnapKeys !== s.settings.winSnapKeys) applySnapKeys(settings);
     applyAppearance(settings);
     save("settings", settings, 200);
   },
@@ -360,6 +364,15 @@ export const useStore = create<State>((set, get) => ({
 export function applyHotkey(s: Settings) {
   if (import.meta.env.DEV) return;
   api.setQuickHotkey(toAccelerator(s.quickHotkey)).catch((e) => useStore.getState().toast({ kind: "error", text: String(e) }));
+}
+
+/** Registers the window snapping shortcuts (none when off). Skipped in the dev build, like the quick hotkey. */
+export function applySnapKeys(s: Settings) {
+  if (import.meta.env.DEV) return;
+  const map = s.winSnap ? Object.fromEntries(Object.entries(s.winSnapKeys).filter(([, k]) => k).map(([a, k]) => [a, toAccelerator(k)])) : {};
+  void api.winmgmtSetHotkeys(map).then((errs) => {
+    if (errs.length) useStore.getState().toast({ kind: "error", text: `ウインドウ整列のショートカットを登録できません: ${errs.map((e) => e.accel).join("、")}（ほかのアプリが使っている可能性があります）` });
+  });
 }
 
 /** (Re)build the search index in the background (or empty it when search is off). */

@@ -106,7 +106,23 @@ mod imp {
     }
 }
 
-pub use imp::{cheap_here, find, read};
+pub use imp::{cheap_here, read};
+
+/// Paths tagged in Folio this session: Spotlight indexes new tags with a delay.
+fn recent() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static R: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    R.get_or_init(Default::default)
+}
+
+/// Items with this tag: the index plus what was just tagged, checked against the files
+/// themselves so a tag that was just removed disappears at once.
+pub fn find(name: &str) -> Vec<String> {
+    let mut all = imp::find(name);
+    all.extend(recent().lock().unwrap().iter().cloned());
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|p| seen.insert(p.clone()) && imp::read(Path::new(p)).iter().any(|t| t.name == name));
+    all
+}
 
 /// Adds or removes one tag on each path.
 #[tauri::command]
@@ -120,6 +136,7 @@ pub async fn set_tag(paths: Vec<String>, tag: Tag, on: bool) -> Result<(), Strin
                 tags.push(tag.clone());
             }
             imp::write(path, &tags)?;
+            recent().lock().unwrap().insert(p.clone());
         }
         Ok(())
     })

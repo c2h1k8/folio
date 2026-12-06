@@ -726,3 +726,40 @@ export function transferTo(move: boolean) {
     },
   });
 }
+
+const IMAGE_EXT = /\.(jpe?g|png|webp|gif|bmp|tiff?|heic|heif)$/i;
+
+/** Convert / shrink the selected images (dialog). */
+export function imageBatch() {
+  const paths = selection().filter((p) => IMAGE_EXT.test(p) && !/\.zip[\\/]/i.test(p));
+  if (!paths.length) return S().toast({ kind: "info", text: "画像ファイルを選んでください" });
+  S().set({ imageBatch: paths });
+}
+
+/** Joins the selected PDFs, in the order they were marked, into one file here. */
+export function pdfMerge() {
+  const { s, tab } = current();
+  const paths = selection().filter((p) => /\.pdf$/i.test(p) && !/\.zip[\\/]/i.test(p));
+  if (paths.length < 2) return s.toast({ kind: "info", text: "結合する PDF を 2 つ以上マークしてください（マークした順に結合します）" });
+  if (!realFolder()) return;
+  s.set({
+    dialog: {
+      title: `${paths.length} 個の PDF を結合`,
+      message: paths.map(nameOf).join(" → "),
+      input: { value: "結合.pdf", placeholder: "ファイル名" },
+      confirmLabel: "結合",
+      onConfirm: (name) => {
+        const file = name.trim().replace(/(\.pdf)?$/i, ".pdf");
+        const sep = tab.path.includes("\\") ? "\\" : "/";
+        void busy("結合", () => api.pdfMerge(paths, `${tab.path.replace(/[\\/]$/, "")}${sep}${file}`))
+          .then(async (out) => {
+            recordUndo("PDF の結合", async () => void (await api.trashPaths([out])));
+            s.toast({ kind: "success", text: `${nameOf(out)} を作りました` });
+            await s.refresh(tab.id);
+            s.patchTab(tab.id, { restoreName: nameOf(out) });
+          })
+          .catch((e) => s.toast({ kind: "error", text: `結合できません: ${errText(e)}` }));
+      },
+    },
+  });
+}

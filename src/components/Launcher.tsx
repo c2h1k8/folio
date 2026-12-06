@@ -13,6 +13,7 @@ import { calculate, formatNumber, looksLikeMath } from "../calc";
 import { composing, isMac } from "../platform";
 import type { Entry, Settings } from "../types";
 import { iconUrl } from "./Icon";
+import { SNAP_ACTIONS } from "../settings";
 
 export interface Action {
   label: string;
@@ -324,6 +325,22 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
       for (const s of sys) {
         const m = Math.max(match(s.name, plain), match(s.keywords, plain) * 0.8, migemoRe?.test(s.name) ? 55 : 0);
         if (m) out.push(sysItem(s, m + 20));
+      }
+    // Window snapping ("左半分", "maximize"…)
+    if (settings.winSnap)
+      for (const [id, label] of SNAP_ACTIONS) {
+        const name = `ウインドウ: ${label.replace(/（.*）/, "")}`;
+        const m = Math.max(match(name, plain), match(label, plain), match(id, plain) * 0.8);
+        if (m)
+          out.push({
+            id: `win:${id}`,
+            kind: "system",
+            title: name,
+            sub: settings.winSnapKeys[id] ? `ウインドウ整列 ・ ${settings.winSnapKeys[id]}` : "ウインドウ整列",
+            glyph: "▣",
+            score: m + 10,
+            actions: [{ label: "前面のウインドウに適用", run: () => { hide(); void api.winmgmtApply(id); } }],
+          });
       }
     // The user's commands
     for (const sc of L.scripts) {

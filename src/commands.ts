@@ -75,6 +75,8 @@ export const COMMANDS: Command[] = [
   })),
   { id: "copy-to", category: "ファイル操作", title: "フォルダを選んでコピー…", keys: ["shift+f5", "c t"], run: () => A.transferTo(false) },
   { id: "move-to", category: "ファイル操作", title: "フォルダを選んで移動…", keys: ["shift+f6", "m t"], run: () => A.transferTo(true) },
+  { id: "image-batch", category: "ファイル", title: "画像を変換・縮小…", keys: ["c i"], run: () => A.imageBatch() },
+  { id: "pdf-merge", category: "ファイル", title: "PDF を結合（マークした順）…", keys: ["p m"], run: () => A.pdfMerge() },
   { id: "zip-create", category: "ファイル", title: "zip に圧縮", keys: ["z c"], run: () => void A.zipCreate() },
   { id: "zip-extract", category: "ファイル", title: "zip をここに展開", keys: ["z x"], run: () => void A.zipExtractHere() },
   { id: "terminal", category: "表示", title: "ターミナルを表示 / 隠す", keys: ["ctrl+`"], run: () => toggleTerminal() },
