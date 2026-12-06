@@ -4,11 +4,14 @@
 #   with latest.json, which the in-app updater picks up on the next launch.
 #   no-release (or no label) → nothing is built.
 # It can also be started by hand from the Actions tab.
+#
+# It runs on the push to main rather than on the closed pull request: a run for a pull
+# request event keeps its caches to that pull request, so no later release could read them.
+# Run on main, the build saves its Rust cache where the next release finds it.
 name: Release
 
 on:
-  pull_request:
-    types: [closed]
+  push:
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -18,49 +21,73 @@ on:
         options: [patch, minor, major, current]
         default: patch
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 permissions:
   contents: write
+  pull-requests: read
 
 jobs:
   version:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.merged == true && (
-        contains(github.event.pull_request.labels.*.name, 'release:major') ||
-        contains(github.event.pull_request.labels.*.name, 'release:minor') ||
-        contains(github.event.pull_request.labels.*.name, 'release:patch')))
     runs-on: ubuntu-latest
+    # One at a time, so a merge right after another bumps from the version the first one set.
+    # Only this short job waits: the builds of two releases may run side by side.
+    concurrency:
+      group: release-version
+      cancel-in-progress: false
     outputs:
       tag: ${{ steps.bump.outputs.tag }}
-      sha: ${{ steps.bump.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
       - name: Decide level
         id: level
         env:
-          LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT: ${{ inputs.level }}
         run: |
-          if [ -n "$INPUT" ]; then level="$INPUT"
-          elif echo "$LABELS" | grep -q '"release:major"'; then level=major
-          elif echo "$LABELS" | grep -q '"release:minor"'; then level=minor
-          else level=patch; fi
+          if [ -n "$INPUT" ]; then
+            echo "level=$INPUT" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The pull request this push merged, if any, and its release label.
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0] // {}')
+          number=$(jq -r '.number // ""' <<<"$pr")
+          if [ -z "$number" ]; then
+            echo "Not the merge of a pull request: nothing to release."
+            exit 0
+          fi
+          labels=$(jq -r '[.labels[].name] | join(" ")' <<<"$pr")
+          level=""
+          case " $labels " in
+            *" release:major "*) level=major ;;
+            *" release:minor "*) level=minor ;;
+            *" release:patch "*) level=patch ;;
+          esac
+          if [ -z "$level" ]; then
+            echo "#$number has no release:* label: nothing to release."
+            exit 0
+          fi
           echo "level=$level" >> "$GITHUB_OUTPUT"
+          {
+            echo "title<<EOF"
+            jq -r '.title' <<<"$pr"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.level.outputs.level != ''
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        if: steps.level.outputs.level != ''
+        with:
+          node-version: lts/*
       - name: Bump version, commit and tag
         id: bump
+        if: steps.level.outputs.level != ''
         run: |
           version=$(node scripts/bump-version.mjs "${{ steps.level.outputs.level }}")
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Pushed with GITHUB_TOKEN, this commit does not start the workflow again.
           if ! git diff --quiet; then
             git commit -am "chore(release): v$version"
             git push origin HEAD:main
@@ -74,15 +101,18 @@ jobs:
           fi
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-list -n 1 "v$version")" >> "$GITHUB_OUTPUT"
-      # Create the release here, before the long builds: tauri-action then only uploads to it.
-      # On failure, the response headers (X-Accepted-GitHub-Permissions etc.) are printed.
+      # Create the release right after tagging, not after the builds. GitHub asks for
+      # workflows=write, which GITHUB_TOKEN can never have, to create a release on a commit
+      # whose workflow files differ from main's: if a pull request that changes them were
+      # merged during the builds, creating the release afterwards would fail.
       - name: Create release
+        if: steps.level.outputs.level != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.bump.outputs.tag }}
           SHA: ${{ steps.bump.outputs.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ steps.level.outputs.title }}
+          PR_NUMBER: ${{ steps.level.outputs.number }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists."
@@ -91,6 +121,7 @@ jobs:
           note=""
           if [ -n "$PR_TITLE" ]; then note="$PR_TITLE (#$PR_NUMBER)"$'\n\n'; fi
           body="${note}ダウンロード: macOS は \`.dmg\`、Windows は \`-setup.exe\` を選んでください。インストール済みの場合は次回起動時に自動で更新されます。"
+          # -i prints the response headers, X-Accepted-GitHub-Permissions among them, on failure.
           gh api -i -X POST "repos/$GITHUB_REPOSITORY/releases" \
             -f tag_name="$TAG" -f target_commitish="$SHA" \
             -f name="Folio $TAG" -f body="$body" \
@@ -98,6 +129,7 @@ jobs:
 
   build:
     needs: version
+    if: needs.version.outputs.tag != ''
     strategy:
       fail-fast: false
       matrix:
@@ -122,9 +154,9 @@ jobs:
         with:
           workspaces: src-tauri -> target
           shared-key: release
-          # A release runs for a merged pull request, so a cache saved here could only be read
-          # by that pull request again: it would just take space from the CI cache on main.
-          save-if: false
+          # Saved from main only (a run started by hand from another branch doesn't). The key
+          # follows Cargo.lock, so a new cache is saved only when the dependencies change.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - uses: tauri-apps/tauri-action@v0
         env:
