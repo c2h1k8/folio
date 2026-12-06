@@ -174,6 +174,9 @@ function Appearance() {
       <Row label="文字サイズ">
         <Segments value={s.fontSize} options={[[12, "小"], [13, "標準"], [14, "大"], [15, "特大"]]} onChange={(v) => set({ fontSize: v })} />
       </Row>
+      <Row label="ファイルのアイコン" desc="アプリのアイコン: そのファイルを開くアプリのアイコン（Finder / エクスプローラと同じ）">
+        <Segments value={s.iconStyle} options={[["system", "アプリのアイコン"], ["simple", "シンプル"]]} onChange={(v) => set({ iconStyle: v })} />
+      </Row>
       <Row label="行の間隔">
         <Segments value={s.density} options={[["compact", "詰める"], ["normal", "標準"], ["comfy", "ゆったり"]]} onChange={(v) => set({ density: v })} />
       </Row>
