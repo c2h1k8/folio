@@ -6,7 +6,7 @@ import { COMMANDS, bindingsOf, formatBinding } from "../commands";
 import { composing, isMac } from "../platform";
 import { mountRoot, paneCount, useStore } from "../store";
 import type { Layout, MenuItemDef } from "../types";
-import { LayoutIcon } from "./Icon";
+import { LayoutIcon, PlaceIcon } from "./Icon";
 
 const LAYOUTS: { id: Layout; label: string }[] = [
   { id: "single", label: "1画面" },
@@ -85,7 +85,7 @@ function SideItem(props: {
         props.onMenu(e);
       }}
     >
-      <span className={`side-dot k-${props.dot}`} />
+      <PlaceIcon kind={props.dot} />
       <span className="side-label">{props.label}</span>
       {props.badge && <span className="side-badge">{props.badge}</span>}
     </button>
@@ -171,8 +171,7 @@ export function Sidebar() {
             key={p.path}
             label={p.name}
             title={p.path}
-            dot="volume"
-            badge={remoteRoots.has(mountRoot(p.path) ?? "") ? "NET" : undefined}
+            dot={remoteRoots.has(mountRoot(p.path) ?? "") ? "network" : "volume"}
             on={activePath === p.path}
             drop={{ drop: "folder", path: p.path }}
             onClick={() => showFolder(p.path)}

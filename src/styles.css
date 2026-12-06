@@ -1,14 +1,14 @@
 /* ───────── Folio — dark, dense, keyboard-first ───────── */
 :root {
-  --bg: #0b0d12;
-  --bg-2: #10131a;
-  --panel: #131722;
-  --panel-2: #181d2a;
-  --line: #1f2533;
-  --line-2: #2a3142;
-  --text: #d6dcea;
-  --text-2: #9aa3b8;
-  --dim: #5f687d;
+  --bg: #0f1116;
+  --bg-2: #13161c;
+  --panel: #171a21;
+  --panel-2: #1e222b;
+  --line: #252a35;
+  --line-2: #323847;
+  --text: #e6e9f0;
+  --text-2: #a5acbc;
+  --dim: #6c7487;
   --accent: #8ea2ff;
   --accent-2: #b48cff;
   --accent-soft: rgba(142, 162, 255, 0.14);
@@ -20,7 +20,7 @@
   --overlay: rgba(5, 6, 10, 0.45);
   --glass: rgba(24, 29, 42, 0.96);
   --radius: 8px;
-  --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 
   color-scheme: dark;
@@ -40,8 +40,7 @@ kbd {
   padding: 1px 5px; border-radius: 4px; background: var(--panel-2); border: 1px solid var(--line-2);
 }
 
-.app { display: flex; flex-direction: column; height: 100%;
-  background: radial-gradient(1200px 500px at 85% -10%, var(--accent-soft), transparent 60%), var(--bg); }
+.app { display: flex; flex-direction: column; height: 100%; background: var(--bg); }
 
 /* ───── title bar ───── */
 .titlebar { height: 42px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 10px 0 14px; }
@@ -494,3 +493,43 @@ html.quick-root, html.quick-root body, html.quick-root #root { background: trans
 kbd.big { font-size: 13px; padding: 3px 9px; }
 .presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .settings-body h2.sub { font-size: 15px; margin: 26px 0 4px; }
+
+/* ───────── v0.3 refinement: OS icons carry the colour, the chrome stays quiet ───────── */
+.brand-mark { background: var(--accent); box-shadow: none; }
+
+/* the focused pane is the one strong signal on screen */
+.pane { background: var(--panel); border-color: var(--line); }
+.pane.active { border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent); }
+.pane::before { height: 2px; background: var(--accent); z-index: 2; }
+.pane:not(.active) .tabbar, .pane:not(.active) .pathbar { opacity: .78; }
+.pane:not(.active) .row .name { color: var(--text-2); }
+.pane:not(.active) .row.cursor { background: rgba(255,255,255,.035); box-shadow: none; }
+
+/* rows: system font, tabular figures instead of monospace */
+.row { font-size: 13px; }
+.row .c-mod, .row .c-size, .row .c-ext { font-family: var(--sans); font-size: 12px; font-variant-numeric: tabular-nums; }
+.c-name { gap: 9px; }
+.row.cursor.focused { background: color-mix(in srgb, var(--accent) 20%, transparent); box-shadow: inset 2px 0 0 var(--accent); }
+.row.cursor.focused .name { color: var(--text); }
+.flist-head { height: 28px; }
+.flist-head button { font-size: 11.5px; }
+
+.ficon.sys { width: 18px; height: 18px; }
+.ficon.sys img { display: block; width: 18px; height: 18px; image-rendering: -webkit-optimize-contrast; }
+
+/* sidebar: line icons, the selected place picks up the accent */
+.sidebar { width: 196px; padding-top: 2px; }
+.side-title { font-size: 11px; letter-spacing: 0; text-transform: none; color: var(--dim); padding: 6px 10px 4px; }
+.side-item { height: 28px; gap: 10px; }
+.place-icon { flex: none; color: var(--dim); transition: color .12s; }
+.side-item:hover .place-icon { color: var(--text-2); }
+.side-item.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.side-item.on .place-icon { color: var(--accent); }
+.place-icon.k-fav { color: var(--mark); }
+.place-icon.k-network, .place-icon.k-server { color: var(--ok); }
+.side-plus { width: 16px; font-size: 15px; font-weight: 400; }
+
+.toast-action { background: var(--accent); }
+.mode { background: var(--accent); }
+[data-theme="light"] .pane:not(.active) .row.cursor { background: rgba(0,0,0,.05); }
+[data-theme="light"] .row.cursor.focused { background: color-mix(in srgb, var(--accent) 16%, transparent); }

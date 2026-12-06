@@ -98,6 +98,8 @@ export interface Settings {
   keymap: Record<string, string[]>;
   favorites: Favorite[];
   servers: Server[];
+  /** "system": the icons the OS shows (the app that opens the file); "simple": Folio's own. */
+  iconStyle: "system" | "simple";
   /** Keep running in the menu bar / tray when the window is closed. */
   resident: boolean;
   /** Global shortcut for quick search, in binding notation ("alt+space"); "" = none. */

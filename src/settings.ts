@@ -18,6 +18,7 @@ export const DEFAULT_SETTINGS: Settings = {
   favorites: [],
   servers: [],
   remotes: {},
+  iconStyle: "system",
   resident: true,
   quickHotkey: navigator.userAgent.includes("Mac") ? "alt+space" : "mod+shift+space",
   editorCommand: "",

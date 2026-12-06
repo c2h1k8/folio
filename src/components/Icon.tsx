@@ -1,4 +1,25 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { useState } from "react";
+import { isMac } from "../platform";
+import { useStore } from "../store";
 import type { Entry } from "../types";
+
+/** Base of the icon: protocol (icon://localhost/ on macOS, http://icon.localhost/ on Windows). */
+let iconBase: string | null = null;
+const PX = 36; // drawn at 18px, sharp on high-DPI screens
+
+/** Files whose icon is their own (apps, executables, shortcuts), not their type's. */
+function ownIcon(e: Entry): boolean {
+  if (isMac) return e.isDir && e.ext === "app" && !e.path.startsWith("/Volumes/");
+  return !e.isDir && ["exe", "lnk", "ico", "url"].includes(e.ext) && !e.path.startsWith("\\\\");
+}
+
+export function iconUrl(e: Entry): string {
+  iconBase ??= convertFileSrc("", "icon");
+  if (ownIcon(e)) return `${iconBase}${PX}/f/${encodeURIComponent(e.path)}`;
+  if (e.isDir) return `${iconBase}${PX}/d/`;
+  return `${iconBase}${PX}/e/${encodeURIComponent(e.ext)}`;
+}
 
 const KINDS: Record<string, string[]> = {
   image: ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "svg", "bmp", "tif", "tiff", "ico", "psd", "raw"],
@@ -17,6 +38,20 @@ export function kindOf(e: Entry): string {
 }
 
 export function FileIcon({ entry }: { entry: Entry }) {
+  const style = useStore((s) => s.settings.iconStyle);
+  const [failed, setFailed] = useState(false);
+  if (style === "system" && !failed) {
+    return (
+      <span className="ficon sys" aria-hidden>
+        <img src={iconUrl(entry)} width={18} height={18} draggable={false} decoding="async" onError={() => setFailed(true)} />
+        {entry.isSymlink && <span className="ficon-link">↗</span>}
+      </span>
+    );
+  }
+  return <SimpleIcon entry={entry} />;
+}
+
+function SimpleIcon({ entry }: { entry: Entry }) {
   const kind = kindOf(entry);
   return (
     <span className={`ficon k-${kind}`} aria-hidden>
@@ -42,6 +77,31 @@ export function LayoutIcon({ layout }: { layout: string }) {
       <rect x="1.5" y="2.5" width="13" height="11" {...r} />
       {(layout === "cols" || layout === "quad") && <line x1="8" y1="2.5" x2="8" y2="13.5" stroke="currentColor" strokeWidth="1.2" />}
       {(layout === "rows" || layout === "quad") && <line x1="1.5" y1="8" x2="14.5" y2="8" stroke="currentColor" strokeWidth="1.2" />}
+    </svg>
+  );
+}
+
+/** Line icons for the sidebar (16px, drawn with currentColor). */
+const PLACE_PATHS: Record<string, string> = {
+  home: "M2.5 7.2 8 2.6l5.5 4.6M4 6v7.2h3v-4h2v4h3V6",
+  desktop: "M2 3.2h12v8H2zM6 13.6h4M8 11.2v2.4",
+  documents: "M4 1.8h5.2L12 4.6v9.6H4zM9 1.8v3h3M6 8h4M6 10.4h4",
+  downloads: "M8 2v8M4.8 7 8 10.2 11.2 7M2.8 13.4h10.4",
+  pictures: "M2 3h12v10H2zM2 11l3.6-3.6 3 3L11 8l3 3M10.6 5.8h.01",
+  music: "M6 12.2V3.4l7-1.4v8.6M6 12.2a1.8 1.8 0 1 1-3.6 0 1.8 1.8 0 0 1 3.6 0zM13 10.6a1.8 1.8 0 1 1-3.6 0 1.8 1.8 0 0 1 3.6 0z",
+  videos: "M2 3.5h9v9H2zM11 6.5l3-2v7l-3-2",
+  volume: "M2 9.5 3.6 3.5h8.8L14 9.5v3H2zM2 9.5h12M11.5 11h.01",
+  network: "M2 3h12v5H2zM8 8v3M2 13.5h12M8 11v2.5M11.5 5.5h.01",
+  server: "M2.5 2.5h11v4.5h-11zM2.5 9h11v4.5h-11zM5 4.8h.01M5 11.2h.01",
+  fav: "M8 1.9l1.8 3.8 4.1.5-3 2.9.8 4.1L8 11.2l-3.7 2 .8-4.1-3-2.9 4.1-.5z",
+  folder: "M1.8 4.2c0-.6.5-1.1 1.1-1.1h3.3l1.3 1.4h5.6c.6 0 1.1.5 1.1 1.1v6.6c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1z",
+};
+
+export function PlaceIcon({ kind }: { kind: string }) {
+  const d = PLACE_PATHS[kind] ?? PLACE_PATHS.folder;
+  return (
+    <svg className={`place-icon k-${kind}`} viewBox="0 0 16 16" width="16" height="16" aria-hidden>
+      <path d={d} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

@@ -1,6 +1,7 @@
 mod default_app;
 mod fs_ops;
 mod grep;
+mod icons;
 mod menu;
 mod network;
 mod persist;
@@ -36,6 +37,10 @@ pub fn run() {
         .manage(default_app::PendingOpens::default())
         .manage(resident::Hotkey::default())
         .manage(grep::GrepState::default())
+        .register_asynchronous_uri_scheme_protocol("icon", {
+            let cache = icons::IconCache::default();
+            move |ctx, request, responder| icons::handle(ctx.app_handle(), cache.clone(), request, responder)
+        })
         .setup(|app| {
             resident::build_tray(app.handle())?;
             // Launched at login: stay in the menu bar / tray until asked for.
