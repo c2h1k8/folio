@@ -82,7 +82,14 @@ fn connect(scheme: &str, host: &str, rest: &[String]) -> Result<Option<String>, 
         if err.contains("-128") {
             return Err("接続をキャンセルしました".into());
         }
-        return Err(format!("{url} に接続できませんでした"));
+        // Keep the system's reason (e.g. "-43" for a share that doesn't exist): it is the only
+        // clue to why the connection failed.
+        let reason = err.trim().rsplit("execution error: ").next().unwrap_or("").trim();
+        return Err(if reason.is_empty() {
+            format!("{url} に接続できませんでした")
+        } else {
+            format!("{url} に接続できませんでした（{reason}）")
+        });
     }
     let mut path = String::from_utf8_lossy(&out.stdout).trim().trim_end_matches('/').to_string();
     for p in rest.iter().skip(1) {
