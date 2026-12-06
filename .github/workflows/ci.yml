@@ -7,9 +7,18 @@ on:
     paths-ignore: ["**.md", "docs/**", ".github/ISSUE_TEMPLATE/**"]
   # Also on main, only to keep a build cache there: caches saved by a pull request can't be
   # read by other pull requests, but a cache saved on main can be read by all of them.
+  # The cache holds only the dependencies, so main rebuilds it only when they change;
+  # an ordinary merge doesn't check the same code a second time.
   push:
     branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
+    paths:
+      - src-tauri/Cargo.lock
+      - src-tauri/Cargo.toml
+      - .github/workflows/ci.yml
+  # Weekly, so a new stable Rust (which changes the cache key) gets a cache too, and an
+  # unused cache isn't dropped after GitHub's 7 days.
+  schedule:
+    - cron: "0 18 * * 0"
   workflow_dispatch:
 
 concurrency:
