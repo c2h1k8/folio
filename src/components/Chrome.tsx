@@ -235,7 +235,8 @@ export function StatusBar() {
   };
   return (
     <footer className="statusbar">
-      <span className={`mode${pending ? " pending" : ""}`}>{pending ? formatBinding(pending) : "NORMAL"}</span>
+      {pending && <span className="mode pending">{formatBinding(pending)}</span>}
+      {pending && <NextKeys pending={pending} />}
       {clipboard && (
         <span className="clip">
           {clipboard.mode === "copy" ? "コピー" : "切り取り"}: {clipboard.paths.length} 項目 — <kbd>{keyOf("paste")}</kbd> で貼り付け
@@ -252,6 +253,26 @@ export function StatusBar() {
         {hint("shortcuts", "キー一覧")}
       </span>
     </footer>
+  );
+}
+
+/** While a key sequence is half typed (e.g. "g"), list what the next key does. */
+function NextKeys({ pending }: { pending: string }) {
+  const prefix = pending + " ";
+  const next = COMMANDS.flatMap((c) =>
+    bindingsOf(c.id)
+      .filter((b) => b.startsWith(prefix))
+      .map((b) => ({ key: formatBinding(b.slice(prefix.length)), title: c.title })),
+  );
+  return (
+    <span className="next-keys">
+      {next.map((n) => (
+        <span key={n.key + n.title}>
+          <kbd>{n.key}</kbd> {n.title}
+        </span>
+      ))}
+      <span className="next-esc">Esc でキャンセル</span>
+    </span>
   );
 }
 

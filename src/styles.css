@@ -413,3 +413,8 @@ kbd {
 .preview-meta div { display: flex; gap: 10px; }
 .preview-meta dt { width: 48px; flex: none; color: var(--dim); }
 .preview-meta dd { margin: 0; color: var(--text-2); word-break: break-all; user-select: text; }
+
+.next-keys { display: flex; gap: 14px; white-space: nowrap; overflow: hidden; color: var(--text-2); animation: fade .12s; }
+.next-keys kbd { margin-right: 4px; color: var(--mark); border-color: rgba(245,180,84,.4); }
+.next-esc { color: var(--dim); }
+.statusbar:has(.next-keys) .hints { display: none; }
