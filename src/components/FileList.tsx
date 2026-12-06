@@ -53,6 +53,8 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
         }))]
       : []),
     null,
+    ...(entry && !entry.isDir && entry.ext === "zip" ? [{ label: "ここに展開", keys: "z x", run: () => void A.zipExtractHere() }] : []),
+    ...(entry ? [{ label: "zip に圧縮", keys: "z c", run: () => void A.zipCreate() }] : []),
     { label: "フォルダのサイズを計算", keys: "c s", run: () => void A.computeDirSizes() },
     null,
     { label: "新規フォルダ", keys: "mod+shift+n", run: () => void A.newFolder() },
@@ -187,6 +189,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                     )}
                     {settings.showTags && entry.tags && entry.tags.length > 0 && <TagDots tags={entry.tags} />}
                     {entry.dir && <span className="row-dir" title={entry.dir}>{entry.dir}</span>}
+                    {tab.git?.items[entry.name] && <span className={`git-mark git-${GIT_CLASS[tab.git.items[entry.name]]}`} title={GIT_LABEL[tab.git.items[entry.name]]}>{tab.git.items[entry.name]}</span>}
                     {tab.compare?.[entry.path] && tab.compare[entry.path] !== "same" && <span className={`cmp-badge cmp-${tab.compare[entry.path]}`}>{CMP_LABEL[tab.compare[entry.path]]}</span>}
                   </span>
                   <span className="c-mod">{formatDate(entry.modified, settings.dateFormat)}</span>
@@ -201,6 +204,9 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
     </div>
   );
 }
+
+const GIT_CLASS: Record<string, string> = { M: "mod", A: "add", "?": "new", D: "del", U: "conflict" };
+const GIT_LABEL: Record<string, string> = { M: "Git: 変更あり", A: "Git: 追加（ステージ済み）", "?": "Git: 未追跡", D: "Git: 削除", U: "Git: 競合" };
 
 const CMP_LABEL: Record<string, string> = { only: "こちらだけ", newer: "新しい", older: "古い", differ: "違う" };
 

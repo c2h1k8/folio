@@ -93,7 +93,23 @@ export interface GrepOpts {
   excludes: string[];
 }
 
+export interface GitInfo {
+  branch: string;
+  ahead: number;
+  behind: number;
+  items: Record<string, "M" | "A" | "?" | "D" | "U">;
+}
+
 export const api = {
+  zipExtract: (sources: string[], dest: string) => invoke<string[]>("zip_extract", { sources, dest }),
+  zipExtractHere: (path: string) => invoke<string>("zip_extract_here", { path }),
+  zipOpen: (path: string) => invoke<void>("zip_open", { path }),
+  zipCreate: (paths: string[], dest: string) => invoke<string>("zip_create", { paths, dest }),
+  gitStatus: (path: string) => invoke<GitInfo | null>("git_status", { path }),
+  termOpen: (id: string, cwd: string, cols: number, rows: number) => invoke<void>("term_open", { id, cwd, cols, rows }),
+  termWrite: (id: string, data: string) => invoke<void>("term_write", { id, data }),
+  termResize: (id: string, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
+  termClose: (id: string) => invoke<void>("term_close", { id }),
   migemoStatus: () => invoke<{ installed: boolean; ready: boolean }>("migemo_status"),
   migemoQuery: (word: string) => invoke<string | null>("migemo_query", { word }),
   migemoInstall: () => invoke<void>("migemo_install"),

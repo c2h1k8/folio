@@ -83,7 +83,10 @@ export function selection(paneIdx?: number): string[] {
 export async function openEntry(entry = current().entry) {
   if (!entry) return;
   if (entry.isDir && !entry.path.endsWith(".app")) return S().navigate(S().activePane, entry.path);
+  // zip: look inside like a folder (Settings → 機能).
+  if (isZipFile(entry) && S().settings.zipBrowse && !/\.zip[\\/]/i.test(entry.path)) return S().navigate(S().activePane, entry.path);
   try {
+    if (/\.zip[\\/]/i.test(entry.path)) return void (await api.zipOpen(entry.path));
     await api.openPath(entry.path);
   } catch (e) {
     S().toast({ kind: "error", text: errText(e) });
@@ -215,6 +218,22 @@ const summary = (d: JobDone, verb: string) =>
 async function transfer(paths: string[], dest: string, move: boolean, policy?: Choice) {
   const s = S();
   const verb = move ? "移動" : "コピー";
+  if (inZip(dest)) return void s.toast({ kind: "info", text: "zip の中には入れられません" });
+  // Out of a zip: extracted.
+  if (paths.some((p) => /\.zip[\\/]/i.test(p))) {
+    if (move) return void s.toast({ kind: "info", text: "zip の中の項目は移動できません（コピーで取り出せます）" });
+    try {
+      const created = await busy("取り出し", () => api.zipExtract(paths, dest));
+      recordUndo("取り出し", async () => void (await api.trashPaths(created)));
+      s.toast({ kind: "success", text: `${created.length} 項目を取り出しました` });
+      return created;
+    } catch (e) {
+      s.toast({ kind: "error", text: `取り出せません: ${errText(e)}` });
+    } finally {
+      refreshPath(dest);
+    }
+    return;
+  }
   try {
     const d = await runJob(`${paths.length} 項目を${verb}`, () => api.jobTransfer(paths, dest, move, policy ?? s.settings.conflictPolicy));
     if (d.cancelled) s.toast({ kind: "info", text: `${verb}を中止しました（済んだ分はそのままです）` });
@@ -274,7 +293,7 @@ export async function duplicate() {
 export async function trash(skipConfirm = false) {
   const { s, tab } = current();
   const paths = selection();
-  if (!paths.length) return;
+  if (!paths.length || zipReadOnly(paths)) return;
   if (s.settings.confirmTrash && !skipConfirm) {
     s.set({
       dialog: {
@@ -299,6 +318,7 @@ export async function trash(skipConfirm = false) {
 }
 
 export function startRename() {
+  if (zipReadOnly(selection())) return;
   const { s, tab, entry } = current();
   if (entry) s.patchTab(tab.id, { renaming: entry.path });
 }
@@ -607,7 +627,67 @@ export function toggleGrid() {
 /** Search results and tag views are not real folders: nothing can be created or pasted there. */
 export function realFolder(): string | null {
   const { s, tab } = current();
+  if (inZip(tab.path)) {
+    s.toast({ kind: "info", text: "zip の中には作成・貼り付けできません" });
+    return null;
+  }
   if (!tab.path.startsWith("folio://")) return tab.path;
   s.toast({ kind: "info", text: "検索結果やタグの一覧には作成・貼り付けできません" });
   return null;
+}
+
+/** Runs a slow task, telling the user if it takes more than a moment. */
+async function busy<T>(label: string, fn: () => Promise<T>): Promise<T> {
+  const t = setTimeout(() => S().toast({ kind: "info", text: `${label}中…` }), 500);
+  try {
+    return await fn();
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** A path inside a zip file being browsed like a folder. */
+export const inZip = (path: string) => /\.zip[\\/]/i.test(path) || (/\.zip$/i.test(path) && S().panes.some((p) => p.tabs.some((t) => t.path === path)));
+const isZipFile = (e: Entry) => !e.isDir && e.ext === "zip";
+
+/** Items inside a zip can only be copied out or opened. */
+function zipReadOnly(paths: string[]) {
+  if (!paths.some((p) => /\.zip[\\/]/i.test(p))) return false;
+  S().toast({ kind: "info", text: "zip の中の項目はコピー（取り出し）と表示だけできます" });
+  return true;
+}
+
+/** Compresses the selection into a zip next to it. */
+export async function zipCreate() {
+  const { s, tab } = current();
+  const paths = selection();
+  if (!paths.length || zipReadOnly(paths) || !realFolder()) return;
+  const base = paths.length === 1 ? nameOf(paths[0]).replace(/\.[^.]+$/, "") || nameOf(paths[0]) : "アーカイブ";
+  const sep = tab.path.includes("\\") ? "\\" : "/";
+  try {
+    const out = await busy("圧縮", () => api.zipCreate(paths, `${tab.path.replace(/[\\/]$/, "")}${sep}${base}.zip`));
+    s.toast({ kind: "success", text: `${nameOf(out)} を作りました` });
+    recordUndo("圧縮", async () => void (await api.trashPaths([out])));
+    await s.refresh(tab.id);
+    s.patchTab(tab.id, { restoreName: nameOf(out) });
+  } catch (e) {
+    s.toast({ kind: "error", text: `圧縮できません: ${errText(e)}` });
+  }
+}
+
+/** Extracts the selected zip files next to them. */
+export async function zipExtractHere() {
+  const { s, tab } = current();
+  const zips = (tab.listing?.entries ?? []).filter((e) => selection().includes(e.path) && isZipFile(e));
+  if (!zips.length) return s.toast({ kind: "info", text: "zip ファイルを選んでください" });
+  for (const z of zips) {
+    try {
+      const out = await busy(`${z.name} を展開`, () => api.zipExtractHere(z.path));
+      recordUndo("展開", async () => void (await api.trashPaths([out])));
+      s.toast({ kind: "success", text: `${nameOf(out)} に展開しました` });
+    } catch (e) {
+      s.toast({ kind: "error", text: `展開できません: ${errText(e)}` });
+    }
+  }
+  void s.refresh(tab.id);
 }

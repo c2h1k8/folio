@@ -1,5 +1,7 @@
+mod archive;
 mod default_app;
 mod fs_ops;
+mod git;
 mod grep;
 mod icons;
 mod jobs;
@@ -10,6 +12,7 @@ mod persist;
 mod resident;
 mod search;
 mod tags;
+mod terminal;
 mod watcher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -41,6 +44,7 @@ pub fn run() {
         .manage(resident::Hotkey::default())
         .manage(grep::GrepState::default())
         .manage(jobs::Jobs::default())
+        .manage(terminal::Terminals::default())
         .manage(migemo::Migemo::default())
         .register_asynchronous_uri_scheme_protocol("icon", {
             let cache = icons::IconCache::default();
@@ -67,6 +71,15 @@ pub fn run() {
         })
         .on_menu_event(|app, event| menu::forward(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
+            archive::zip_extract,
+            archive::zip_extract_here,
+            archive::zip_open,
+            archive::zip_create,
+            git::git_status,
+            terminal::term_open,
+            terminal::term_write,
+            terminal::term_resize,
+            terminal::term_close,
             fs_ops::list_dir,
             fs_ops::home_dir,
             fs_ops::places,

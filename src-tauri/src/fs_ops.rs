@@ -129,6 +129,26 @@ fn read_listing(path: &Path) -> Result<Listing, String> {
     })
 }
 
+/// Inside a zip file: shown like a folder.
+fn zip_listing(path: &Path, zip: &Path, inner: &str) -> Result<Listing, String> {
+    let entries = crate::archive::list(zip, inner)?
+        .into_iter()
+        .map(|z| Entry {
+            ext: if z.is_dir { String::new() } else { Path::new(&z.name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default() },
+            hidden: z.name.starts_with('.') || z.name == "__MACOSX",
+            name: z.name,
+            path: z.path,
+            is_dir: z.is_dir,
+            is_symlink: false,
+            size: z.size,
+            modified: z.modified,
+            dir: None,
+            tags: Vec::new(),
+        })
+        .collect();
+    Ok(Listing { path: s(path), parent: path.parent().map(s), crumbs: crumbs_for(path), entries })
+}
+
 /// Listing runs off the main thread so slow network shares never freeze the UI.
 #[tauri::command]
 pub async fn list_dir(
@@ -146,6 +166,9 @@ pub async fn list_dir(
         }
         let p = PathBuf::from(&path);
         if !p.is_dir() {
+            if let Some((zip, inner)) = crate::archive::split(&path) {
+                return zip_listing(&p, &zip, &inner);
+            }
             return Err(format!("フォルダが見つかりません: {path}"));
         }
         read_listing(&p)
