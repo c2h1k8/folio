@@ -74,6 +74,27 @@ jobs:
           fi
           echo "tag=v$version" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-list -n 1 "v$version")" >> "$GITHUB_OUTPUT"
+      # Create the release here, before the long builds: tauri-action then only uploads to it.
+      # On failure, the response headers (X-Accepted-GitHub-Permissions etc.) are printed.
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.bump.outputs.tag }}
+          SHA: ${{ steps.bump.outputs.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists."
+            exit 0
+          fi
+          note=""
+          if [ -n "$PR_TITLE" ]; then note="$PR_TITLE (#$PR_NUMBER)"$'\n\n'; fi
+          body="${note}ダウンロード: macOS は \`.dmg\`、Windows は \`-setup.exe\` を選んでください。インストール済みの場合は次回起動時に自動で更新されます。"
+          gh api -i -X POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$TAG" -f target_commitish="$SHA" \
+            -f name="Folio $TAG" -f body="$body" \
+            -F draft=false -F prerelease=false
 
   build:
     needs: version
@@ -112,15 +133,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ needs.version.outputs.tag }}
-          # Without this the release targets github.sha, which for a pull_request event is a
-          # commit of the pull request, not the tagged release commit: GitHub refuses that
-          # with "Resource not accessible by integration".
-          releaseCommitish: ${{ needs.version.outputs.sha }}
+          # The version job has created the release; this only finds it and uploads to it.
           releaseName: Folio ${{ needs.version.outputs.tag }}
-          releaseBody: |
-            ${{ github.event.pull_request.title && format('{0} (#{1})', github.event.pull_request.title, github.event.pull_request.number) || '' }}
-
-            ダウンロード: macOS は `.dmg`、Windows は `-setup.exe` を選んでください。インストール済みの場合は次回起動時に自動で更新されます。
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
