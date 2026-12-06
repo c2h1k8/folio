@@ -760,3 +760,12 @@ select.text-input { appearance: auto; }
 .side-count { font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .set-row:not(.column) .set-label { min-width: 180px; }
 .set-control { min-width: 0; }
+
+/* space used, duplicates */
+.usage-bar { position: absolute; left: 6px; bottom: 2px; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--accent) 55%, transparent); pointer-events: none; }
+.row.grp-even { background: rgba(255,255,255,.022); }
+[data-theme="light"] .row.grp-even { background: rgba(0,0,0,.03); }
+.dup-badge { flex: none; font-size: 10px; font-variant-numeric: tabular-nums; color: var(--dim); border: 1px solid var(--line-2); border-radius: 4px; padding: 0 4px; }
+/* names win over the folder shown next to them (search, tags, duplicates) */
+.c-name .name { flex: 0 1 auto; min-width: min(8em, 40%); }
+.row-dir { flex: 1 1 0; }

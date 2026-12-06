@@ -24,6 +24,12 @@ pub struct Entry {
     dir: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tags: Vec<crate::tags::Tag>,
+    /// Duplicate view: which group of identical files this one belongs to (1, 2, …).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group: Option<u32>,
+    /// Trash view: where the item came from, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    original: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -128,6 +134,8 @@ fn read_listing(path: &Path) -> Result<Listing, String> {
             created,
             ext,
             dir: None,
+            group: None,
+            original: None,
         });
     }
     Ok(Listing {
@@ -154,6 +162,8 @@ fn zip_listing(path: &Path, zip: &Path, inner: &str) -> Result<Listing, String> 
             created: 0,
             dir: None,
             tags: Vec::new(),
+            group: None,
+            original: None,
         })
         .collect();
     Ok(Listing { path: s(path), parent: path.parent().map(s), crumbs: crumbs_for(path), entries })
@@ -323,11 +333,13 @@ end run"#;
     pub fn delete(paths: Vec<String>) -> Result<Vec<Trashed>, String> {
         let out = osa(DELETE, &paths)?;
         let places: Vec<&str> = out.lines().collect();
-        Ok(paths
+        let done: Vec<Trashed> = paths
             .into_iter()
             .enumerate()
             .map(|(i, original)| Trashed { original, trashed: places.get(i).map(|p| p.trim_end_matches('/').to_string()).unwrap_or_default() })
-            .collect())
+            .collect();
+        crate::disktools::remember_trashed(done.iter().map(|t| (t.trashed.clone(), t.original.clone())));
+        Ok(done)
     }
 
     pub fn restore(items: Vec<Trashed>) -> Result<(), String> {
@@ -491,6 +503,8 @@ fn share_listing(path: &str, shares: Vec<String>) -> Listing {
                 ext: String::new(),
                 dir: None,
                 tags: Vec::new(),
+                group: None,
+                original: None,
             })
             .collect(),
     }
@@ -517,6 +531,8 @@ fn entries_for(paths: impl IntoIterator<Item = String>) -> Vec<Entry> {
                 size: if is_dir { 0 } else { meta.len() },
                 modified: millis(meta.modified()),
                 created: millis(meta.created()),
+                group: None,
+                original: None,
             })
         })
         .collect()
@@ -550,6 +566,55 @@ fn virtual_listing(path: &str, search: &crate::search::SearchIndex, migemo: &cra
             (title, entries_for(hits.into_iter().map(|h| h.path)))
         }
         "tag" => (format!("タグ: {}", get("name")), entries_for(crate::tags::find(&get("name")))),
+        "dupes" => {
+            let root = PathBuf::from(get("root"));
+            if !root.is_dir() {
+                return Err(format!("フォルダが見つかりません: {}", get("root")));
+            }
+            let min = get("min").parse().unwrap_or(1024);
+            let groups = crate::disktools::duplicates(&root, min, get("hidden") == "1");
+            let mut entries = Vec::new();
+            for (i, g) in groups.into_iter().enumerate() {
+                for mut e in entries_for(g.into_iter().map(|p| s(&p))) {
+                    e.group = Some(i as u32 + 1);
+                    // The folder relative to where the search started ("." for the top).
+                    let parent = PathBuf::from(&e.path).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                    e.dir = Some(match parent.strip_prefix(&root) {
+                        Ok(rel) if rel.as_os_str().is_empty() => ".".to_string(),
+                        Ok(rel) => s(rel),
+                        Err(_) => s(&parent),
+                    });
+                    entries.push(e);
+                }
+            }
+            let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| s(&root));
+            (format!("重複: {name}"), entries)
+        }
+        "trash" => {
+            let items = crate::disktools::trash_list()?;
+            let mut entries = Vec::new();
+            for it in items {
+                let deleted = it.deleted;
+                let original = it.original.as_ref().map(|p| s(p));
+                if let Some(mut e) = entries_for([s(&it.path)]).pop() {
+                    // Show the original name and place (Windows keeps $R… names in the bin).
+                    if let Some(o) = &it.original {
+                        if let Some(n) = o.file_name() {
+                            e.name = n.to_string_lossy().into_owned();
+                        }
+                        e.dir = o.parent().map(s);
+                    } else {
+                        e.dir = None;
+                    }
+                    if deleted > 0 {
+                        e.modified = deleted as u64 * 1000;
+                    }
+                    e.original = original;
+                    entries.push(e);
+                }
+            }
+            ("ゴミ箱".to_string(), entries)
+        }
         _ => return Err(format!("開けません: {path}")),
     };
     Ok(Listing { path: path.to_string(), parent: None, crumbs: vec![Crumb { name: title, path: path.to_string() }], entries })

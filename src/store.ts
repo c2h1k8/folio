@@ -479,6 +479,7 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
         listing: t.dirSizes && listing.path === t.path ? withSizes(listing, t.dirSizes) : listing,
         dirSizes: listing.path === t.path ? t.dirSizes : undefined,
         compare: listing.path === t.path ? t.compare : undefined,
+        usage: listing.path === t.path ? t.usage : undefined,
         loading: false,
         error: null,
         offline: false,

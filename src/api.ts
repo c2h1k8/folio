@@ -200,6 +200,7 @@ export const api = {
   saveJson: (name: string, data: string) => invoke<void>("save_json", { name, data }),
   writeTextFile: (path: string, data: string) => invoke<void>("write_text_file", { path, data }),
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
+  trashRestore: (paths: string[]) => invoke<string[]>("trash_restore_items", { paths }),
   configDir: () => invoke<string>("config_dir"),
   watchDir: (id: string, path: string) => invoke<boolean>("watch_dir", { id, path }),
   unwatchDir: (id: string) => invoke<void>("unwatch_dir", { id }),

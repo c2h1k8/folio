@@ -7,6 +7,7 @@ import { checkForUpdate } from "./updater";
 import { undoLast } from "./undo";
 import * as O from "./organize";
 import { terminalHere, toggleTerminal } from "./terminal";
+import * as D from "./disktools";
 
 const S = () => useStore.getState();
 
@@ -85,6 +86,11 @@ export const COMMANDS: Command[] = [
   { id: "undo", category: "ファイル操作", title: "元に戻す", keys: ["mod+z", "u"], run: () => void undoLast() },
   { id: "batch-rename", category: "ファイル操作", title: "一括リネーム…", keys: ["mod+shift+r", "shift+r"], run: () => A.openBatchRename() },
   { id: "dir-size", category: "ファイル操作", title: "フォルダのサイズを計算", keys: ["c s"], run: () => void A.computeDirSizes() },
+  { id: "usage", category: "容量・整理", title: "容量の内訳（大きい順に棒で表示）", keys: ["c u"], run: () => void D.showUsage() },
+  { id: "dupes", category: "容量・整理", title: "重複ファイルを探す（このフォルダ以下）", keys: ["c d"], run: D.findDuplicates },
+  { id: "dupes-mark", category: "容量・整理", title: "重複の複製をマーク（各グループの最も古いものを残す）", keys: [], run: D.markDuplicateCopies },
+  { id: "go-trash", category: "容量・整理", title: "ゴミ箱の中を見る", keys: ["g r"], run: D.openTrash },
+  { id: "trash-restore", category: "容量・整理", title: "ゴミ箱から元の場所に戻す", keys: ["p b"], run: () => void D.restoreFromTrash() },
   { id: "duplicate", category: "ファイル操作", title: "複製", keys: ["mod+d"], run: () => void A.duplicate() },
   { id: "trash", category: "ファイル操作", title: "ゴミ箱に入れる", keys: ["d shift+d", "mod+backspace", "delete"], run: () => void A.trash() },
   { id: "rename", category: "ファイル操作", title: "名前を変更", keys: ["r", "f2"], run: A.startRename },

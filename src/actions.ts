@@ -198,7 +198,7 @@ export function swapPanes() {
 
 /* ---------- file operations ---------- */
 
-function refreshPath(path: string) {
+export function refreshPath(path: string) {
   const s = S();
   for (const p of s.panes) for (const t of p.tabs) if (t.path === path) void s.refresh(t.id);
 }

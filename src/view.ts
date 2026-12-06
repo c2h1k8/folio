@@ -49,7 +49,8 @@ export function visibleEntries(tab: Tab, opts: ViewOpts): Entry[] {
           case "created": c = a.created - b.created; break;
           case "ext": c = collator.compare(a.ext, b.ext); break;
         }
-        return (c || collator.compare(a.name, b.name)) * dir;
+        // Duplicate view: files of one group stay together.
+        return (c || (a.group ?? 0) - (b.group ?? 0) || collator.compare(a.name, b.name)) * dir;
       });
     base = { key: sortKey, result };
     sorted.set(listing, base);

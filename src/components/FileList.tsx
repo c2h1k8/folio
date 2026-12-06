@@ -8,6 +8,7 @@ import { ROW_HEIGHT, TAG_COLORS } from "../settings";
 import { useStore } from "../store";
 import type { ColumnKey, Entry, MenuItemDef, Settings, SortKey, Tab } from "../types";
 import { formatDate, formatSize, visibleEntries } from "../view";
+import * as D from "../disktools";
 import { FileIcon, iconUrl, thumbUrl } from "./Icon";
 
 /** Right-click menu for files (also used for empty space when `entry` is undefined). */
@@ -15,7 +16,10 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
   const s = useStore.getState();
   const sel = A.selection();
   const many = sel.length > 1;
+  const here = s.tab().path;
   return [
+    ...(D.isTrash(here) && entry ? [{ label: many ? `${sel.length} 項目を元の場所に戻す` : "元の場所に戻す", keys: "p b", run: () => void D.restoreFromTrash() }, null] : []),
+    ...(D.isDupes(here) ? [{ label: "複製をマーク（各グループの最も古いものを残す）", run: D.markDuplicateCopies }, null] : []),
     ...(entry
       ? [
           { label: "開く", keys: "enter", run: () => void A.openEntry() },
@@ -59,6 +63,8 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
     ...(entry ? [{ label: "zip に圧縮", keys: "z c", run: () => void A.zipCreate() }] : []),
     ...(entry ? [{ label: "フォルダを選んでコピー…", keys: "shift+f5", run: () => A.transferTo(false) }, { label: "フォルダを選んで移動…", keys: "shift+f6", run: () => A.transferTo(true) }] : []),
     { label: "フォルダのサイズを計算", keys: "c s", run: () => void A.computeDirSizes() },
+    { label: "容量の内訳", keys: "c u", run: () => void D.showUsage() },
+    { label: "重複ファイルを探す", keys: "c d", run: D.findDuplicates },
     null,
     { label: "新規フォルダ", keys: "mod+shift+n", run: () => void A.newFolder() },
     { label: "新規ファイル", keys: "mod+alt+n", run: () => void A.newFile() },
@@ -136,6 +142,9 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
       </div>
     );
 
+  // "Space used" view: bars relative to the biggest item.
+  const usageMax = tab.usage ? Math.max(0, ...entries.map((e) => e.size)) : 0;
+  const usageTotal = tab.usage ? entries.reduce((n, e) => n + e.size, 0) : 0;
   const dateMode = layout.short ? "short" : settings.dateFormat;
   const cell = (key: ColumnKey, entry: Entry) => {
     switch (key) {
@@ -173,6 +182,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                 entry.hidden && "hidden",
                 cut?.has(entry.path) && "cut",
                 tab.compare?.[entry.path] && `cmp-${tab.compare[entry.path]}`,
+                entry.group && (entry.group % 2 ? "grp-odd" : "grp-even"),
               ]
                 .filter(Boolean)
                 .join(" ");
@@ -196,11 +206,13 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                       <span className="name">{entry.name}</span>
                     )}
                     {settings.showTags && entry.tags && entry.tags.length > 0 && <TagDots tags={entry.tags} />}
+                    {entry.group && <span className="dup-badge" title="同じ中身のファイルのグループ">#{entry.group}</span>}
                     {entry.dir && <span className="row-dir" title={entry.dir}>{entry.dir}</span>}
                     {tab.git?.items[entry.name] && <span className={`git-mark git-${GIT_CLASS[tab.git.items[entry.name]]}`} title={GIT_LABEL[tab.git.items[entry.name]]}>{tab.git.items[entry.name]}</span>}
                     {tab.compare?.[entry.path] && tab.compare[entry.path] !== "same" && <span className={`cmp-badge cmp-${tab.compare[entry.path]}`}>{CMP_LABEL[tab.compare[entry.path]]}</span>}
                   </span>
                   {layout.cols.map((c) => cell(c.key, entry))}
+                  {usageMax > 0 && entry.size > 0 && <span className="usage-bar" style={{ width: `calc((100% - 12px) * ${entry.size / usageMax})` }} title={`${Math.round((entry.size / usageTotal) * 1000) / 10}%`} />}
                 </div>
               );
             })}

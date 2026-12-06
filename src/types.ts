@@ -12,6 +12,10 @@ export interface Entry {
   /** Search results / tag views: the folder the item is in. */
   dir?: string;
   tags?: TagDef[];
+  /** Duplicate view: the group of identical files (1, 2, …). */
+  group?: number;
+  /** Trash view: where the item came from, when known. */
+  original?: string;
 }
 
 export interface TagDef {
@@ -75,6 +79,8 @@ export interface Tab {
   editingPath: boolean;
   /** True when the OS refused a watcher (e.g. some network shares): refresh by polling. */
   polled: boolean;
+  /** "Space used" view: a bar per item for its share of the folder (c u). */
+  usage?: boolean;
   /** Folder sizes computed on request (path → bytes). */
   dirSizes?: Record<string, number>;
   /** Result of comparing with the other pane (name → state). */
