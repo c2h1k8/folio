@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
 import { COMMANDS, bindingsOf, formatBinding } from "../commands";
-import { isMac } from "../platform";
+import { composing, isMac } from "../platform";
 import { mountRoot, useStore } from "../store";
 import type { Layout, MenuItemDef } from "../types";
 import { DRAG_MIME } from "./FileList";
@@ -357,7 +357,7 @@ export function Palette() {
           spellCheck={false}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (composing(e)) return;
             const down = e.key === "ArrowDown" || (e.ctrlKey && e.key === "n");
             const up = e.key === "ArrowUp" || (e.ctrlKey && e.key === "p");
             if (down) { e.preventDefault(); setSel((s) => Math.min(s + 1, items.length - 1)); }
@@ -454,7 +454,7 @@ export function DialogView() {
         className="dialog"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
+          if (composing(e)) return;
           if (e.key === "Escape") close();
           if (e.key === "Enter") ok();
         }}

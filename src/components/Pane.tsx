@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as A from "../actions";
+import { composing } from "../platform";
 import { useStore } from "../store";
 import type { Pane as PaneT, Tab } from "../types";
 import { formatSize, visibleEntries } from "../view";
@@ -125,7 +126,7 @@ function PathBar({ tab, paneIdx }: { tab: Tab; paneIdx: number }) {
           defaultValue={tab.path}
           spellCheck={false}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (composing(e)) return;
             if (e.key === "Enter") { const v = e.currentTarget.value; stopEdit(); s().setActivePane(paneIdx); void A.goToPath(v); }
             if (e.key === "Escape") stopEdit();
           }}
@@ -199,7 +200,7 @@ function Footer({ tab }: { tab: Tab }) {
             spellCheck={false}
             onChange={(e) => useStore.getState().patchTab(tab.id, { filter: e.target.value, cursor: 0, anchor: 0 })}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
+              if (composing(e)) return;
               if (e.key === "Enter") close(false);
               else if (e.key === "Escape") close(true);
               else if (e.key === "ArrowDown") { e.preventDefault(); A.moveCursor(1); }

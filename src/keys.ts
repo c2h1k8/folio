@@ -1,4 +1,5 @@
 import { bindingsOf, chordOf, COMMANDS, runCommand } from "./commands";
+import { composing } from "./platform";
 import { useStore } from "./store";
 import type { Settings } from "./types";
 
@@ -41,7 +42,7 @@ function setPending(chords: string[]) {
 
 export function onKeyDown(e: KeyboardEvent) {
   const s = S();
-  if (!s.ready || e.isComposing) return;
+  if (!s.ready || composing(e)) return;
   // Dialogs and text fields handle their own keys.
   if (s.paletteOpen || s.settingsOpen || s.dialog) return;
   if ((e.target as HTMLElement).closest("input, textarea, select")) return;

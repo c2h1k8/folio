@@ -1,7 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useRef, useState } from "react";
 import * as A from "../actions";
-import { isMac, mod } from "../platform";
+import { composing, isMac, mod } from "../platform";
 import { ROW_HEIGHT } from "../settings";
 import { useStore } from "../store";
 import type { Entry, MenuItemDef, SortKey, Tab } from "../types";
@@ -233,7 +233,7 @@ function RenameInput({ tabId, entry }: { tabId: string; entry: Entry }) {
       spellCheck={false}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return;
+        if (composing(e)) return;
         if (e.key === "Enter") finish(true);
         if (e.key === "Escape") finish(false);
       }}

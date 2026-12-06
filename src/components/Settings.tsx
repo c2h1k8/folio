@@ -4,7 +4,7 @@ import * as A from "../actions";
 import { api } from "../api";
 import { bindingsOf, chordOf, COMMAND_BY_ID, COMMANDS, formatBinding } from "../commands";
 import { commandFor } from "../keys";
-import { isMac } from "../platform";
+import { composing, isMac } from "../platform";
 import { ACCENTS } from "../settings";
 import { useStore } from "../store";
 import type { Settings as SettingsT } from "../types";
@@ -26,7 +26,7 @@ export function SettingsView() {
   useEffect(() => {
     if (!section) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !recording && !(e.target as HTMLElement).closest("input")) useStore.getState().set({ settingsOpen: null });
+      if (e.key === "Escape" && !composing(e) && !recording && !(e.target as HTMLElement).closest("input")) useStore.getState().set({ settingsOpen: null });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -185,6 +185,7 @@ function Keys({ recording, setRecording }: { recording: string | null; setRecord
       if (!current.includes(binding)) setBindings(recording, [...current, binding]);
     };
     const onKey = (e: KeyboardEvent) => {
+      if (composing(e)) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.key === "Escape" && !chords.length) {
