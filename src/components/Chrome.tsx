@@ -74,6 +74,8 @@ function SideItem(props: {
   onClick: () => void;
   onMenu?: (e: React.MouseEvent) => void;
   onMouseDown?: (e: React.MouseEvent) => void;
+  /** A small button at the end of the row (e.g. eject). */
+  action?: { label: string; title: string; run: () => void };
 }) {
   const data = Object.fromEntries(Object.entries(props.drop ?? {}).map(([k, v]) => [`data-${k}`, v]));
   return (
@@ -92,6 +94,20 @@ function SideItem(props: {
       <PlaceIcon kind={props.dot} />
       <span className="side-label">{props.label}</span>
       {props.badge && <span className="side-badge">{props.badge}</span>}
+      {props.action && (
+        // A span, not a button: a button can't sit inside the row's button.
+        <span
+          className="side-action"
+          role="button"
+          title={props.action.title}
+          onClick={(e) => {
+            e.stopPropagation();
+            props.action!.run();
+          }}
+        >
+          {props.action.label}
+        </span>
+      )}
     </button>
   );
 }
@@ -234,6 +250,17 @@ export function Sidebar() {
               on={activePath === p.path}
               drop={{ drop: "folder", path: p.path }}
               onClick={() => showFolder(p.path)}
+              action={p.ejectable ? { label: "⏏", title: `${p.name} を取り出す`, run: () => void A.ejectVolume(p.path, p.name) } : undefined}
+              onMenu={
+                p.ejectable
+                  ? (e) =>
+                      menu(e, [
+                        { label: "開く", run: () => showFolder(p.path) },
+                        null,
+                        { label: "取り出す", run: () => void A.ejectVolume(p.path, p.name) },
+                      ])
+                  : undefined
+              }
             />
           ))}
         </div>

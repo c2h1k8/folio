@@ -196,6 +196,7 @@ export const api = {
   mountSource: (path: string) => invoke<string | null>("mount_source", { path }),
   discoverServers: () => invoke<{ name: string; host: string; url: string }[]>("discover_servers"),
   connectServer: (url: string) => invoke<string | null>("connect_server", { url }),
+  ejectVolume: (path: string) => invoke<void>("eject_volume", { path }),
   loadJson: (name: string) => invoke<string | null>("load_json", { name }),
   saveJson: (name: string, data: string) => invoke<void>("save_json", { name, data }),
   writeTextFile: (path: string, data: string) => invoke<void>("write_text_file", { path, data }),

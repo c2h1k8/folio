@@ -86,6 +86,8 @@ export interface Place {
   name: string;
   path: string;
   kind: string;
+  /** A volume that can be ejected or disconnected (never the startup disk or an internal drive). */
+  ejectable: boolean;
 }
 
 export type SortKey = "name" | "ext" | "size" | "modified" | "created";
