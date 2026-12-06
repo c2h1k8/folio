@@ -79,7 +79,13 @@ mod imp {
         if enable && !status.success() {
             return Err("設定を書き込めませんでした".into());
         }
-        set_folder_handler(if enable { &id } else { "com.apple.finder" })
+        // Best effort: recent macOS (26 at least) refuses to change the handler of public.folder
+        // with paramErr (-50), even to set Finder again, and NSWorkspace's newer API refuses it
+        // too. "Show in Finder" (NSFileViewer, above) still goes to Folio, so don't fail on it.
+        if let Err(e) = set_folder_handler(if enable { &id } else { "com.apple.finder" }) {
+            eprintln!("folder handler not changed: {e}");
+        }
+        Ok(())
     }
 }
 

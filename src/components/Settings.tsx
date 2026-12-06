@@ -232,7 +232,7 @@ function DefaultFiler() {
     }
   };
   const desc = isMac
-    ? "ほかのアプリの「Finder で表示」や、フォルダを開く操作が Folio で開きます。Finder 自体（Dock・デスクトップ）はそのまま残ります。"
+    ? "ほかのアプリの「Finder で表示」が Folio で開きます。フォルダを開く操作（ダブルクリックや open コマンド）は、macOS が変更を許可しないため Finder のままです。Finder 自体（Dock・デスクトップ）も残ります。"
     : "エクスプローラなどからフォルダやドライブを開く操作が Folio で開きます。オフにすると元に戻ります。";
   return (
     <Row label="Folio を既定のファイラーにする" desc={import.meta.env.DEV ? `${desc}（開発版では設定できません）` : desc}>
