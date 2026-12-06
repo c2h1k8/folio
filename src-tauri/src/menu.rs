@@ -101,6 +101,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &item("go-documents", "書類", None)?,
             &item("go-downloads", "ダウンロード", None)?,
             &sep()?,
+            &item("search", "ファイルを検索…", None)?,
             &item("goto", "フォルダへ移動…", None)?,
             &item("connect", "サーバへ接続…", None)?,
         ],

@@ -19,7 +19,25 @@
         "minHeight": 420,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "backgroundColor": "#0d0f14"
+        "backgroundColor": "#0d0f14",
+        "label": "main",
+        "visible": false
+      },
+      {
+        "label": "quick",
+        "url": "index.html#quick",
+        "title": "Folio クイック検索",
+        "width": 720,
+        "height": 480,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "center": true,
+        "focus": true
       }
     ],
     "security": {
@@ -33,7 +51,8 @@
           "requireLiteralLeadingDot": false
         }
       }
-    }
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": true,

@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect } from "react";
 import { ContextMenu, DialogView, DragGhost, Palette, Sidebar, StatusBar, TitleBar, Toasts } from "./components/Chrome";
 import { openExternal } from "./actions";
+import { api } from "./api";
 import { listenExternalDrops } from "./dnd";
 import { Pane } from "./components/Pane";
 import { PreviewPanel } from "./components/Preview";
@@ -35,8 +36,13 @@ export default function App() {
       listenExternalDrops(),
       listen("open-paths", () => void openExternal()),
       // Save the session before the window goes away, so the next launch continues from here.
-      getCurrentWindow().onCloseRequested(async () => {
+      getCurrentWindow().onCloseRequested(async (e) => {
         await flushAll();
+        // Resident: closing the window keeps Folio in the menu bar / tray (quit from there or ⌘Q).
+        if (useStore.getState().settings.resident) {
+          e.preventDefault();
+          await api.hideMain();
+        }
       }),
     ];
     const timers = [

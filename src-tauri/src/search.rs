@@ -257,9 +257,19 @@ pub async fn search_query(
     kind: String,
     scope: Option<String>,
     limit: usize,
+    regex: Option<bool>,
+    case_sensitive: Option<bool>,
 ) -> Result<SearchResult, String> {
     let started = Instant::now();
-    let q = nfc(&query.to_lowercase());
+    let case_sensitive = case_sensitive.unwrap_or(false);
+    // Regex mode: one pattern matched against the name (or the full path if it mentions a separator).
+    let re = if regex.unwrap_or(false) && !query.trim().is_empty() {
+        Some(crate::grep::build_regex(query.trim(), true, case_sensitive, false)?)
+    } else {
+        None
+    };
+    let path_re = query.contains(['/', '\\']);
+    let q = if case_sensitive { nfc(&query) } else { nfc(&query.to_lowercase()) };
     let items = state.items.clone();
     let building = state.building.load(Ordering::SeqCst);
     let scope = scope.map(|s| nfc(&s));
@@ -268,10 +278,10 @@ pub async fn search_query(
         let terms: Vec<&str> = q.split_whitespace().collect();
         let list = items.read().unwrap();
         let indexed = list.len();
-        if terms.is_empty() {
+        if terms.is_empty() && re.is_none() {
             return (Vec::new(), 0, indexed);
         }
-        let first = terms[0];
+        let first = terms.first().copied().unwrap_or("");
         let mut found: Vec<(u8, usize, usize)> = list
             .par_iter()
             .enumerate()
@@ -286,9 +296,13 @@ pub async fn search_query(
                     }
                 }
                 let name = it.name();
+                if let Some(re) = &re {
+                    return re.is_match(if path_re { &it.path } else { name }).then_some((2, it.path.len(), i));
+                }
                 for t in &terms {
                     let hay = if t.contains(['/', '\\']) { &*it.path } else { name };
-                    if !contains_ci(hay, t) {
+                    let ok = if case_sensitive { hay.contains(t) } else { contains_ci(hay, t) };
+                    if !ok {
                         return None;
                     }
                 }

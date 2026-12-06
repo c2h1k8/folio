@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api, errText } from "./api";
+import { toAccelerator } from "./platform";
 import { applyAppearance, DEFAULT_SETTINGS } from "./settings";
 import type { Dialog, Layout, MenuItemDef, Pane, Place, Server, Settings, SortKey, Tab, Toast } from "./types";
 import { visibleEntries } from "./view";
@@ -156,6 +157,7 @@ export const useStore = create<State>((set, get) => ({
     });
     for (const pane of panes) for (const tab of pane.tabs) void loadInto(tab.id, tab.path, { initial: true });
     configureSearch(settings);
+    applyHotkey(settings);
     void api.discoverServers().then((d) => set({ discovered: d.map((s) => ({ name: s.name, url: s.url })) }));
   },
 
@@ -310,6 +312,7 @@ export const useStore = create<State>((set, get) => ({
     );
     set({ settings });
     if (searchChanged) configureSearch(settings);
+    if (settings.quickHotkey !== s.settings.quickHotkey) applyHotkey(settings);
     applyAppearance(settings);
     save("settings", settings, 200);
   },
@@ -329,6 +332,12 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
   },
 }));
+
+/** Register the global quick-search shortcut. The dev build leaves it to the installed app. */
+export function applyHotkey(s: Settings) {
+  if (import.meta.env.DEV) return;
+  api.setQuickHotkey(toAccelerator(s.quickHotkey)).catch((e) => useStore.getState().toast({ kind: "error", text: String(e) }));
+}
 
 /** (Re)build the search index in the background (or empty it when search is off). */
 export function configureSearch(s: Settings) {

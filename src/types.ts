@@ -98,6 +98,13 @@ export interface Settings {
   keymap: Record<string, string[]>;
   favorites: Favorite[];
   servers: Server[];
+  /** Keep running in the menu bar / tray when the window is closed. */
+  resident: boolean;
+  /** Global shortcut for quick search, in binding notation ("alt+space"); "" = none. */
+  quickHotkey: string;
+  /** Command to open Grep results at a line: "{path}", "{line}". "" = the file's default app. */
+  editorCommand: string;
+  grepInclude: string;
   searchEnabled: boolean;
   /** Folders to index; empty = home folder (+ Applications on macOS). */
   searchRoots: string[];
