@@ -1139,9 +1139,11 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "plist",
  "png",
  "rayon",
  "regex",
+ "rustmigemo",
  "serde",
  "serde_json",
  "tauri",
@@ -1155,6 +1157,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "trash",
  "unicode-normalization",
+ "windows",
  "windows-sys 0.59.0",
  "winreg 0.55.0",
  "xattr",
@@ -3476,6 +3479,14 @@ dependencies = [
  "ring",
  "rustls-pki-types",
  "untrusted",
+]
+
+[[package]]
+name = "rustmigemo"
+version = "0.1.7-dev.0"
+source = "git+https://github.com/oguna/rustmigemo?rev=121101dfcfd9465c998ba53fabe43773b14bf868#121101dfcfd9465c998ba53fabe43773b14bf868"
+dependencies = [
+ "byteorder",
 ]
 
 [[package]]

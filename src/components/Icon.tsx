@@ -14,11 +14,17 @@ function ownIcon(e: Entry): boolean {
   return !e.isDir && ["exe", "lnk", "ico", "url"].includes(e.ext) && !e.path.startsWith("\\\\");
 }
 
-export function iconUrl(e: Entry): string {
+export function iconUrl(e: Entry, px = PX): string {
   iconBase ??= convertFileSrc("", "icon");
-  if (ownIcon(e)) return `${iconBase}${PX}/f/${encodeURIComponent(e.path)}`;
-  if (e.isDir) return `${iconBase}${PX}/d/`;
-  return `${iconBase}${PX}/e/${encodeURIComponent(e.ext)}`;
+  if (ownIcon(e)) return `${iconBase}${px}/f/${encodeURIComponent(e.path)}`;
+  if (e.isDir) return `${iconBase}${px}/d/`;
+  return `${iconBase}${px}/e/${encodeURIComponent(e.ext)}`;
+}
+
+/** A content preview (photo, video frame, first PDF page…) made by the OS. */
+export function thumbUrl(path: string, px = 256): string {
+  iconBase ??= convertFileSrc("", "icon");
+  return `${iconBase}${px}/t/${encodeURIComponent(path)}`;
 }
 
 const KINDS: Record<string, string[]> = {
@@ -94,6 +100,8 @@ const PLACE_PATHS: Record<string, string> = {
   network: "M2 3h12v5H2zM8 8v3M2 13.5h12M8 11v2.5M11.5 5.5h.01",
   server: "M2.5 2.5h11v4.5h-11zM2.5 9h11v4.5h-11zM5 4.8h.01M5 11.2h.01",
   fav: "M8 1.9l1.8 3.8 4.1.5-3 2.9.8 4.1L8 11.2l-3.7 2 .8-4.1-3-2.9 4.1-.5z",
+  search: "M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM10.3 10.3l3.4 3.4",
+  workspace: "M2 2.5h5v5H2zM9 2.5h5v5H9zM2 9.5h5v4H2zM9 9.5h5v4H9z",
   folder: "M1.8 4.2c0-.6.5-1.1 1.1-1.1h3.3l1.3 1.4h5.6c.6 0 1.1.5 1.1 1.1v6.6c0 .6-.5 1.1-1.1 1.1H2.9c-.6 0-1.1-.5-1.1-1.1z",
 };
 

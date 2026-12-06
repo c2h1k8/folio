@@ -1,3 +1,4 @@
+import * as A from "./actions";
 import { useJobs } from "./jobs";
 import { bindingsOf, chordOf, COMMANDS, runCommand } from "./commands";
 import { composing } from "./platform";
@@ -48,6 +49,14 @@ export function onKeyDown(e: KeyboardEvent) {
   if (s.paletteOpen || s.settingsOpen || s.dialog || s.searchOpen || s.batchRename || useJobs.getState().conflicts.length) return;
   if ((e.target as HTMLElement).closest("input, textarea, select")) return;
   if (s.menu) s.set({ menu: null });
+
+  // Thumbnail grid: ← → move between items (in the list they go to the parent / into a folder).
+  const t = s.tab();
+  if (t.view === "grid" && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    e.preventDefault();
+    A.setCursor(t.cursor + (e.key === "ArrowLeft" ? -1 : 1), e.shiftKey);
+    return;
+  }
 
   const chord = chordOf(e);
   if (!chord) return;

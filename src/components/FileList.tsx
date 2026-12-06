@@ -1,13 +1,14 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as A from "../actions";
+import * as O from "../organize";
 import { beginDrag, dragJustEnded } from "../dnd";
 import { composing, isMac, mod } from "../platform";
-import { ROW_HEIGHT } from "../settings";
+import { ROW_HEIGHT, TAG_COLORS } from "../settings";
 import { useStore } from "../store";
 import type { Entry, MenuItemDef, SortKey, Tab } from "../types";
 import { formatDate, formatSize, visibleEntries } from "../view";
-import { FileIcon } from "./Icon";
+import { FileIcon, iconUrl, thumbUrl } from "./Icon";
 
 /** Right-click menu for files (also used for empty space when `entry` is undefined). */
 export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
@@ -41,6 +42,15 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
           { label: "名前を変更", keys: "f2", disabled: many, run: A.startRename },
           { label: "一括リネーム…", keys: "mod+shift+r", run: A.openBatchRename },
         ]
+      : []),
+    null,
+    ...(entry && s.settings.showTags
+      ? [null, ...s.settings.tagDefs.map((t, i) => ({
+          label: `${entry.tags?.some((x) => x.name === t.name) ? "✓ " : ""}${t.name}`,
+          color: TAG_COLORS[t.color],
+          keys: i < 7 ? `alt+${i + 1}` : undefined,
+          run: () => void O.toggleTag(t),
+        }))]
       : []),
     null,
     { label: "フォルダのサイズを計算", keys: "c s", run: () => void A.computeDirSizes() },
@@ -111,6 +121,13 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
     });
   };
 
+  if (tab.view === "grid" && settings.thumbnails && tab.listing)
+    return (
+      <div className={`flist${tab.offline ? " stale" : ""}`} onMouseDown={focus}>
+        <GridView tab={tab} entries={entries} active={active} marked={marked} onRowClick={onRowClick} onContext={onContext} onRowMouseDown={onRowMouseDown} />
+      </div>
+    );
+
   return (
     <div className={`flist${tab.offline ? " stale" : ""}`} onMouseDown={focus}>
       <ColumnHeader tab={tab} />
@@ -124,7 +141,15 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
         {!tab.listing ? (
           tab.loading ? <div className="flist-empty"><span className="spin" /> 読み込み中…</div> : null
         ) : entries.length === 0 ? (
-          <div className="flist-empty">{tab.filter ? `「${tab.filter}」に一致する項目はありません` : "空のフォルダ"}</div>
+          <div className="flist-empty">
+            {tab.filter
+              ? `「${tab.filter}」に一致する項目はありません`
+              : tab.path.startsWith("folio://tag")
+                ? `このタグの付いた項目はありません。ファイルを選んで ${isMac ? "⌥" : "Alt+"}1〜7、またはサイドバーのタグへドラッグで付けられます`
+                : tab.path.startsWith("folio://")
+                  ? "見つかりませんでした"
+                  : "空のフォルダ"}
+          </div>
         ) : (
           <div style={{ height: virt.getTotalSize(), position: "relative" }}>
             {virt.getVirtualItems().map((v) => {
@@ -137,6 +162,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                 marked.has(entry.path) && "marked",
                 entry.hidden && "hidden",
                 cut?.has(entry.path) && "cut",
+                tab.compare?.[entry.path] && `cmp-${tab.compare[entry.path]}`,
               ]
                 .filter(Boolean)
                 .join(" ");
@@ -159,6 +185,9 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                     ) : (
                       <span className="name">{entry.name}</span>
                     )}
+                    {settings.showTags && entry.tags && entry.tags.length > 0 && <TagDots tags={entry.tags} />}
+                    {entry.dir && <span className="row-dir" title={entry.dir}>{entry.dir}</span>}
+                    {tab.compare?.[entry.path] && tab.compare[entry.path] !== "same" && <span className={`cmp-badge cmp-${tab.compare[entry.path]}`}>{CMP_LABEL[tab.compare[entry.path]]}</span>}
                   </span>
                   <span className="c-mod">{formatDate(entry.modified, settings.dateFormat)}</span>
                   <span className="c-size">{entry.isDir ? (tab.dirSizes?.[entry.path] !== undefined ? formatSize(entry.size) : "—") : formatSize(entry.size)}</span>
@@ -170,6 +199,94 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
         )}
       </div>
     </div>
+  );
+}
+
+const CMP_LABEL: Record<string, string> = { only: "こちらだけ", newer: "新しい", older: "古い", differ: "違う" };
+
+export function TagDots({ tags }: { tags: { name: string; color: number }[] }) {
+  return (
+    <span className="tag-dots" title={tags.map((t) => t.name).join("、")}>
+      {tags.slice(0, 4).map((t) => (
+        <span key={t.name} className="tag-dot" style={{ background: TAG_COLORS[t.color] ?? TAG_COLORS[1] }} />
+      ))}
+    </span>
+  );
+}
+
+const THUMB = 132;
+
+/** Thumbnail grid: photos, videos and documents as pictures. */
+function GridView(props: {
+  tab: Tab;
+  entries: Entry[];
+  active: boolean;
+  marked: Set<string>;
+  onRowClick: (e: React.MouseEvent, i: number, entry: Entry) => void;
+  onContext: (e: React.MouseEvent, i: number | null) => void;
+  onRowMouseDown: (e: React.MouseEvent, entry: Entry) => void;
+}) {
+  const { tab, entries, active, marked } = props;
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(600);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const cols = Math.max(1, Math.floor((width - 12) / THUMB));
+  A.gridCols.set(tab.id, cols);
+  const rows = Math.ceil(entries.length / cols);
+  const virt = useVirtualizer({ count: rows, getScrollElement: () => ref.current, estimateSize: () => THUMB + 22, overscan: 3 });
+  useEffect(() => {
+    if (entries.length) virt.scrollToIndex(Math.floor(tab.cursor / cols), { align: "auto" });
+  }, [tab.cursor, cols, entries.length, virt]);
+  return (
+    <div ref={ref} className="flist-scroll grid-view" data-drop="folder" data-path={tab.path} onContextMenu={(e) => props.onContext(e, null)}>
+      <div style={{ height: virt.getTotalSize(), position: "relative" }}>
+        {virt.getVirtualItems().map((r) => (
+          <div key={r.index} className="grid-row" style={{ transform: `translateY(${r.start}px)` }}>
+            {entries.slice(r.index * cols, r.index * cols + cols).map((entry, j) => {
+              const i = r.index * cols + j;
+              const cls = ["cell", i === tab.cursor && "cursor", i === tab.cursor && active && "focused", marked.has(entry.path) && "marked"].filter(Boolean).join(" ");
+              return (
+                <div
+                  key={entry.path}
+                  className={cls}
+                  style={{ width: THUMB - 8 }}
+                  data-drop={entry.isDir ? "folder" : undefined}
+                  data-path={entry.isDir ? entry.path : undefined}
+                  onMouseDown={(e) => props.onRowMouseDown(e, entry)}
+                  onClick={(e) => !dragJustEnded() && props.onRowClick(e, i, entry)}
+                  onDoubleClick={() => void A.openEntry(entry)}
+                  onContextMenu={(e) => {
+                    e.stopPropagation();
+                    props.onContext(e, i);
+                  }}
+                  title={entry.name}
+                >
+                  <Thumb entry={entry} />
+                  <span className="cell-name">{entry.name}</span>
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Thumb({ entry }: { entry: Entry }) {
+  const [failed, setFailed] = useState(false);
+  const local = !entry.path.startsWith("\\\\");
+  const src = entry.isDir ? iconUrl(entry, 128) : failed || !local ? iconUrl(entry, 128) : thumbUrl(entry.path, 256);
+  return (
+    <span className="cell-thumb">
+      <img src={src} draggable={false} loading="lazy" decoding="async" onError={() => setFailed(true)} />
+    </span>
   );
 }
 

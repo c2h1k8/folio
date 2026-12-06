@@ -17,6 +17,11 @@ pub struct Entry {
     /// Milliseconds since the Unix epoch; 0 when unknown.
     modified: u64,
     ext: String,
+    /// Search results and tag views: the folder each item is in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dir: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<crate::tags::Tag>,
 }
 
 #[derive(Serialize)]
@@ -74,6 +79,7 @@ fn crumbs_for(path: &Path) -> Vec<Crumb> {
 
 fn read_listing(path: &Path) -> Result<Listing, String> {
     let rd = fs::read_dir(path).map_err(|e| format!("{}: {e}", s(path)))?;
+    let with_tags = crate::tags::cheap_here(path);
     let mut entries = Vec::new();
     for item in rd.flatten() {
         let name = item.file_name().to_string_lossy().into_owned();
@@ -105,12 +111,14 @@ fn read_listing(path: &Path) -> Result<Listing, String> {
         entries.push(Entry {
             hidden: is_hidden(&name, &meta),
             name,
+            tags: if with_tags { crate::tags::read(&p) } else { Vec::new() },
             path: s(&p),
             is_dir,
             is_symlink,
             size: if is_dir { 0 } else { meta.len() },
             modified,
             ext,
+            dir: None,
         });
     }
     Ok(Listing {
@@ -123,7 +131,15 @@ fn read_listing(path: &Path) -> Result<Listing, String> {
 
 /// Listing runs off the main thread so slow network shares never freeze the UI.
 #[tauri::command]
-pub async fn list_dir(path: String) -> Result<Listing, String> {
+pub async fn list_dir(
+    search: tauri::State<'_, crate::search::SearchIndex>,
+    migemo: tauri::State<'_, crate::migemo::Migemo>,
+    path: String,
+) -> Result<Listing, String> {
+    if path.starts_with("folio://") {
+        let (search, migemo) = (search.inner().clone(), migemo.inner().clone());
+        return tauri::async_runtime::spawn_blocking(move || virtual_listing(&path, &search, &migemo)).await.map_err(|e| e.to_string())?;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(shares) = crate::network::list_shares(&path) {
             return shares.map(|list| share_listing(&path, list));
@@ -439,9 +455,69 @@ fn share_listing(path: &str, shares: Vec<String>) -> Listing {
                 size: 0,
                 modified: 0,
                 ext: String::new(),
+                dir: None,
+                tags: Vec::new(),
             })
             .collect(),
     }
+}
+
+/// Entries for paths found elsewhere (search results, tagged files).
+fn entries_for(paths: impl IntoIterator<Item = String>) -> Vec<Entry> {
+    paths
+        .into_iter()
+        .filter_map(|p| {
+            let path = PathBuf::from(&p);
+            let meta = fs::metadata(&path).ok()?;
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            let is_dir = meta.is_dir();
+            Some(Entry {
+                hidden: is_hidden(&name, &meta),
+                ext: if is_dir { String::new() } else { path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default() },
+                tags: crate::tags::read(&path),
+                dir: path.parent().map(s),
+                name,
+                path: p,
+                is_dir,
+                is_symlink: false,
+                size: if is_dir { 0 } else { meta.len() },
+                modified: meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+/// `folio://search?q=…&kind=…&regex=1` and `folio://tag?name=…`: views that look like folders.
+fn virtual_listing(path: &str, search: &crate::search::SearchIndex, migemo: &crate::migemo::Migemo) -> Result<Listing, String> {
+    let rest = path.strip_prefix("folio://").unwrap_or(path);
+    let (kind, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let params: std::collections::HashMap<String, String> = query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (k.to_string(), crate::icons::decode(&v.replace('+', " "))))
+        .collect();
+    let get = |k: &str| params.get(k).cloned().unwrap_or_default();
+    let (title, entries) = match kind {
+        "search" => {
+            let hits = search.query(
+                migemo,
+                crate::search::QueryOpts {
+                    query: get("q"),
+                    kind: params.get("kind").cloned().unwrap_or_else(|| "all".into()),
+                    scope: params.get("scope").cloned(),
+                    limit: 5000,
+                    regex: get("regex") == "1",
+                    case_sensitive: get("case") == "1",
+                    migemo: get("migemo") == "1",
+                },
+            )?;
+            let title = params.get("title").cloned().unwrap_or_else(|| format!("検索: {}", get("q")));
+            (title, entries_for(hits.into_iter().map(|h| h.path)))
+        }
+        "tag" => (format!("タグ: {}", get("name")), entries_for(crate::tags::find(&get("name")))),
+        _ => return Err(format!("開けません: {path}")),
+    };
+    Ok(Listing { path: path.to_string(), parent: None, crumbs: vec![Crumb { name: title, path: path.to_string() }], entries })
 }
 
 #[tauri::command]

@@ -34,6 +34,20 @@ export const DEFAULT_SETTINGS: Settings = {
   remotes: {},
   iconStyle: "system",
   gesturesEnabled: true,
+  tagDefs: [
+    { name: "レッド", color: 6 },
+    { name: "オレンジ", color: 7 },
+    { name: "イエロー", color: 5 },
+    { name: "グリーン", color: 2 },
+    { name: "ブルー", color: 4 },
+    { name: "パープル", color: 3 },
+    { name: "グレイ", color: 1 },
+  ],
+  savedSearches: [],
+  workspaces: [],
+  migemo: true,
+  showTags: true,
+  thumbnails: true,
   gestures: DEFAULT_GESTURES,
   resident: true,
   quickHotkey: navigator.userAgent.includes("Mac") ? "alt+space" : "mod+shift+space",
@@ -78,3 +92,6 @@ export const EDITOR_PRESETS: { label: string; cmd: string }[] = navigator.userAg
       { label: "VS Code", cmd: "code -g {path}:{line}" },
       { label: "秀丸エディタ", cmd: '"C:\\Program Files\\Hidemaru\\Hidemaru.exe" /j{line} {path}' },
     ];
+
+/** Finder's tag colours by number. */
+export const TAG_COLORS = ["transparent", "#9a9aa0", "#5ac15e", "#b67ae0", "#4f9bf7", "#f2c94c", "#f2555a", "#f5a03c"];

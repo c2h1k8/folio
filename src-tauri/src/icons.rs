@@ -16,9 +16,11 @@ enum Target {
     Ext(String),
     File(String),
     Dir,
+    /// A preview of the content (photos, videos, PDF…).
+    Thumb(String),
 }
 
-fn decode(s: &str) -> String {
+pub fn decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -46,6 +48,7 @@ fn parse(path: &str) -> Option<(u32, Target)> {
         "e" => Some((px, Target::Ext(rest.to_lowercase()))),
         "f" if !rest.is_empty() => Some((px, Target::File(rest))),
         "d" => Some((px, Target::Dir)),
+        "t" if !rest.is_empty() => Some((px.max(64), Target::Thumb(rest))),
         _ => None,
     }
 }
@@ -71,9 +74,24 @@ pub fn handle<R: Runtime>(app: &AppHandle<R>, cache: IconCache, request: Request
         Target::Ext(e) => format!("{px}:e:{e}"),
         Target::File(p) => format!("{px}:f:{p}"),
         Target::Dir => format!("{px}:d"),
+        Target::Thumb(p) => format!("{px}:t:{p}"),
     };
     if let Some(hit) = cache.0.lock().unwrap().get(&key).cloned() {
         return respond(responder, hit);
+    }
+    if let Target::Thumb(_) = &target {
+        // Thumbnails are slow (they read the file): a few at a time on a small pool, and kept on
+        // disk so a folder opens instantly the next time.
+        let work = move || {
+            let Target::Thumb(path) = &target else { unreachable!() };
+            let png = thumb::get(path, px).map(Arc::new);
+            if png.is_some() {
+                cache.0.lock().unwrap().insert(key, png.clone());
+            }
+            respond(responder, png);
+        };
+        thumb::pool().spawn(work);
+        return;
     }
     let work = move || {
         let png = imp::icon_png(&target, px).map(Arc::new);
@@ -107,6 +125,7 @@ mod imp {
             Target::Ext(e) => ws.iconForFileType(&NSString::from_str(if e.is_empty() { "public.data" } else { e })),
             Target::File(p) => ws.iconForFile(&NSString::from_str(p)),
             Target::Dir => ws.iconForFileType(&NSString::from_str("public.folder")),
+            Target::Thumb(_) => return None,
         };
         let px_i = px as isize;
         unsafe {
@@ -160,6 +179,7 @@ mod imp {
             Target::Ext(e) => (format!("folio.{e}"), SHGFI_USEFILEATTRIBUTES, FILE_ATTRIBUTE_NORMAL),
             Target::File(p) => (p.clone(), 0, 0),
             Target::Dir => ("folio".to_string(), SHGFI_USEFILEATTRIBUTES, FILE_ATTRIBUTE_DIRECTORY),
+            Target::Thumb(_) => return None,
         };
         let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
         let size = if px > 20 { SHGFI_LARGEICON } else { SHGFI_SMALLICON };
@@ -175,7 +195,7 @@ mod imp {
         out
     }
 
-    unsafe fn bits(dc: HDC, bmp: HBITMAP, w: i32, h: i32) -> Option<Vec<u8>> {
+    pub(super) unsafe fn bits(dc: HDC, bmp: HBITMAP, w: i32, h: i32) -> Option<Vec<u8>> {
         let mut bi: BITMAPINFO = zeroed();
         bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
         bi.bmiHeader.biWidth = w;
@@ -230,6 +250,108 @@ mod imp {
             DeleteObject(ii.hbmMask);
         }
         result
+    }
+}
+
+mod thumb {
+    use std::hash::{Hash, Hasher};
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+    use std::time::UNIX_EPOCH;
+
+    pub fn pool() -> &'static rayon::ThreadPool {
+        static P: OnceLock<rayon::ThreadPool> = OnceLock::new();
+        P.get_or_init(|| rayon::ThreadPoolBuilder::new().num_threads(4).thread_name(|i| format!("thumb-{i}")).build().unwrap())
+    }
+
+    fn cache_file(path: &str, px: u32) -> Option<PathBuf> {
+        let meta = std::fs::metadata(path).ok()?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (path, px, meta.len(), meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs()).hash(&mut h);
+        Some(dirs::cache_dir()?.join("folio-thumbs").join(format!("{:016x}.png", h.finish())))
+    }
+
+    pub fn get(path: &str, px: u32) -> Option<Vec<u8>> {
+        let cached = cache_file(path, px);
+        if let Some(bytes) = cached.as_ref().and_then(|c| std::fs::read(c).ok()) {
+            return Some(bytes);
+        }
+        let png = make(Path::new(path), px)?;
+        if let Some(c) = cached {
+            let _ = std::fs::create_dir_all(c.parent().unwrap());
+            let _ = std::fs::write(c, &png);
+        }
+        Some(png)
+    }
+
+    /// Quick Look makes the same thumbnails Finder shows (photos, RAW, HEIC, video, PDF, Office…).
+    #[cfg(target_os = "macos")]
+    fn make(path: &Path, px: u32) -> Option<Vec<u8>> {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!("folio-ql-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).ok()?;
+        let ok = std::process::Command::new("qlmanage")
+            .args(["-t", "-s", &px.to_string(), "-o"])
+            .arg(&dir)
+            .arg(path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        let out = ok.then(|| std::fs::read_dir(&dir).ok()?.flatten().next().and_then(|e| std::fs::read(e.path()).ok())).flatten();
+        let _ = std::fs::remove_dir_all(&dir);
+        out
+    }
+
+    /// The shell's thumbnail cache (the same pictures Explorer shows).
+    #[cfg(windows)]
+    fn make(path: &Path, px: u32) -> Option<Vec<u8>> {
+        use windows::core::HSTRING;
+        use windows::Win32::Foundation::SIZE;
+        use windows::Win32::System::Com::{CoInitializeEx, IBindCtx, COINIT_APARTMENTTHREADED};
+        use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY};
+        use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, DeleteObject, GetObjectW, BITMAP};
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None::<&IBindCtx>).ok()?;
+            let hbmp = factory.GetImage(SIZE { cx: px as i32, cy: px as i32 }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+            let raw = hbmp.0;
+            let mut bm: BITMAP = std::mem::zeroed();
+            let got = GetObjectW(raw, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut BITMAP as *mut core::ffi::c_void);
+            let result = (|| {
+                if got == 0 {
+                    return None;
+                }
+                let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
+                let dc = CreateCompatibleDC(std::ptr::null_mut());
+                let px = super::imp::bits(dc, raw, w, h);
+                DeleteDC(dc);
+                let mut rgba = px?;
+                let opaque = rgba.chunks(4).all(|p| p[3] == 0);
+                for p in rgba.chunks_mut(4) {
+                    p.swap(0, 2);
+                    if opaque {
+                        p[3] = 255;
+                    }
+                }
+                let mut out = Vec::new();
+                {
+                    let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
+                    enc.set_color(png::ColorType::Rgba);
+                    enc.set_depth(png::BitDepth::Eight);
+                    enc.write_header().ok()?.write_image_data(&rgba).ok()?;
+                }
+                Some(out)
+            })();
+            DeleteObject(raw);
+            result
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    fn make(_path: &Path, _px: u32) -> Option<Vec<u8>> {
+        None
     }
 }
 

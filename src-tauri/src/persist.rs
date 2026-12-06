@@ -33,3 +33,27 @@ pub fn save_json(app: AppHandle, name: String, data: String) -> Result<(), Strin
 pub fn config_dir(app: AppHandle) -> String {
     app.path().app_config_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
 }
+
+static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Remembers the config folder for code that has no AppHandle at hand.
+pub fn init(app: &AppHandle) {
+    if let Ok(d) = app.path().app_config_dir() {
+        let _ = DIR.set(d);
+    }
+}
+
+#[allow(dead_code)]
+pub fn read_json_file(name: &str) -> Option<String> {
+    fs::read_to_string(DIR.get()?.join(format!("{name}.json"))).ok()
+}
+
+#[allow(dead_code)]
+pub fn write_json_file(name: &str, data: &str) -> Result<(), String> {
+    let dir = DIR.get().ok_or("設定フォルダが見つかりません")?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let p = dir.join(format!("{name}.json"));
+    let tmp = p.with_extension("json.tmp");
+    fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}

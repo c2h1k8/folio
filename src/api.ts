@@ -94,6 +94,11 @@ export interface GrepOpts {
 }
 
 export const api = {
+  migemoStatus: () => invoke<{ installed: boolean; ready: boolean }>("migemo_status"),
+  migemoQuery: (word: string) => invoke<string | null>("migemo_query", { word }),
+  migemoInstall: () => invoke<void>("migemo_install"),
+  migemoUninstall: () => invoke<void>("migemo_uninstall"),
+  setTag: (paths: string[], tag: { name: string; color: number }, on: boolean) => invoke<void>("set_tag", { paths, tag, on }),
   grepStart: (id: number, opts: GrepOpts) => invoke<void>("grep_start", { id, opts }),
   grepCancel: () => invoke<void>("grep_cancel"),
   openInEditor: (template: string, path: string, line: number) => invoke<void>("open_in_editor", { template, path, line }),
@@ -104,8 +109,8 @@ export const api = {
   setQuickHotkey: (accel: string) => invoke<void>("set_quick_hotkey", { accel }),
   searchConfigure: (roots: string[], excludes: string[], hidden: boolean) => invoke<SearchStatus>("search_configure", { roots, excludes, hidden }),
   searchStatus: () => invoke<SearchStatus>("search_status"),
-  searchQuery: (query: string, kind: string, scope: string | null, limit: number, regex = false, caseSensitive = false) =>
-    invoke<SearchResult>("search_query", { query, kind, scope, limit, regex, caseSensitive }),
+  searchQuery: (query: string, kind: string, scope: string | null, limit: number, regex = false, caseSensitive = false, useMigemo = false) =>
+    invoke<SearchResult>("search_query", { query, kind, scope, limit, regex, caseSensitive, useMigemo }),
   listDir: (path: string) => invoke<Listing>("list_dir", { path }),
   homeDir: () => invoke<string>("home_dir"),
   places: () => invoke<Place[]>("places"),

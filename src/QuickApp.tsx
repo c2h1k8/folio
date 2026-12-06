@@ -53,6 +53,12 @@ export function QuickApp() {
           void api.openPath(path);
         },
         reveal: (path) => void api.openInMain([path]),
+        openInPane: (q) => {
+          const p = new URLSearchParams({ q: q.query, kind: q.kind });
+          if (q.regex) p.set("regex", "1");
+          if (settings.migemo) p.set("migemo", "1");
+          void api.openInMain([`folio://search?${p}`]);
+        },
       }}
     />
   );

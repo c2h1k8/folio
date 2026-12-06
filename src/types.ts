@@ -7,7 +7,30 @@ export interface Entry {
   size: number;
   modified: number;
   ext: string;
+  /** Search results / tag views: the folder the item is in. */
+  dir?: string;
+  tags?: TagDef[];
 }
+
+export interface TagDef {
+  name: string;
+  /** Finder colour number: 0 none, 1 grey, 2 green, 3 purple, 4 blue, 5 yellow, 6 red, 7 orange. */
+  color: number;
+}
+
+export interface SavedSearch {
+  name: string;
+  query: string;
+  kind: "all" | "dir" | "file";
+  regex: boolean;
+}
+
+export interface Workspace {
+  name: string;
+  session: unknown;
+}
+
+export type CompareState = "only" | "newer" | "older" | "same" | "differ";
 
 export interface Crumb {
   name: string;
@@ -49,6 +72,9 @@ export interface Tab {
   polled: boolean;
   /** Folder sizes computed on request (path → bytes). */
   dirSizes?: Record<string, number>;
+  /** Result of comparing with the other pane (name → state). */
+  compare?: Record<string, CompareState>;
+  view?: "list" | "grid";
   pinned: boolean;
   /** The folder could not be read (e.g. the NAS went offline). The last listing stays visible. */
   offline: boolean;
@@ -101,6 +127,13 @@ export interface Settings {
   /** Command id → key bindings that replace the defaults. */
   keymap: Record<string, string[]>;
   favorites: Favorite[];
+  tagDefs: TagDef[];
+  savedSearches: SavedSearch[];
+  workspaces: Workspace[];
+  /** Features that can be switched off (Settings → 機能). */
+  migemo: boolean;
+  showTags: boolean;
+  thumbnails: boolean;
   servers: Server[];
   /** "system": the icons the OS shows (the app that opens the file); "simple": Folio's own. */
   iconStyle: "system" | "simple";
@@ -138,5 +171,7 @@ export interface MenuItemDef {
   keys?: string;
   danger?: boolean;
   disabled?: boolean;
+  /** A colour dot before the label (tags). */
+  color?: string;
   run: () => void;
 }

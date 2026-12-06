@@ -32,14 +32,22 @@ export function setCursor(i: number, extend = false) {
   }
 }
 
-export const moveCursor = (delta: number, extend = false) => setCursor(current().tab.cursor + delta, extend);
+/** Columns of each tab shown as a thumbnail grid (set by the grid view as it lays out). */
+export const gridCols = new Map<string, number>();
+
+/** Up / down move a row; in the thumbnail grid a row is several items. */
+export const moveCursor = (delta: number, extend = false) => {
+  const { tab } = current();
+  const cols = tab.view === "grid" ? (gridCols.get(tab.id) ?? 1) : 1;
+  setCursor(tab.cursor + delta * cols, extend);
+};
 
 export function toggleMark(advance = true) {
   const { tab, entry } = current();
   if (!entry) return;
   const marked = tab.marked.includes(entry.path) ? tab.marked.filter((p) => p !== entry.path) : [...tab.marked, entry.path];
   S().patchTab(tab.id, { marked });
-  if (advance) moveCursor(1);
+  if (advance) setCursor(tab.cursor + 1);
 }
 
 export function markAll() {
@@ -237,11 +245,13 @@ export async function paste() {
   const { s, tab } = current();
   if (!s.clipboard) return;
   const { mode, paths } = s.clipboard;
+  if (!realFolder()) return;
   if (mode === "cut") s.set({ clipboard: null });
   await transfer(paths, tab.path, mode === "cut");
 }
 
 export async function dropInto(paths: string[], dest: string, move: boolean) {
+  if (dest.startsWith("folio://")) return S().toast({ kind: "info", text: "検索結果やタグの一覧には入れられません" });
   if (paths.length) await transfer(paths, dest, move);
 }
 
@@ -324,6 +334,7 @@ function freeName(base: string, ext = "") {
 
 export async function newFolder() {
   const { s, tab } = current();
+  if (!realFolder()) return;
   const name = freeName("新規フォルダ");
   try {
     const path = await api.createDir(tab.path, name);
@@ -337,6 +348,7 @@ export async function newFolder() {
 
 export async function newFile() {
   const { s, tab } = current();
+  if (!realFolder()) return;
   const name = freeName("新規ファイル", ".txt");
   try {
     const path = await api.createFile(tab.path, name);
@@ -519,7 +531,10 @@ export function leaveOffline(tabId: string) {
 
 /** Folders open in a new tab (or the tab already showing them); files are shown in their folder. */
 export async function openExternal() {
-  const paths = await api.takePendingOpens();
+  const all = await api.takePendingOpens();
+  // Search results sent from the quick search window open as a tab.
+  all.filter((p) => p.startsWith("folio://")).forEach((p) => S().newTab(S().activePane, p));
+  const paths = all.filter((p) => !p.startsWith("folio://"));
   if (!paths.length) return;
   const dirs = await api.dirsOf(paths);
   const s = S();
@@ -581,4 +596,18 @@ export async function computeDirSizes() {
   await Promise.all(Array.from({ length: Math.min(4, dirs.length) }, worker));
   s.dismissToast(busy);
   s.toast({ kind: "success", text: "フォルダのサイズを計算しました（サイズ順に並べ替えられます）" });
+}
+
+export function toggleGrid() {
+  const { s, tab } = current();
+  if (!s.settings.thumbnails) return s.toast({ kind: "info", text: "サムネイル表示は 設定 → 機能 でオフになっています" });
+  s.patchTab(tab.id, { view: tab.view === "grid" ? "list" : "grid" });
+}
+
+/** Search results and tag views are not real folders: nothing can be created or pasted there. */
+export function realFolder(): string | null {
+  const { s, tab } = current();
+  if (!tab.path.startsWith("folio://")) return tab.path;
+  s.toast({ kind: "info", text: "検索結果やタグの一覧には作成・貼り付けできません" });
+  return null;
 }
