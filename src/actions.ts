@@ -452,14 +452,14 @@ export function openInNewTab() {
 
 /* ---------- favorites ---------- */
 
-export function addFavorite(path?: string) {
+export function addFavorite(path?: string, group?: string) {
   const { s, tab, entry } = current();
   const target = path ?? (entry?.isDir ? entry.path : tab.path);
   if (s.settings.favorites.some((f) => f.path === target)) {
     s.toast({ kind: "info", text: "すでにお気に入りにあります" });
     return;
   }
-  s.updateSettings((st) => ({ favorites: [...st.favorites, { name: nameOf(target), path: target }] }));
+  s.updateSettings((st) => ({ favorites: [...st.favorites, { name: nameOf(target), path: target, ...(group ? { group } : {}) }] }));
   s.toast({ kind: "success", text: `お気に入りに追加: ${nameOf(target)}` });
 }
 
@@ -487,6 +487,107 @@ export function moveFavorite(from: number, to: number) {
     const [it] = favorites.splice(from, 1);
     favorites.splice(to > from ? to - 1 : to, 0, it);
     return { favorites };
+  });
+}
+
+/* ---------- favorite folders and the sidebar ---------- */
+
+export function toggleSidebarFold(id: string) {
+  S().updateSettings((st) => ({
+    sidebarCollapsed: st.sidebarCollapsed.includes(id) ? st.sidebarCollapsed.filter((x) => x !== id) : [...st.sidebarCollapsed, id],
+  }));
+}
+
+export function hideSidebarGroup(id: string, hidden: boolean) {
+  S().updateSettings((st) => ({ sidebarHidden: hidden ? [...new Set([...st.sidebarHidden, id])] : st.sidebarHidden.filter((x) => x !== id) }));
+}
+
+const cleanGroupName = (n: string) => n.replace(/[\\/]/g, "／").trim();
+const inGroup = (g: string | undefined, path: string) => !!g && (g === path || g.startsWith(path + "/"));
+
+/** A new folder in the favorites (inside `parent`, "" = top level). */
+export function newFavoriteGroup(parent: string) {
+  S().set({
+    dialog: {
+      title: parent ? `「${parent.split("/").pop()}」にフォルダを作成` : "お気に入りにフォルダを作成",
+      input: { value: "", placeholder: "フォルダ名" },
+      confirmLabel: "作成",
+      onConfirm: (name) => {
+        const n = cleanGroupName(name);
+        if (!n) return;
+        const path = parent ? `${parent}/${n}` : n;
+        S().updateSettings((st) => ({ favoriteGroups: st.favoriteGroups.includes(path) ? st.favoriteGroups : [...st.favoriteGroups, path] }));
+      },
+    },
+  });
+}
+
+export function renameFavoriteGroup(path: string) {
+  const cut = path.lastIndexOf("/");
+  const parent = cut < 0 ? "" : path.slice(0, cut);
+  S().set({
+    dialog: {
+      title: "フォルダの名前",
+      input: { value: path.slice(cut + 1) },
+      confirmLabel: "変更",
+      onConfirm: (name) => {
+        const n = cleanGroupName(name);
+        if (!n) return;
+        const to = parent ? `${parent}/${n}` : n;
+        const re = (g: string) => (inGroup(g, path) ? to + g.slice(path.length) : g);
+        S().updateSettings((st) => ({
+          favoriteGroups: [...new Set(st.favoriteGroups.map(re))],
+          favorites: st.favorites.map((f) => (inGroup(f.group, path) ? { ...f, group: re(f.group!) } : f)),
+          sidebarCollapsed: st.sidebarCollapsed.map((c) => (c.startsWith("fg:") ? `fg:${re(c.slice(3))}` : c)),
+        }));
+      },
+    },
+  });
+}
+
+/** Removes a folder; what was in it moves up one level. */
+export function removeFavoriteGroup(path: string) {
+  const cut = path.lastIndexOf("/");
+  const parent = cut < 0 ? "" : path.slice(0, cut);
+  const up = (g: string) => (parent ? parent + g.slice(path.length) : g.slice(path.length + 1));
+  S().updateSettings((st) => ({
+    favoriteGroups: [...new Set(st.favoriteGroups.filter((g) => g !== path).map((g) => (inGroup(g, path) ? up(g) : g)))],
+    favorites: st.favorites.map((f) => (inGroup(f.group, path) ? { ...f, group: up(f.group!) || undefined } : f)),
+  }));
+}
+
+export function setFavoriteGroup(path: string, group: string | undefined) {
+  S().updateSettings((st) => ({ favorites: st.favorites.map((f) => (f.path === path ? { ...f, group: group || undefined } : f)) }));
+}
+
+/** Menu of the folders to move a favorite into. */
+export function pickFavoriteGroup(path: string, x = 200, y = 120) {
+  const st = S();
+  const fav = st.settings.favorites.find((f) => f.path === path);
+  const groups = [...new Set([...st.settings.favoriteGroups, ...st.settings.favorites.map((f) => f.group).filter((g): g is string => !!g)])].sort();
+  if (!groups.length) return newFavoriteGroupWith(path);
+  const items = [
+    { label: `${!fav?.group ? "✓ " : "　"}（いちばん上）`, run: () => setFavoriteGroup(path, undefined) },
+    ...groups.map((g) => ({ label: `${fav?.group === g ? "✓ " : "　"}${g.replace(/\//g, " › ")}`, run: () => setFavoriteGroup(path, g) })),
+    null,
+    { label: "新しいフォルダを作って移動…", run: () => newFavoriteGroupWith(path) },
+  ];
+  st.set({ menu: { x, y, items } });
+}
+
+function newFavoriteGroupWith(favPath: string) {
+  S().set({
+    dialog: {
+      title: "フォルダを作って移動",
+      input: { value: "", placeholder: "フォルダ名（「仕事/顧客」のように / で入れ子）" },
+      confirmLabel: "作成して移動",
+      onConfirm: (name) => {
+        const g = name.split("/").map(cleanGroupName).filter(Boolean).join("/");
+        if (!g) return;
+        S().updateSettings((st) => ({ favoriteGroups: st.favoriteGroups.includes(g) ? st.favoriteGroups : [...st.favoriteGroups, g] }));
+        setFavoriteGroup(favPath, g);
+      },
+    },
   });
 }
 

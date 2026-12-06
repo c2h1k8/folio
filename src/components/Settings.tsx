@@ -10,7 +10,7 @@ import { gestureLabel } from "../gestures";
 import { COLUMNS } from "./FileList";
 import { clearVisits } from "../frecency";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { ACCENTS, mergeSettings, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
+import { ACCENTS, mergeSettings, SIDEBAR_GROUPS, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
 import { useStore } from "../store";
 import type { Settings as SettingsT } from "../types";
 import { checkForUpdate } from "../updater";
@@ -147,9 +147,9 @@ function useSettings(): [SettingsT, (p: Partial<SettingsT>) => void] {
   return [settings, (p) => useStore.getState().updateSettings(p)];
 }
 
-function Row({ label, desc, children }: { label: string; desc?: string; children: React.ReactNode }) {
+function Row({ label, desc, stack, children }: { label: string; desc?: string; stack?: boolean; children: React.ReactNode }) {
   return (
-    <div className="set-row">
+    <div className={`set-row${stack ? " column" : ""}`}>
       <div className="set-label">
         <div>{label}</div>
         {desc && <div className="set-desc">{desc}</div>}
@@ -280,6 +280,16 @@ function Appearance() {
       </Row>
       <Row label="サイドバー">
         <Toggle value={s.showSidebar} onChange={(v) => set({ showSidebar: v })} />
+      </Row>
+      <Row stack label="サイドバーに表示する項目" desc="見出しをクリックするとたため、右クリックで隠せます">
+        <span className="checks">
+          {SIDEBAR_GROUPS.map(([id, label]) => (
+            <label key={id} className="check">
+              <input type="checkbox" checked={!s.sidebarHidden.includes(id)} onChange={(e) => A.hideSidebarGroup(id, !e.target.checked)} />
+              {label}
+            </label>
+          ))}
+        </span>
       </Row>
       <Row label="プレビューパネル">
         <Toggle value={s.showPreview} onChange={(v) => set({ showPreview: v })} />
@@ -863,15 +873,16 @@ function Favorites() {
     <>
       <h2>お気に入り</h2>
       <p className="set-note">
-        フォルダを選んで <kbd>b</kbd>、右クリック →「お気に入りに追加」、またはサイドバーへドラッグで追加できます。サイドバー上でドラッグすると並べ替えられます。
+        フォルダを選んで <kbd>b</kbd>、右クリック →「お気に入りに追加」、またはサイドバーへドラッグで追加できます。サイドバー上でドラッグすると並べ替えられ、フォルダの上に落とすとそのフォルダに入ります。見出しの「＋」でフォルダを作れます。
       </p>
       {favorites.length === 0 && <div className="set-empty">まだありません</div>}
       {favorites.map((f, i) => (
         <div key={f.path} className="list-row">
           <div className="list-main">
             <div>{f.name}</div>
-            <div className="set-desc">{f.path}</div>
+            <div className="set-desc">{f.group ? `${f.group.replace(/\//g, " › ")} ・ ` : ""}{f.path}</div>
           </div>
+          <button className="btn small" onClick={(e) => A.pickFavoriteGroup(f.path, e.clientX, e.clientY)}>フォルダ</button>
           <button className="btn small" disabled={i === 0} onClick={() => A.moveFavorite(i, i - 1)}>↑</button>
           <button className="btn small" disabled={i === favorites.length - 1} onClick={() => A.moveFavorite(i, i + 2)}>↓</button>
           <button className="btn small" onClick={() => A.renameFavorite(f.path)}>名前</button>

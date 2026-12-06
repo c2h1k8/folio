@@ -7,6 +7,7 @@
  *   data-drop="tabbar" data-pane         end of a tab bar
  *   data-drop="fav" data-index           a favorite (favorites reorder; folders are added here)
  *   data-drop="favs"                     the favorites list
+ *   data-drop="favgroup" data-group      a folder in the favorites
  * Files dragged in from Finder / Explorer arrive through Tauri's drag-drop event and use the
  * same targets.
  */
@@ -28,6 +29,7 @@ interface Target {
   path?: string;
   pane?: number;
   index?: number;
+  group?: string;
 }
 
 const S = () => useStore.getState();
@@ -44,6 +46,7 @@ function targetAt(x: number, y: number): Target | null {
     path: d.path,
     pane: d.pane !== undefined ? Number(d.pane) : undefined,
     index: d.index !== undefined ? Number(d.index) : undefined,
+    group: d.group,
   };
 }
 
@@ -52,10 +55,10 @@ function accepts(p: DragPayload | "external", t: Target | null): boolean {
   if (p === "external" || p.kind === "files") {
     if (t.drop === "folder" || t.drop === "tab") return !!t.path && (p === "external" || !p.paths.includes(t.path));
     if (t.drop === "tag") return true;
-    return t.drop === "fav" || t.drop === "favs";
+    return t.drop === "fav" || t.drop === "favs" || t.drop === "favgroup";
   }
   if (p.kind === "tab") return t.drop === "tab" || t.drop === "tabbar";
-  return t.drop === "fav" || t.drop === "favs";
+  return t.drop === "fav" || t.drop === "favs" || t.drop === "favgroup";
 }
 
 function hover(el: HTMLElement | null) {
@@ -126,7 +129,8 @@ function labelOf(p: DragPayload) {
 function drop(p: DragPayload, t: Target, copy: boolean) {
   const s = S();
   if (p.kind === "files") {
-    if (t.drop === "fav" || t.drop === "favs") return void addFolders(p.paths, t.index);
+    if (t.drop === "favgroup") return void addFolders(p.paths, undefined, t.group);
+    if (t.drop === "fav" || t.drop === "favs") return void addFolders(p.paths, t.index, t.drop === "fav" ? s.settings.favorites[t.index!]?.group : undefined);
     // Dropped on a tag in the sidebar: tag the files.
     if (t.drop === "tag") {
       const tag = s.settings.tagDefs[t.index!];
@@ -145,15 +149,21 @@ function drop(p: DragPayload, t: Target, copy: boolean) {
     if (t.drop === "tab") s.moveTab(p.pane, p.index, t.pane!, t.index!);
     else s.moveTab(p.pane, p.index, t.pane!, s.panes[t.pane!].tabs.length);
   } else {
+    const fav = s.settings.favorites[p.index];
+    if (!fav) return;
+    // Into a folder, next to another favorite (and into its folder), or to the end of the top level.
+    if (t.drop === "favgroup") return A.setFavoriteGroup(fav.path, t.group);
+    const target = t.drop === "fav" ? s.settings.favorites[t.index!] : undefined;
     A.moveFavorite(p.index, t.drop === "fav" ? t.index! : s.settings.favorites.length);
+    A.setFavoriteGroup(fav.path, target?.group);
   }
 }
 
-async function addFolders(paths: string[], at?: number) {
+async function addFolders(paths: string[], at?: number, group?: string) {
   // Only folders can be favorites; a file adds the folder it is in.
   const dirs = [...new Set(await api.dirsOf(paths))];
   const before = S().settings.favorites.length;
-  dirs.forEach((d) => A.addFavorite(d));
+  dirs.forEach((d) => A.addFavorite(d, group));
   const added = S().settings.favorites.length - before;
   if (at !== undefined) for (let i = 0; i < added; i++) A.moveFavorite(before + i, at + i);
 }
@@ -170,7 +180,8 @@ export function listenExternalDrops() {
     if (ev.type === "over" || ev.type === "enter") return hover(ok ? t!.el : null);
     hover(null);
     if (ev.type === "drop" && ok) {
-      if (t!.drop === "fav" || t!.drop === "favs") void addFolders(ev.paths, t!.index);
+      if (t!.drop === "favgroup") void addFolders(ev.paths, undefined, t!.group);
+      else if (t!.drop === "fav" || t!.drop === "favs") void addFolders(ev.paths, t!.index);
       else void A.dropInto(ev.paths, t!.path!, false); // from another app: copy
     }
   });
