@@ -523,9 +523,6 @@ function Features() {
       <Row label="内蔵ターミナル" desc={`${isMac ? "⌃`" : "Ctrl+`"} で表示 / 隠す、${isMac ? "⇧T" : "Shift+T"} で今のフォルダへ移動`}>
         <Toggle value={s.terminal} onChange={(v) => set({ terminal: v })} />
       </Row>
-      <Row label="マウスジェスチャー" desc="割り当ては「マウスジェスチャー」で変更">
-        <Toggle value={s.gesturesEnabled} onChange={(v) => set({ gesturesEnabled: v })} />
-      </Row>
     </>
   );
 }
