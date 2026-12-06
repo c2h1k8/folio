@@ -1,0 +1,112 @@
+# Releases are driven by pull request labels:
+#   release:major / release:minor / release:patch → on merge to main, bump the version,
+#   tag it, build macOS (Universal) + Windows installers and publish a GitHub Release
+#   with latest.json, which the in-app updater picks up on the next launch.
+#   no-release (or no label) → nothing is built.
+# It can also be started by hand from the Actions tab.
+name: Release
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      level:
+        description: バージョンの上げ方（current = いまのバージョンのままリリース）
+        type: choice
+        options: [patch, minor, major, current]
+        default: patch
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true && (
+        contains(github.event.pull_request.labels.*.name, 'release:major') ||
+        contains(github.event.pull_request.labels.*.name, 'release:minor') ||
+        contains(github.event.pull_request.labels.*.name, 'release:patch')))
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - name: Decide level
+        id: level
+        env:
+          LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
+          INPUT: ${{ inputs.level }}
+        run: |
+          if [ -n "$INPUT" ]; then level="$INPUT"
+          elif echo "$LABELS" | grep -q '"release:major"'; then level=major
+          elif echo "$LABELS" | grep -q '"release:minor"'; then level=minor
+          else level=patch; fi
+          echo "level=$level" >> "$GITHUB_OUTPUT"
+      - name: Bump version, commit and tag
+        id: bump
+        run: |
+          version=$(node scripts/bump-version.mjs "${{ steps.level.outputs.level }}")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git commit -am "chore(release): v$version"
+            git push origin HEAD:main
+          fi
+          git tag "v$version"
+          git push origin "v$version"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target universal-apple-darwin
+          - platform: windows-latest
+            args: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ needs.version.outputs.tag }}
+          releaseName: Folio ${{ needs.version.outputs.tag }}
+          releaseBody: |
+            ${{ github.event.pull_request.title && format('{0} (#{1})', github.event.pull_request.title, github.event.pull_request.number) || '' }}
+
+            ダウンロード: macOS は `.dmg`、Windows は `-setup.exe` を選んでください。インストール済みの場合は次回起動時に自動で更新されます。
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+          args: ${{ matrix.args }}

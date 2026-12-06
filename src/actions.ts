@@ -1,0 +1,493 @@
+import { api, errText } from "./api";
+import { isMac } from "./platform";
+import { mountRoot, paneCount, useStore } from "./store";
+import type { Entry, Layout, SortKey } from "./types";
+import { visibleEntries } from "./view";
+
+const S = () => useStore.getState();
+
+export function current(paneIdx?: number) {
+  const s = S();
+  const tab = s.tab(paneIdx);
+  const vis = visibleEntries(tab, s.settings);
+  return { s, tab, vis, entry: vis[tab.cursor] as Entry | undefined };
+}
+
+const nameOf = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+
+/* ---------- cursor & marks ---------- */
+
+export function setCursor(i: number, extend = false) {
+  const { tab, vis } = current();
+  if (!vis.length) return;
+  const cursor = Math.max(0, Math.min(i, vis.length - 1));
+  if (extend) {
+    const [a, b] = [Math.min(tab.anchor, cursor), Math.max(tab.anchor, cursor)];
+    S().patchTab(tab.id, { cursor, marked: vis.slice(a, b + 1).map((e) => e.path) });
+  } else {
+    S().patchTab(tab.id, { cursor, anchor: cursor });
+  }
+}
+
+export const moveCursor = (delta: number, extend = false) => setCursor(current().tab.cursor + delta, extend);
+
+export function toggleMark(advance = true) {
+  const { tab, entry } = current();
+  if (!entry) return;
+  const marked = tab.marked.includes(entry.path) ? tab.marked.filter((p) => p !== entry.path) : [...tab.marked, entry.path];
+  S().patchTab(tab.id, { marked });
+  if (advance) moveCursor(1);
+}
+
+export function markAll() {
+  const { tab, vis } = current();
+  S().patchTab(tab.id, { marked: vis.map((e) => e.path) });
+}
+
+export function invertMarks() {
+  const { tab, vis } = current();
+  const set = new Set(tab.marked);
+  S().patchTab(tab.id, { marked: vis.filter((e) => !set.has(e.path)).map((e) => e.path) });
+}
+
+export function clearMarks() {
+  S().patchTab(current().tab.id, { marked: [] });
+}
+
+export function escape() {
+  const { s, tab } = current();
+  if (tab.filter) s.patchTab(tab.id, { filter: "", cursor: 0 });
+  else clearMarks();
+}
+
+/** Marked items, or the item under the cursor when nothing is marked. */
+export function selection(paneIdx?: number): string[] {
+  const { tab, entry } = current(paneIdx);
+  if (tab.marked.length) return tab.marked;
+  return entry ? [entry.path] : [];
+}
+
+/* ---------- navigation ---------- */
+
+export async function openEntry(entry = current().entry) {
+  if (!entry) return;
+  if (entry.isDir && !entry.path.endsWith(".app")) return S().navigate(S().activePane, entry.path);
+  try {
+    await api.openPath(entry.path);
+  } catch (e) {
+    S().toast({ kind: "error", text: errText(e) });
+  }
+}
+
+export function goParent() {
+  const { s, tab } = current();
+  const parent = tab.listing?.parent;
+  if (!parent) return;
+  void s.navigate(s.activePane, parent, { focus: tab.listing!.crumbs.at(-1)?.name });
+}
+
+export function historyGo(delta: number) {
+  const { s, tab } = current();
+  const i = tab.histIndex + delta;
+  if (i < 0 || i >= tab.history.length) return;
+  s.patchTab(tab.id, { histIndex: i });
+  void s.navigate(s.activePane, tab.history[i], { history: false });
+}
+
+export async function goToPath(input: string) {
+  const s = S();
+  let p = input.trim();
+  if (!p) return;
+  if (/^(smb|afp|nfs|cifs):\/\//i.test(p)) return connectTo(p);
+  if (p === "~" || p.startsWith("~/") || p.startsWith("~\\")) p = s.home + p.slice(1);
+  if (p.startsWith("file://")) p = decodeURIComponent(p.slice(7));
+  await s.navigate(s.activePane, p);
+}
+
+export function goPlace(kind: string) {
+  const s = S();
+  const place = s.places.find((p) => p.kind === kind);
+  if (place) void s.navigate(s.activePane, place.path);
+}
+
+/* ---------- panes, tabs, layout ---------- */
+
+export function nextPane(delta = 1) {
+  const s = S();
+  const n = paneCount(s.layout);
+  s.setActivePane((s.activePane + delta + n) % n);
+}
+
+/** The pane F5/F6 send files to: the next visible pane. */
+export function otherPane(): number | null {
+  const s = S();
+  const n = paneCount(s.layout);
+  return n < 2 ? null : (s.activePane + 1) % n;
+}
+
+export function nextTab(delta: number) {
+  const s = S();
+  const pane = s.panes[s.activePane];
+  s.activateTab(s.activePane, (pane.active + delta + pane.tabs.length) % pane.tabs.length);
+}
+
+const LAYOUTS: Layout[] = ["single", "cols", "rows", "quad"];
+export function cycleLayout() {
+  const s = S();
+  s.setLayout(LAYOUTS[(LAYOUTS.indexOf(s.layout) + 1) % LAYOUTS.length]);
+}
+
+export function setSort(key: SortKey) {
+  const { s, tab } = current();
+  s.patchTab(tab.id, { sort: { key, asc: tab.sort.key === key ? !tab.sort.asc : true } });
+}
+
+export function toggleHidden() {
+  const s = S();
+  const showHidden = !s.settings.showHidden;
+  // Keep each cursor on the same item when the visible list changes.
+  const keep = s.panes.map((p) => {
+    const t = p.tabs[p.active];
+    return visibleEntries(t, s.settings)[t.cursor]?.path;
+  });
+  s.updateSettings({ showHidden });
+  s.panes.forEach((p, i) => {
+    const t = p.tabs[p.active];
+    const idx = visibleEntries(t, { ...s.settings, showHidden }).findIndex((e) => e.path === keep[i]);
+    s.patchTab(t.id, { cursor: Math.max(idx, 0), anchor: Math.max(idx, 0) });
+  });
+  s.toast({ kind: "info", text: showHidden ? "隠しファイルを表示" : "隠しファイルを非表示" });
+}
+
+export function togglePin() {
+  const s = S();
+  s.togglePin(s.activePane, s.panes[s.activePane].active);
+}
+
+/** Open the active pane's folder in the other pane too. */
+export function syncOther() {
+  const target = otherPane();
+  if (target !== null) void S().navigate(target, current().tab.path);
+}
+
+export function swapPanes() {
+  const s = S();
+  const target = otherPane();
+  if (target === null) return;
+  const a = s.activePane;
+  s.set({
+    panes: s.panes.map((p, i) => (i === a ? s.panes[target] : i === target ? s.panes[a] : p)),
+    activePane: target,
+  });
+}
+
+/* ---------- file operations ---------- */
+
+function refreshPath(path: string) {
+  const s = S();
+  for (const p of s.panes) for (const t of p.tabs) if (t.path === path) void s.refresh(t.id);
+}
+
+const parentOf = (p: string) => p.replace(/[\\/][^\\/]+[\\/]?$/, "") || p.slice(0, 1);
+
+export function copy(mode: "copy" | "cut" = "copy") {
+  const paths = selection();
+  if (!paths.length) return;
+  S().set({ clipboard: { mode, paths } });
+  S().toast({ kind: "info", text: `${paths.length} 項目を${mode === "copy" ? "コピー" : "切り取り"}` });
+}
+
+async function transfer(paths: string[], dest: string, move: boolean) {
+  const s = S();
+  const verb = move ? "移動" : "コピー";
+  const busy = s.toast({ kind: "info", text: `${paths.length} 項目を${verb}中…`, sticky: true });
+  try {
+    const created = await (move ? api.movePaths(paths, dest) : api.copyPaths(paths, dest));
+    s.dismissToast(busy);
+    s.toast({ kind: "success", text: `${created.length} 項目を${verb}しました` });
+    return created;
+  } catch (e) {
+    s.dismissToast(busy);
+    s.toast({ kind: "error", text: `${verb}に失敗: ${errText(e)}` });
+  } finally {
+    refreshPath(dest);
+    if (move) new Set(paths.map(parentOf)).forEach(refreshPath);
+  }
+}
+
+export async function paste() {
+  const { s, tab } = current();
+  if (!s.clipboard) return;
+  const { mode, paths } = s.clipboard;
+  if (mode === "cut") s.set({ clipboard: null });
+  await transfer(paths, tab.path, mode === "cut");
+}
+
+export async function dropInto(paths: string[], dest: string, move: boolean) {
+  if (paths.length) await transfer(paths, dest, move);
+}
+
+export async function transferToOther(move: boolean) {
+  const target = otherPane();
+  if (target === null) return S().toast({ kind: "info", text: "分割表示にすると反対側のペインへ送れます" });
+  const paths = selection();
+  if (!paths.length) return;
+  await transfer(paths, S().tab(target).path, move);
+  clearMarks();
+}
+
+/** Finder's ⌘D: copies next to the original ("name 2"). */
+export async function duplicate() {
+  const { tab } = current();
+  const paths = selection();
+  if (paths.length) await transfer(paths, tab.path, false);
+}
+
+export async function trash(skipConfirm = false) {
+  const { s, tab } = current();
+  const paths = selection();
+  if (!paths.length) return;
+  if (s.settings.confirmTrash && !skipConfirm) {
+    s.set({
+      dialog: {
+        title: "ゴミ箱に入れますか？",
+        message: paths.length === 1 ? nameOf(paths[0]) : `${paths.length} 項目`,
+        confirmLabel: "ゴミ箱に入れる",
+        danger: true,
+        onConfirm: () => void trash(true),
+      },
+    });
+    return;
+  }
+  try {
+    await api.trashPaths(paths);
+    s.toast({ kind: "success", text: `${paths.length} 項目をゴミ箱に移動しました` });
+    s.patchTab(tab.id, { marked: [] });
+  } catch (e) {
+    s.toast({ kind: "error", text: `ゴミ箱に移動できません: ${errText(e)}` });
+  }
+  refreshPath(tab.path);
+}
+
+export function startRename() {
+  const { s, tab, entry } = current();
+  if (entry) s.patchTab(tab.id, { renaming: entry.path });
+}
+
+async function focusName(tabId: string, name: string, renaming?: string) {
+  await S().refresh(tabId);
+  const t = S().findTab(tabId);
+  if (!t) return;
+  const idx = Math.max(0, visibleEntries(t, S().settings).findIndex((e) => e.name === name));
+  S().patchTab(tabId, { cursor: idx, anchor: idx, ...(renaming ? { renaming } : {}) });
+}
+
+export async function commitRename(tabId: string, path: string, newName: string) {
+  const s = S();
+  s.patchTab(tabId, { renaming: null });
+  if (!newName || newName === nameOf(path)) return;
+  try {
+    await api.renamePath(path, newName);
+    await focusName(tabId, newName);
+  } catch (e) {
+    s.toast({ kind: "error", text: errText(e) });
+  }
+}
+
+function freeName(base: string, ext = "") {
+  const names = new Set(current().tab.listing?.entries.map((e) => e.name));
+  let name = base + ext;
+  for (let n = 2; names.has(name); n++) name = `${base} ${n}${ext}`;
+  return name;
+}
+
+export async function newFolder() {
+  const { s, tab } = current();
+  const name = freeName("新規フォルダ");
+  try {
+    const path = await api.createDir(tab.path, name);
+    // Like Finder: the new folder is created and its name is ready to type over.
+    await focusName(tab.id, name, path);
+  } catch (e) {
+    s.toast({ kind: "error", text: errText(e) });
+  }
+}
+
+export async function newFile() {
+  const { s, tab } = current();
+  const name = freeName("新規ファイル", ".txt");
+  try {
+    const path = await api.createFile(tab.path, name);
+    await focusName(tab.id, name, path);
+  } catch (e) {
+    s.toast({ kind: "error", text: errText(e) });
+  }
+}
+
+async function toClipboard(text: string, what: string) {
+  await navigator.clipboard.writeText(text);
+  S().toast({ kind: "info", text: `${what}をコピーしました` });
+}
+export const copyPath = () => selection().length && toClipboard(selection().join("\n"), "パス");
+export const copyName = () => selection().length && toClipboard(selection().map(nameOf).join("\n"), "名前");
+
+async function tryRun(fn: () => Promise<unknown>) {
+  try {
+    await fn();
+  } catch (e) {
+    S().toast({ kind: "error", text: errText(e) });
+  }
+}
+
+export const reveal = () => tryRun(() => api.revealPath(current().entry?.path ?? current().tab.path));
+export const openTerminal = () => {
+  const { entry, tab } = current();
+  return tryRun(() => api.openTerminal(entry?.isDir ? entry.path : tab.path));
+};
+
+/** macOS: the system Quick Look. Elsewhere: toggles the preview panel. */
+export function quickLook() {
+  const { entry } = current();
+  if (!entry) return;
+  if (isMac) void tryRun(() => api.quickLook(entry.path));
+  else togglePreview();
+}
+
+export function togglePreview() {
+  const s = S();
+  s.updateSettings({ showPreview: !s.settings.showPreview });
+}
+
+export function toggleSidebar() {
+  const s = S();
+  s.updateSettings({ showSidebar: !s.settings.showSidebar });
+}
+
+export function openInOtherPane() {
+  const { entry, tab } = current();
+  const target = otherPane();
+  if (target === null) return;
+  void S().navigate(target, entry?.isDir ? entry.path : tab.path);
+}
+
+export function openInNewTab() {
+  const { s, entry } = current();
+  if (entry?.isDir) s.newTab(s.activePane, entry.path);
+}
+
+/* ---------- favorites ---------- */
+
+export function addFavorite(path?: string) {
+  const { s, tab, entry } = current();
+  const target = path ?? (entry?.isDir ? entry.path : tab.path);
+  if (s.settings.favorites.some((f) => f.path === target)) {
+    s.toast({ kind: "info", text: "すでにお気に入りにあります" });
+    return;
+  }
+  s.updateSettings((st) => ({ favorites: [...st.favorites, { name: nameOf(target), path: target }] }));
+  s.toast({ kind: "success", text: `お気に入りに追加: ${nameOf(target)}` });
+}
+
+export function removeFavorite(path: string) {
+  S().updateSettings((st) => ({ favorites: st.favorites.filter((f) => f.path !== path) }));
+}
+
+export function renameFavorite(path: string) {
+  const fav = S().settings.favorites.find((f) => f.path === path);
+  if (!fav) return;
+  S().set({
+    dialog: {
+      title: "お気に入りの名前",
+      input: { value: fav.name },
+      confirmLabel: "変更",
+      onConfirm: (name) =>
+        name.trim() && S().updateSettings((st) => ({ favorites: st.favorites.map((f) => (f.path === path ? { ...f, name: name.trim() } : f)) })),
+    },
+  });
+}
+
+export function moveFavorite(from: number, to: number) {
+  S().updateSettings((st) => {
+    const favorites = [...st.favorites];
+    const [it] = favorites.splice(from, 1);
+    favorites.splice(to > from ? to - 1 : to, 0, it);
+    return { favorites };
+  });
+}
+
+/* ---------- network ---------- */
+
+export function connectDialog(prefill = "") {
+  S().set({
+    dialog: {
+      title: "サーバへ接続",
+      message: "NAS やファイルサーバのアドレスを入力してください。ログインが必要なときは OS の画面で入力でき、パスワードは" + (isMac ? "キーチェーン" : "資格情報マネージャー") + "に保存できます。",
+      input: { value: prefill, placeholder: isMac ? "smb://nas.local/share" : "\\\\NAS\\share", hint: "例: smb://192.168.1.10/share 、 \\\\NAS\\share 、 nas.local/share" },
+      checkbox: { label: "サイドバーの「ネットワーク」に保存", checked: true },
+      confirmLabel: "接続",
+      onConfirm: (url, save) => void connectTo(url, save),
+    },
+  });
+}
+
+export async function connectTo(url: string, save = false) {
+  const s = S();
+  const target = url.trim();
+  if (!target) return;
+  if (save && !s.settings.servers.some((x) => x.url === target)) {
+    s.updateSettings((st) => ({ servers: [...st.servers, { name: target.replace(/^\w+:\/\//, "").replace(/\\\\/g, ""), url: target }] }));
+  }
+  const busy = s.toast({ kind: "info", text: `${target} に接続中…`, sticky: true });
+  try {
+    const path = await api.connectServer(target);
+    s.dismissToast(busy);
+    await s.reloadPlaces();
+    if (path) {
+      const root = mountRoot(path);
+      if (root) s.updateSettings((st) => ({ remotes: { ...st.remotes, [root]: target } }));
+      await s.navigate(s.activePane, path);
+    }
+  } catch (e) {
+    s.dismissToast(busy);
+    s.toast({ kind: "error", text: errText(e) });
+  }
+}
+
+export function removeServer(url: string) {
+  S().updateSettings((st) => ({ servers: st.servers.filter((x) => x.url !== url) }));
+}
+
+/** Re-mount the share a tab was showing, then reload it. */
+export async function reconnect(tabId: string) {
+  const s = S();
+  const tab = s.findTab(tabId);
+  if (!tab) return;
+  const root = mountRoot(tab.path);
+  const url = root ? s.settings.remotes[root] ?? (root.startsWith("\\\\") ? root : undefined) : undefined;
+  if (!url) {
+    // Not a known network share (e.g. a USB drive): just try again.
+    await s.refresh(tabId);
+    if (S().findTab(tabId)?.offline) s.toast({ kind: "error", text: "まだ開けません。ドライブやネットワークの接続を確認してください" });
+    return;
+  }
+  const busy = s.toast({ kind: "info", text: `${url} に再接続中…`, sticky: true });
+  try {
+    await api.connectServer(url);
+  } catch (e) {
+    s.toast({ kind: "error", text: errText(e) });
+  } finally {
+    s.dismissToast(busy);
+  }
+  await s.reloadPlaces();
+  await s.refresh(tabId);
+}
+
+export function leaveOffline(tabId: string) {
+  const s = S();
+  const pi = s.paneOf(tabId);
+  const t = s.findTab(tabId);
+  if (pi < 0 || !t) return;
+  s.patchTab(tabId, { pinned: false });
+  void s.navigate(pi, s.home);
+}
+

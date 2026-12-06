@@ -1,0 +1,86 @@
+import { bindingsOf, chordOf, COMMANDS, runCommand } from "./commands";
+import { useStore } from "./store";
+import type { Settings } from "./types";
+
+const S = () => useStore.getState();
+
+/** binding ("g g") → command id, rebuilt whenever the user's keymap changes. */
+let table = new Map<string, string>();
+let prefixes = new Set<string>();
+let builtFor: Settings["keymap"] | null = null;
+
+function rebuild() {
+  const keymap = S().settings.keymap;
+  if (keymap === builtFor) return;
+  builtFor = keymap;
+  table = new Map();
+  prefixes = new Set();
+  for (const c of COMMANDS) {
+    for (const b of bindingsOf(c.id)) {
+      if (!table.has(b)) table.set(b, c.id);
+      const chords = b.split(" ");
+      for (let i = 1; i < chords.length; i++) prefixes.add(chords.slice(0, i).join(" "));
+    }
+  }
+}
+
+/** Command id currently bound to a binding (used by the settings screen to show conflicts). */
+export function commandFor(binding: string): string | undefined {
+  rebuild();
+  return table.get(binding);
+}
+
+let pending: string[] = [];
+let pendingTimer: number | undefined;
+function setPending(chords: string[]) {
+  pending = chords;
+  clearTimeout(pendingTimer);
+  S().set({ pendingKeys: chords.join(" ") });
+  if (chords.length) pendingTimer = window.setTimeout(() => setPending([]), 1200);
+}
+
+export function onKeyDown(e: KeyboardEvent) {
+  const s = S();
+  if (!s.ready || e.isComposing) return;
+  // Dialogs and text fields handle their own keys.
+  if (s.paletteOpen || s.settingsOpen || s.dialog) return;
+  if ((e.target as HTMLElement).closest("input, textarea, select")) return;
+  if (s.menu) s.set({ menu: null });
+
+  const chord = chordOf(e);
+  if (!chord) return;
+  rebuild();
+
+  const tryRun = (seq: string[]): boolean => {
+    const key = seq.join(" ");
+    const id = table.get(key);
+    if (id) {
+      setPending([]);
+      runCommand(id);
+      return true;
+    }
+    if (prefixes.has(key)) {
+      setPending(seq);
+      return true;
+    }
+    return false;
+  };
+
+  let handled = tryRun([...pending, chord]);
+  if (!handled && pending.length) {
+    // The sequence went nowhere: start over with this key on its own.
+    setPending([]);
+    handled = tryRun([chord]);
+  }
+  if (handled) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}
+
+/** Menu bar items (macOS) run the same commands as their shortcuts. */
+export function onMenu(id: string) {
+  const s = S();
+  if (s.settingsOpen && id !== "settings") s.set({ settingsOpen: null });
+  runCommand(id);
+}

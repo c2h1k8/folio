@@ -1,0 +1,121 @@
+export interface Entry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  isSymlink: boolean;
+  hidden: boolean;
+  size: number;
+  modified: number;
+  ext: string;
+}
+
+export interface Crumb {
+  name: string;
+  path: string;
+}
+
+export interface Listing {
+  path: string;
+  parent: string | null;
+  crumbs: Crumb[];
+  entries: Entry[];
+}
+
+export interface Place {
+  name: string;
+  path: string;
+  kind: string;
+}
+
+export type SortKey = "name" | "ext" | "size" | "modified";
+
+export interface Tab {
+  id: string;
+  path: string;
+  listing: Listing | null;
+  loading: boolean;
+  error: string | null;
+  history: string[];
+  histIndex: number;
+  cursor: number;
+  /** Anchor for shift-click range selection. */
+  anchor: number;
+  marked: string[];
+  filter: string;
+  sort: { key: SortKey; asc: boolean };
+  renaming: string | null;
+  editingPath: boolean;
+  /** True when the OS refused a watcher (e.g. some network shares): refresh by polling. */
+  polled: boolean;
+  pinned: boolean;
+  /** The folder could not be read (e.g. the NAS went offline). The last listing stays visible. */
+  offline: boolean;
+  /** Name under the cursor to restore once the listing loads (session restore). */
+  restoreName?: string;
+}
+
+export interface Pane {
+  id: string;
+  tabs: Tab[];
+  active: number;
+}
+
+export type Layout = "single" | "cols" | "rows" | "quad";
+
+export interface Toast {
+  id: number;
+  text: string;
+  kind: "info" | "error" | "success";
+  sticky?: boolean;
+  action?: { label: string; run: () => void };
+}
+
+export interface Favorite {
+  name: string;
+  path: string;
+}
+
+export interface Server {
+  name: string;
+  url: string;
+}
+
+export interface Settings {
+  startup: "restore" | "home";
+  showHidden: boolean;
+  foldersFirst: boolean;
+  confirmTrash: boolean;
+  pinnedOpensNewTab: boolean;
+  autoUpdate: boolean;
+  theme: "dark" | "light" | "system";
+  accent: string;
+  fontSize: number;
+  density: "compact" | "normal" | "comfy";
+  dateFormat: "absolute" | "relative";
+  showSidebar: boolean;
+  showPreview: boolean;
+  /** Command id → key bindings that replace the defaults. */
+  keymap: Record<string, string[]>;
+  favorites: Favorite[];
+  servers: Server[];
+  /** Mount point / share → server URL, learnt when folders are opened; used to reconnect. */
+  remotes: Record<string, string>;
+}
+
+export interface Dialog {
+  title: string;
+  message?: string;
+  input?: { value: string; placeholder?: string; hint?: string };
+  checkbox?: { label: string; checked: boolean };
+  confirmLabel: string;
+  danger?: boolean;
+  onConfirm: (value: string, checked: boolean) => void;
+}
+
+export interface MenuItemDef {
+  label: string;
+  keys?: string;
+  danger?: boolean;
+  disabled?: boolean;
+  run: () => void;
+}

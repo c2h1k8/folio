@@ -1,0 +1,480 @@
+import { create } from "zustand";
+import { api, errText } from "./api";
+import { applyAppearance, DEFAULT_SETTINGS } from "./settings";
+import type { Dialog, Layout, MenuItemDef, Pane, Place, Server, Settings, SortKey, Tab, Toast } from "./types";
+import { visibleEntries } from "./view";
+
+const PANE_COUNT = 4;
+
+export const paneCount = (l: Layout) => (l === "single" ? 1 : l === "quad" ? 4 : 2);
+
+const uid = () => crypto.randomUUID();
+
+interface SavedTab {
+  path: string;
+  history?: string[];
+  histIndex?: number;
+  sort?: { key: SortKey; asc: boolean };
+  pinned?: boolean;
+  cursorName?: string;
+}
+interface SavedSession {
+  layout: Layout;
+  activePane: number;
+  panes: { active: number; tabs: SavedTab[] }[];
+}
+
+function makeTab(path: string, saved?: Partial<SavedTab>): Tab {
+  const history = saved?.history?.length ? saved.history : [path];
+  return {
+    id: uid(),
+    path,
+    listing: null,
+    loading: true,
+    error: null,
+    history,
+    histIndex: Math.min(saved?.histIndex ?? history.length - 1, history.length - 1),
+    cursor: 0,
+    anchor: 0,
+    marked: [],
+    filter: "",
+    sort: saved?.sort ?? { key: "name", asc: true },
+    renaming: null,
+    editingPath: false,
+    polled: false,
+    pinned: saved?.pinned ?? false,
+    offline: false,
+    restoreName: saved?.cursorName,
+  };
+}
+
+interface NavOpts {
+  /** Add to back/forward history (false for back/forward themselves). */
+  history?: boolean;
+  /** Put the cursor on this entry after loading, e.g. the folder we came up from. */
+  focus?: string;
+  /** Same folder reloaded: keep cursor, filter and marks. */
+  keep?: boolean;
+  /** First load of a tab (session restore or a new tab). */
+  initial?: boolean;
+}
+
+interface State {
+  ready: boolean;
+  home: string;
+  places: Place[];
+  discovered: Server[];
+  panes: Pane[];
+  layout: Layout;
+  activePane: number;
+  settings: Settings;
+  clipboard: { mode: "copy" | "cut"; paths: string[] } | null;
+  closedTabs: string[];
+  toasts: Toast[];
+  paletteOpen: boolean;
+  settingsOpen: string | null;
+  pendingKeys: string;
+  filterFocus: string | null;
+  menu: { x: number; y: number; items: (MenuItemDef | null)[] } | null;
+  dialog: Dialog | null;
+
+  init(): Promise<void>;
+  tab(paneIdx?: number): Tab;
+  findTab(id: string): Tab | undefined;
+  paneOf(id: string): number;
+  patchTab(id: string, patch: Partial<Tab> | ((t: Tab) => Partial<Tab>)): void;
+  navigate(paneIdx: number, path: string, opts?: NavOpts): Promise<void>;
+  refresh(tabId: string): Promise<void>;
+  setActivePane(i: number): void;
+  setLayout(l: Layout): void;
+  newTab(paneIdx?: number, path?: string): void;
+  closeTab(paneIdx: number, tabIdx: number): void;
+  closeOtherTabs(paneIdx: number, tabIdx: number): void;
+  activateTab(paneIdx: number, tabIdx: number): void;
+  moveTab(fromPane: number, fromIdx: number, toPane: number, toIdx: number): void;
+  togglePin(paneIdx: number, tabIdx: number): void;
+  reopenTab(): void;
+  updateSettings(patch: Partial<Settings> | ((s: Settings) => Partial<Settings>)): void;
+  reloadPlaces(): Promise<void>;
+  toast(t: Omit<Toast, "id">): number;
+  dismissToast(id: number): void;
+  set(p: Partial<State>): void;
+}
+
+let toastSeq = 0;
+const pinnedCount = (p: Pane) => p.tabs.filter((t) => t.pinned).length;
+
+export const useStore = create<State>((set, get) => ({
+  ready: false,
+  home: "/",
+  places: [],
+  discovered: [],
+  panes: [],
+  layout: "cols",
+  activePane: 0,
+  settings: DEFAULT_SETTINGS,
+  clipboard: null,
+  closedTabs: [],
+  toasts: [],
+  paletteOpen: false,
+  settingsOpen: null,
+  pendingKeys: "",
+  filterFocus: null,
+  menu: null,
+  dialog: null,
+
+  set: (p) => set(p),
+
+  async init() {
+    const [home, places, rawSettings, rawSession] = await Promise.all([
+      api.homeDir(),
+      api.places(),
+      api.loadJson("settings").catch(() => null),
+      api.loadJson("session").catch(() => null),
+    ]);
+    const settings: Settings = { ...DEFAULT_SETTINGS, ...parse(rawSettings) };
+    const saved = settings.startup === "restore" ? (parse(rawSession) as SavedSession | null) : null;
+    applyAppearance(settings);
+
+    const panes: Pane[] = Array.from({ length: PANE_COUNT }, (_, i) => {
+      const sp = saved?.panes?.[i];
+      const tabs = sp?.tabs?.length ? sp.tabs.map((t) => makeTab(t.path, t)) : [makeTab(home)];
+      return { id: uid(), tabs, active: Math.max(0, Math.min(sp?.active ?? 0, tabs.length - 1)) };
+    });
+    set({
+      home,
+      places,
+      settings,
+      panes,
+      layout: saved?.layout ?? "cols",
+      activePane: Math.min(saved?.activePane ?? 0, PANE_COUNT - 1),
+      ready: true,
+    });
+    for (const pane of panes) for (const tab of pane.tabs) void loadInto(tab.id, tab.path, { initial: true });
+    void api.discoverServers().then((d) => set({ discovered: d.map((s) => ({ name: s.name, url: s.url })) }));
+  },
+
+  tab(paneIdx) {
+    const s = get();
+    const pane = s.panes[paneIdx ?? s.activePane];
+    return pane.tabs[pane.active];
+  },
+
+  findTab(id) {
+    for (const p of get().panes) for (const t of p.tabs) if (t.id === id) return t;
+  },
+
+  paneOf(id) {
+    return get().panes.findIndex((p) => p.tabs.some((t) => t.id === id));
+  },
+
+  patchTab(id, patch) {
+    set((s) => ({
+      panes: s.panes.map((p) =>
+        p.tabs.some((t) => t.id === id)
+          ? { ...p, tabs: p.tabs.map((t) => (t.id === id ? { ...t, ...(typeof patch === "function" ? patch(t) : patch) } : t)) }
+          : p,
+      ),
+    }));
+  },
+
+  async navigate(paneIdx, path, opts = {}) {
+    const s = get();
+    const tab = s.tab(paneIdx);
+    // A pinned tab stays where it is: going elsewhere opens a new tab (like Tablacus' tab lock).
+    if (tab.pinned && s.settings.pinnedOpensNewTab && opts.history !== false && !opts.keep && path !== tab.path) {
+      s.newTab(paneIdx, path);
+      return;
+    }
+    await loadInto(tab.id, path, opts);
+  },
+
+  async refresh(tabId) {
+    const t = get().findTab(tabId);
+    if (t) await loadInto(tabId, t.path, { history: false, keep: true });
+  },
+
+  setActivePane(i) {
+    if (i < paneCount(get().layout) && i !== get().activePane) set({ activePane: i });
+  },
+
+  setLayout(layout) {
+    set((s) => ({ layout, activePane: Math.min(s.activePane, paneCount(layout) - 1) }));
+  },
+
+  newTab(paneIdx, path) {
+    const s = get();
+    const pi = paneIdx ?? s.activePane;
+    const t = makeTab(path ?? s.tab(pi).path);
+    set({
+      activePane: pi,
+      panes: s.panes.map((p, i) => {
+        if (i !== pi) return p;
+        const at = Math.max(p.active + 1, pinnedCount(p));
+        const tabs = [...p.tabs];
+        tabs.splice(at, 0, t);
+        return { ...p, tabs, active: at };
+      }),
+    });
+    void loadInto(t.id, t.path, { initial: true });
+  },
+
+  closeTab(paneIdx, tabIdx) {
+    const s = get();
+    const pane = s.panes[paneIdx];
+    const closing = pane.tabs[tabIdx];
+    if (!closing) return;
+    if (closing.pinned) {
+      s.toast({ kind: "info", text: "ピン留めしたタブは閉じられません。先にピン留めを外してください" });
+      return;
+    }
+    void api.unwatchDir(closing.id);
+    if (pane.tabs.length === 1) {
+      void s.navigate(paneIdx, s.home);
+      return;
+    }
+    const tabs = pane.tabs.filter((_, i) => i !== tabIdx);
+    const active =
+      tabIdx < pane.active ? pane.active - 1 : tabIdx === pane.active ? Math.min(tabIdx, tabs.length - 1) : pane.active;
+    set({
+      closedTabs: [...s.closedTabs.slice(-29), closing.path],
+      panes: s.panes.map((p, i) => (i === paneIdx ? { ...p, tabs, active } : p)),
+    });
+  },
+
+  closeOtherTabs(paneIdx, tabIdx) {
+    const s = get();
+    const pane = s.panes[paneIdx];
+    const keep = pane.tabs.filter((t, i) => i === tabIdx || t.pinned);
+    pane.tabs.filter((t) => !keep.includes(t)).forEach((t) => void api.unwatchDir(t.id));
+    set({
+      panes: s.panes.map((p, i) => (i === paneIdx ? { ...p, tabs: keep, active: keep.indexOf(pane.tabs[tabIdx]) } : p)),
+    });
+  },
+
+  activateTab(paneIdx, tabIdx) {
+    set((s) => ({ activePane: paneIdx, panes: s.panes.map((p, i) => (i === paneIdx ? { ...p, active: tabIdx } : p)) }));
+  },
+
+  moveTab(fromPane, fromIdx, toPane, toIdx) {
+    const s = get();
+    const tab = s.panes[fromPane].tabs[fromIdx];
+    if (!tab) return;
+    if (fromPane !== toPane && s.panes[fromPane].tabs.length === 1) return; // keep at least one tab
+    const srcActiveId = s.panes[fromPane].tabs[s.panes[fromPane].active].id;
+    const panes = s.panes.map((p) => ({ ...p, tabs: [...p.tabs] }));
+    panes[fromPane].tabs.splice(fromIdx, 1);
+    let idx = toIdx;
+    if (fromPane === toPane && fromIdx < toIdx) idx--;
+    // Pinned tabs stay in front of the others.
+    const pins = pinnedCount(panes[toPane]);
+    idx = tab.pinned ? Math.min(idx, pins) : Math.max(idx, pins);
+    idx = Math.max(0, Math.min(idx, panes[toPane].tabs.length));
+    panes[toPane].tabs.splice(idx, 0, tab);
+    if (fromPane !== toPane) {
+      const keep = panes[fromPane].tabs.findIndex((t) => t.id === srcActiveId);
+      panes[fromPane].active = keep >= 0 ? keep : Math.min(fromIdx, panes[fromPane].tabs.length - 1);
+    }
+    panes[toPane].active = idx;
+    set({ panes, activePane: toPane });
+  },
+
+  togglePin(paneIdx, tabIdx) {
+    const s = get();
+    const pane = s.panes[paneIdx];
+    const tab = { ...pane.tabs[tabIdx], pinned: !pane.tabs[tabIdx].pinned };
+    const rest = pane.tabs.filter((_, i) => i !== tabIdx);
+    const at = rest.filter((t) => t.pinned).length; // end of the pinned group
+    rest.splice(at, 0, tab);
+    set({ panes: s.panes.map((p, i) => (i === paneIdx ? { ...p, tabs: rest, active: at } : p)) });
+  },
+
+  reopenTab() {
+    const s = get();
+    const path = s.closedTabs.at(-1);
+    if (!path) return;
+    set({ closedTabs: s.closedTabs.slice(0, -1) });
+    s.newTab(s.activePane, path);
+  },
+
+  updateSettings(patch) {
+    const s = get();
+    const settings = { ...s.settings, ...(typeof patch === "function" ? patch(s.settings) : patch) };
+    set({ settings });
+    applyAppearance(settings);
+    save("settings", settings, 200);
+  },
+
+  async reloadPlaces() {
+    set({ places: await api.places() });
+  },
+
+  toast(t) {
+    const id = ++toastSeq;
+    set((s) => ({ toasts: [...s.toasts.slice(-4), { ...t, id }] }));
+    if (!t.sticky) setTimeout(() => get().dismissToast(id), t.kind === "error" ? 6000 : 3200);
+    return id;
+  },
+
+  dismissToast(id) {
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+  },
+}));
+
+function parse(raw: string | null) {
+  try {
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+/* ---------- loading folders ---------- */
+
+const inflight = new Set<string>();
+
+/** The share a network path lives on: /Volumes/<name> on macOS, \\host\share on Windows. */
+export function mountRoot(path: string): string | null {
+  const mac = path.match(/^\/Volumes\/[^/]+/);
+  if (mac) return mac[0];
+  const unc = path.match(/^\\\\[^\\]+\\[^\\]+/);
+  return unc ? unc[0] : null;
+}
+
+const asked = new Set<string>();
+/** Remember which server a mounted share comes from, so it can be reconnected later. */
+async function learnRemote(path: string) {
+  const root = mountRoot(path);
+  if (!root || asked.has(root)) return;
+  asked.add(root);
+  const url = await api.mountSource(path).catch(() => null);
+  const st = useStore.getState();
+  if (url && st.settings.remotes[root] !== url) st.updateSettings((s) => ({ remotes: { ...s.remotes, [root]: url } }));
+}
+
+async function loadInto(tabId: string, path: string, opts: NavOpts) {
+  const { patchTab, findTab, toast } = useStore.getState();
+  const before = findTab(tabId);
+  if (!before) return;
+  if (opts.keep && inflight.has(tabId)) return; // a slow (network) reload is still running
+  inflight.add(tabId);
+  if (!opts.keep) patchTab(tabId, { loading: true });
+  try {
+    const listing = await api.listDir(path);
+    const st = useStore.getState();
+    const wasOffline = findTab(tabId)?.offline ?? false;
+    patchTab(tabId, (t) => {
+      const pushHistory = !opts.initial && !opts.keep && opts.history !== false && listing.path !== t.path;
+      const history = pushHistory ? [...t.history.slice(0, t.histIndex + 1), listing.path].slice(-100) : t.history;
+      const next: Tab = {
+        ...t,
+        path: listing.path,
+        listing,
+        loading: false,
+        error: null,
+        offline: false,
+        history,
+        histIndex: pushHistory ? history.length - 1 : t.histIndex,
+      };
+      if (opts.keep && t.listing) {
+        // Same folder reloaded: keep the cursor on the same item and drop marks that vanished.
+        const prevName = visibleEntries(t, st.settings)[t.cursor]?.name;
+        const names = new Set(listing.entries.map((e) => e.path));
+        next.marked = t.marked.filter((p) => names.has(p));
+        const vis = visibleEntries(next, st.settings);
+        const idx = vis.findIndex((e) => e.name === prevName);
+        next.cursor = idx >= 0 ? idx : Math.min(t.cursor, Math.max(vis.length - 1, 0));
+      } else {
+        next.filter = "";
+        next.marked = [];
+        next.renaming = null;
+        const vis = visibleEntries(next, st.settings);
+        const want = opts.focus ?? t.restoreName;
+        next.cursor = Math.max(0, want ? vis.findIndex((e) => e.name === want) : 0);
+        next.anchor = next.cursor;
+        next.restoreName = undefined;
+      }
+      return next;
+    });
+    if (wasOffline) toast({ kind: "success", text: `再接続しました: ${listing.path}` });
+    // (Re)start watching: needed for a new folder and after a connection came back.
+    if (!opts.keep || wasOffline) {
+      const watched = await api.watchDir(tabId, listing.path);
+      patchTab(tabId, { polled: !watched });
+    }
+    void learnRemote(listing.path);
+  } catch (e) {
+    const t = findTab(tabId);
+    if (opts.keep || opts.initial) {
+      // The folder this tab shows can't be read right now (NAS offline, drive unplugged…).
+      // Keep the tab on it with the last listing; it recovers on reload / reconnect.
+      if (t && !t.offline && !opts.initial) toast({ kind: "error", text: `接続が切れました: ${t.path}` });
+      patchTab(tabId, { loading: false, offline: true, error: errText(e) });
+      void api.unwatchDir(tabId);
+    } else {
+      // Going to a new folder failed: stay where we are.
+      patchTab(tabId, { loading: false });
+      toast({ kind: "error", text: errText(e) });
+    }
+  } finally {
+    inflight.delete(tabId);
+  }
+}
+
+/* ---------- persistence (files in the app config folder) ---------- */
+
+const timers: Record<string, number> = {};
+const pending: Record<string, unknown> = {};
+function save(name: string, data: unknown, delay: number) {
+  pending[name] = data;
+  clearTimeout(timers[name]);
+  timers[name] = window.setTimeout(() => void flush(name), delay);
+}
+async function flush(name: string) {
+  if (!(name in pending)) return;
+  const data = pending[name];
+  delete pending[name];
+  await api.saveJson(name, JSON.stringify(data)).catch((e) => console.warn("save failed", name, e));
+}
+/** Write anything not yet saved; called when the window closes. */
+export async function flushAll() {
+  saveSession();
+  await Promise.all(Object.keys(pending).map(flush));
+}
+
+function sessionOf(s: State): SavedSession {
+  return {
+    layout: s.layout,
+    activePane: s.activePane,
+    panes: s.panes.map((p) => ({
+      active: p.active,
+      tabs: p.tabs.map((t) => ({
+        path: t.path,
+        history: t.history.slice(-50),
+        histIndex: Math.max(0, t.histIndex - Math.max(0, t.history.length - 50)),
+        sort: t.sort,
+        pinned: t.pinned,
+        cursorName: t.listing ? visibleEntries(t, s.settings)[t.cursor]?.name : t.restoreName,
+      })),
+    })),
+  };
+}
+
+function saveSession() {
+  const s = useStore.getState();
+  if (s.ready) pending.session = sessionOf(s);
+}
+
+let lastSession = "";
+useStore.subscribe((s, prev) => {
+  if (!s.ready || (s.panes === prev.panes && s.layout === prev.layout && s.activePane === prev.activePane)) return;
+  clearTimeout(timers.sessionCheck);
+  timers.sessionCheck = window.setTimeout(() => {
+    const session = sessionOf(useStore.getState());
+    const json = JSON.stringify(session);
+    if (json !== lastSession) {
+      lastSession = json;
+      save("session", session, 0);
+    }
+  }, 300);
+});

@@ -1,0 +1,483 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as A from "../actions";
+import { api } from "../api";
+import { COMMANDS, bindingsOf, formatBinding } from "../commands";
+import { isMac } from "../platform";
+import { mountRoot, useStore } from "../store";
+import type { Layout, MenuItemDef } from "../types";
+import { DRAG_MIME } from "./FileList";
+import { LayoutIcon } from "./Icon";
+
+const LAYOUTS: { id: Layout; label: string }[] = [
+  { id: "single", label: "1画面" },
+  { id: "cols", label: "左右2分割" },
+  { id: "rows", label: "上下2分割" },
+  { id: "quad", label: "4分割" },
+];
+
+const keyOf = (id: string) => {
+  const b = bindingsOf(id)[0];
+  return b ? formatBinding(b) : "";
+};
+
+export function TitleBar() {
+  const layout = useStore((s) => s.layout);
+  const showPreview = useStore((s) => s.settings.showPreview);
+  return (
+    <header className={`titlebar${isMac ? " mac" : ""}`} data-tauri-drag-region>
+      <div className="brand" data-tauri-drag-region>
+        <span className="brand-mark">F</span>
+        <span className="brand-name" data-tauri-drag-region>Folio</span>
+        {import.meta.env.DEV && <span className="dev-badge" title="開発版（インストール版とは設定・状態が別です）">DEV</span>}
+      </div>
+      <div className="titlebar-mid" data-tauri-drag-region>
+        <button className="palette-btn" onClick={() => useStore.getState().set({ paletteOpen: true })}>
+          <span>コマンドを検索…</span>
+          <kbd>{keyOf("palette")}</kbd>
+        </button>
+      </div>
+      <div className="layouts">
+        {LAYOUTS.map((l) => (
+          <button key={l.id} className={layout === l.id ? "on" : ""} title={l.label} onClick={() => useStore.getState().setLayout(l.id)}>
+            <LayoutIcon layout={l.id} />
+          </button>
+        ))}
+      </div>
+      <button className={`icon-btn${showPreview ? " on" : ""}`} title={`プレビュー (${keyOf("preview")})`} onClick={A.togglePreview}>
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden>
+          <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
+          <rect x="9.5" y="2.5" width="5" height="11" fill="currentColor" opacity=".35" />
+        </svg>
+      </button>
+      <button className="icon-btn" title={`設定 (${keyOf("settings")})`} onClick={() => useStore.getState().set({ settingsOpen: "general" })}>
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden>
+          <path d="M8 5.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z" fill="none" stroke="currentColor" strokeWidth="1.2" />
+          <path d="M6.9 1.5h2.2l.4 1.8 1.2.7 1.8-.6 1.1 1.9-1.4 1.2v1.4l1.4 1.2-1.1 1.9-1.8-.6-1.2.7-.4 1.8H6.9l-.4-1.8-1.2-.7-1.8.6-1.1-1.9 1.4-1.2V7.3L2.4 6.1l1.1-1.9 1.8.6 1.2-.7z" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" />
+        </svg>
+      </button>
+    </header>
+  );
+}
+
+function SideItem(props: {
+  label: string;
+  title: string;
+  dot: string;
+  on?: boolean;
+  dim?: boolean;
+  badge?: string;
+  onClick: () => void;
+  onMenu?: (e: React.MouseEvent) => void;
+  drag?: { onDragStart: (e: React.DragEvent) => void; onDragOver: (e: React.DragEvent) => void; onDrop: (e: React.DragEvent) => void; over: boolean };
+}) {
+  return (
+    <button
+      className={`side-item${props.on ? " on" : ""}${props.dim ? " dim" : ""}${props.drag?.over ? " drop" : ""}`}
+      title={props.title}
+      onClick={props.onClick}
+      onContextMenu={(e) => {
+        if (!props.onMenu) return;
+        e.preventDefault();
+        props.onMenu(e);
+      }}
+      draggable={!!props.drag}
+      onDragStart={props.drag?.onDragStart}
+      onDragOver={props.drag?.onDragOver}
+      onDrop={props.drag?.onDrop}
+    >
+      <span className={`side-dot k-${props.dot}`} />
+      <span className="side-label">{props.label}</span>
+      {props.badge && <span className="side-badge">{props.badge}</span>}
+    </button>
+  );
+}
+
+const FAV_MIME = "application/x-folio-fav";
+
+export function Sidebar() {
+  const places = useStore((s) => s.places);
+  const settings = useStore((s) => s.settings);
+  const discovered = useStore((s) => s.discovered);
+  const activePath = useStore((s) => (s.ready ? s.tab().path : ""));
+  const [over, setOver] = useState<number | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const st = useStore.getState;
+  const go = (path: string) => void st().navigate(st().activePane, path);
+  const menu = (e: React.MouseEvent, items: (MenuItemDef | null)[]) => st().set({ menu: { x: e.clientX, y: e.clientY, items } });
+
+  const favs = settings.favorites;
+  const onFavDrop = (e: React.DragEvent, at: number) => {
+    setOver(null);
+    const fav = e.dataTransfer.getData(FAV_MIME);
+    const files = e.dataTransfer.getData(DRAG_MIME);
+    e.preventDefault();
+    e.stopPropagation();
+    if (fav) A.moveFavorite(Number(fav), at);
+    else if (files) (JSON.parse(files) as string[]).forEach((p) => A.addFavorite(p));
+  };
+  const allowFav = (e: React.DragEvent, at: number) => {
+    if (!e.dataTransfer.types.includes(FAV_MIME) && !e.dataTransfer.types.includes(DRAG_MIME)) return;
+    e.preventDefault();
+    setOver(at);
+  };
+
+  const rescan = async () => {
+    setScanning(true);
+    const found = await api.discoverServers().catch(() => []);
+    st().set({ discovered: found.map((s) => ({ name: s.name, url: s.url })) });
+    setScanning(false);
+  };
+
+  const saved = new Set(settings.servers.map((s) => s.url));
+  const others = discovered.filter((d) => !saved.has(d.url));
+  const remoteRoots = new Set(Object.keys(settings.remotes));
+
+  return (
+    <nav className="sidebar" onDragLeave={() => setOver(null)}>
+      <div className="side-group" onDragOver={(e) => allowFav(e, favs.length)} onDrop={(e) => onFavDrop(e, favs.length)}>
+        <div className="side-title">お気に入り</div>
+        {favs.map((f, i) => (
+          <SideItem
+            key={f.path}
+            label={f.name}
+            title={f.path}
+            dot="fav"
+            on={activePath === f.path}
+            onClick={() => go(f.path)}
+            onMenu={(e) =>
+              menu(e, [
+                { label: "開く", run: () => go(f.path) },
+                { label: "新しいタブで開く", run: () => st().newTab(st().activePane, f.path) },
+                null,
+                { label: "名前を変更", run: () => A.renameFavorite(f.path) },
+                { label: "お気に入りから削除", danger: true, run: () => A.removeFavorite(f.path) },
+              ])
+            }
+            drag={{
+              over: over === i,
+              onDragStart: (e) => e.dataTransfer.setData(FAV_MIME, String(i)),
+              onDragOver: (e) => { e.stopPropagation(); allowFav(e, i); },
+              onDrop: (e) => onFavDrop(e, i),
+            }}
+          />
+        ))}
+        {favs.length === 0 && (
+          <div className={`side-hint${over !== null ? " drop" : ""}`}>
+            フォルダをここへドラッグ、または <kbd>{keyOf("favorite")}</kbd> で追加
+          </div>
+        )}
+      </div>
+
+      <div className="side-group">
+        <div className="side-title">よく使う項目</div>
+        {places.filter((p) => p.kind !== "volume").map((p) => (
+          <SideItem key={p.path} label={p.name} title={p.path} dot={p.kind} on={activePath === p.path} onClick={() => go(p.path)} />
+        ))}
+      </div>
+
+      <div className="side-group">
+        <div className="side-title">場所</div>
+        {places.filter((p) => p.kind === "volume").map((p) => (
+          <SideItem
+            key={p.path}
+            label={p.name}
+            title={p.path}
+            dot="volume"
+            badge={remoteRoots.has(mountRoot(p.path) ?? "") ? "NET" : undefined}
+            on={activePath === p.path}
+            onClick={() => go(p.path)}
+          />
+        ))}
+      </div>
+
+      <div className="side-group">
+        <div className="side-title">
+          ネットワーク
+          <button className={`side-title-btn${scanning ? " spinning" : ""}`} title="LAN 内の NAS / サーバを探す" onClick={() => void rescan()}>↻</button>
+        </div>
+        {settings.servers.map((s) => (
+          <SideItem
+            key={s.url}
+            label={s.name}
+            title={s.url}
+            dot="server"
+            onClick={() => void A.connectTo(s.url)}
+            onMenu={(e) =>
+              menu(e, [
+                { label: "接続して開く", run: () => void A.connectTo(s.url) },
+                { label: "アドレスを編集して接続…", run: () => A.connectDialog(s.url) },
+                null,
+                { label: "ネットワークから削除", danger: true, run: () => A.removeServer(s.url) },
+              ])
+            }
+          />
+        ))}
+        {others.map((s) => (
+          <SideItem key={s.url} label={s.name} title={`${s.url}（自動検出）`} dot="server" dim onClick={() => void A.connectTo(s.url)} onMenu={(e) => menu(e, [{ label: "接続して開く", run: () => void A.connectTo(s.url) }, { label: "ネットワークに保存", run: () => st().updateSettings((x) => ({ servers: [...x.servers, s] })) }])} />
+        ))}
+        <button className="side-item add" onClick={() => A.connectDialog()}>
+          <span className="side-plus">+</span>
+          <span className="side-label">サーバへ接続…</span>
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+export function StatusBar() {
+  const pending = useStore((s) => s.pendingKeys);
+  const clipboard = useStore((s) => s.clipboard);
+  const showHidden = useStore((s) => s.settings.showHidden);
+  useStore((s) => s.settings.keymap); // re-render hints when shortcuts change
+  const hint = (id: string, label: string) => {
+    const k = keyOf(id);
+    return k ? <span key={id}><kbd>{k}</kbd> {label}</span> : null;
+  };
+  return (
+    <footer className="statusbar">
+      <span className={`mode${pending ? " pending" : ""}`}>{pending ? formatBinding(pending) : "NORMAL"}</span>
+      {clipboard && (
+        <span className="clip">
+          {clipboard.mode === "copy" ? "コピー" : "切り取り"}: {clipboard.paths.length} 項目 — <kbd>{keyOf("paste")}</kbd> で貼り付け
+        </span>
+      )}
+      {showHidden && <span className="clip">隠しファイル表示中</span>}
+      <span className="hints">
+        {hint("down", "移動")}
+        {hint("open", "開く")}
+        {hint("mark", "マーク")}
+        {hint("filter", "絞り込み")}
+        {hint("nextpane", "ペイン")}
+        {hint("palette", "コマンド")}
+        {hint("shortcuts", "キー一覧")}
+      </span>
+    </footer>
+  );
+}
+
+export function Toasts() {
+  const toasts = useStore((s) => s.toasts);
+  return (
+    <div className="toasts">
+      {toasts.map((t) => (
+        <div key={t.id} className={`toast ${t.kind}`}>
+          <span>{t.text}</span>
+          {t.action && (
+            <button className="toast-action" onClick={() => { t.action!.run(); useStore.getState().dismissToast(t.id); }}>
+              {t.action.label}
+            </button>
+          )}
+          {t.sticky && !t.action && <span className="spin" />}
+          {t.sticky && t.action && (
+            <button className="toast-x" onClick={() => useStore.getState().dismissToast(t.id)} aria-label="閉じる">×</button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Subsequence match; lower score is better. */
+function fuzzy(q: string, text: string): number | null {
+  const t = text.toLowerCase();
+  let pos = 0;
+  let score = 0;
+  for (const ch of q.toLowerCase()) {
+    if (ch === " ") continue;
+    const found = t.indexOf(ch, pos);
+    if (found < 0) return null;
+    score += found - pos;
+    pos = found + 1;
+  }
+  return score;
+}
+
+const looksLikePath = (q: string) => /^(~|\/|[a-zA-Z]:[\\/]|\\\\|file:\/\/|smb:\/\/|afp:\/\/|nfs:\/\/)/i.test(q);
+
+interface PaletteItem {
+  id: string;
+  title: string;
+  sub?: string;
+  keys?: string;
+  run: () => void;
+}
+
+export function Palette() {
+  const open = useStore((s) => s.paletteOpen);
+  const [q, setQ] = useState("");
+  const [sel, setSel] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const items = useMemo<PaletteItem[]>(() => {
+    if (!open) return [];
+    const s = useStore.getState();
+    const all: PaletteItem[] = [
+      ...COMMANDS.map((c) => ({ id: c.id, title: c.title, sub: c.category, keys: keyOf(c.id), run: c.run })),
+      ...s.settings.favorites.map((f) => ({ id: `fav:${f.path}`, title: `お気に入り: ${f.name}`, sub: f.path, run: () => void s.navigate(s.activePane, f.path) })),
+      ...s.places.map((p) => ({ id: `place:${p.path}`, title: `移動: ${p.name}`, sub: p.path, run: () => void s.navigate(s.activePane, p.path) })),
+      ...s.settings.servers.map((v) => ({ id: `srv:${v.url}`, title: `接続: ${v.name}`, sub: v.url, run: () => void A.connectTo(v.url) })),
+    ];
+    const scored = q
+      ? all
+          .map((c) => ({ c, score: fuzzy(q, `${c.title} ${c.sub ?? ""} ${c.id}`) }))
+          .filter((x) => x.score !== null)
+          .sort((a, b) => a.score! - b.score!)
+          .map((x) => x.c)
+      : all;
+    if (looksLikePath(q.trim())) {
+      return [{ id: "goto-input", title: `移動: ${q.trim()}`, keys: "Enter", run: () => void A.goToPath(q) }, ...scored];
+    }
+    return scored;
+  }, [open, q]);
+
+  useEffect(() => {
+    if (open) { setQ(""); setSel(0); }
+  }, [open]);
+  useEffect(() => setSel(0), [q]);
+  useEffect(() => {
+    listRef.current?.children[sel]?.scrollIntoView({ block: "nearest" });
+  }, [sel]);
+
+  if (!open) return null;
+  const close = () => useStore.getState().set({ paletteOpen: false });
+  const run = (i: number) => {
+    const item = items[i];
+    close();
+    item?.run();
+  };
+
+  return (
+    <div className="overlay" onMouseDown={close}>
+      <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
+        <input
+          autoFocus
+          className="palette-input"
+          placeholder="コマンド、お気に入り、パス（~/ や C:\ 、smb:// から）を入力"
+          value={q}
+          spellCheck={false}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            const down = e.key === "ArrowDown" || (e.ctrlKey && e.key === "n");
+            const up = e.key === "ArrowUp" || (e.ctrlKey && e.key === "p");
+            if (down) { e.preventDefault(); setSel((s) => Math.min(s + 1, items.length - 1)); }
+            else if (up) { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
+            else if (e.key === "Enter") run(sel);
+            else if (e.key === "Escape") close();
+          }}
+        />
+        <div className="palette-list" ref={listRef}>
+          {items.map((c, i) => (
+            <div key={c.id} className={`palette-item${i === sel ? " on" : ""}`} onMouseMove={() => setSel(i)} onClick={() => run(i)}>
+              <span className="palette-title">
+                {c.title}
+                {c.sub && <span className="palette-sub">{c.sub}</span>}
+              </span>
+              {c.keys && <kbd>{c.keys}</kbd>}
+            </div>
+          ))}
+          {items.length === 0 && <div className="palette-empty">該当するものはありません</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ContextMenu() {
+  const menu = useStore((s) => s.menu);
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ x: 0, y: 0 });
+
+  useEffect(() => {
+    if (!menu) return;
+    const el = ref.current!;
+    setPos({
+      x: Math.max(4, Math.min(menu.x, window.innerWidth - el.offsetWidth - 8)),
+      y: Math.max(4, Math.min(menu.y, window.innerHeight - el.offsetHeight - 8)),
+    });
+    const close = () => useStore.getState().set({ menu: null });
+    window.addEventListener("mousedown", close);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("blur", close);
+    };
+  }, [menu]);
+
+  if (!menu) return null;
+  // Trim separators at the ends and doubled ones.
+  const items = menu.items.filter((it, i, all) => it || (i > 0 && i < all.length - 1 && all[i - 1]));
+  return (
+    <div ref={ref} className="ctxmenu" style={{ left: pos.x, top: pos.y }} onMouseDown={(e) => e.stopPropagation()}>
+      {items.map((it, i) =>
+        it ? (
+          <button
+            key={i}
+            className={it.danger ? "danger" : ""}
+            disabled={it.disabled}
+            onClick={() => { useStore.getState().set({ menu: null }); it.run(); }}
+          >
+            <span>{it.label}</span>
+            {it.keys && <kbd>{formatBinding(it.keys)}</kbd>}
+          </button>
+        ) : (
+          <hr key={i} />
+        ),
+      )}
+    </div>
+  );
+}
+
+export function DialogView() {
+  const dialog = useStore((s) => s.dialog);
+  const [value, setValue] = useState("");
+  const [checked, setChecked] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const okRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!dialog) return;
+    setValue(dialog.input?.value ?? "");
+    setChecked(dialog.checkbox?.checked ?? false);
+    setTimeout(() => (dialog.input ? inputRef.current?.select() : okRef.current?.focus()), 0);
+  }, [dialog]);
+
+  if (!dialog) return null;
+  const close = () => useStore.getState().set({ dialog: null });
+  const ok = () => {
+    close();
+    dialog.onConfirm(value, checked);
+  };
+  return (
+    <div className="overlay center" onMouseDown={close}>
+      <div
+        className="dialog"
+        onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Escape") close();
+          if (e.key === "Enter") ok();
+        }}
+      >
+        <h3>{dialog.title}</h3>
+        {dialog.message && <p>{dialog.message}</p>}
+        {dialog.input && (
+          <>
+            <input ref={inputRef} className="text-input" value={value} placeholder={dialog.input.placeholder} spellCheck={false} onChange={(e) => setValue(e.target.value)} />
+            {dialog.input.hint && <div className="dialog-hint">{dialog.input.hint}</div>}
+          </>
+        )}
+        {dialog.checkbox && (
+          <label className="check">
+            <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+            {dialog.checkbox.label}
+          </label>
+        )}
+        <div className="dialog-buttons">
+          <button className="btn" onClick={close}>キャンセル</button>
+          <button ref={okRef} className={`btn ${dialog.danger ? "danger" : "primary"}`} onClick={ok}>{dialog.confirmLabel}</button>
+        </div>
+      </div>
+    </div>
+  );
+}

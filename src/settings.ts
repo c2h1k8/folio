@@ -1,0 +1,41 @@
+import type { Settings } from "./types";
+
+export const DEFAULT_SETTINGS: Settings = {
+  startup: "restore",
+  showHidden: false,
+  foldersFirst: true,
+  confirmTrash: false,
+  pinnedOpensNewTab: true,
+  autoUpdate: true,
+  theme: "dark",
+  accent: "#8ea2ff",
+  fontSize: 13,
+  density: "normal",
+  dateFormat: "absolute",
+  showSidebar: true,
+  showPreview: false,
+  keymap: {},
+  favorites: [],
+  servers: [],
+  remotes: {},
+};
+
+export const ACCENTS = ["#8ea2ff", "#b48cff", "#5fd4a8", "#4cc9f0", "#f5b454", "#ff7a90", "#e8e8e8"];
+
+export const ROW_HEIGHT: Record<Settings["density"], number> = { compact: 24, normal: 28, comfy: 34 };
+
+/** Applies appearance settings to the document (CSS variables and theme attribute). */
+export function applyAppearance(s: Settings) {
+  const root = document.documentElement;
+  const dark = s.theme === "system" ? matchMedia("(prefers-color-scheme: dark)").matches : s.theme === "dark";
+  root.dataset.theme = dark ? "dark" : "light";
+  root.style.setProperty("--accent", s.accent);
+  root.style.setProperty("--accent-soft", hexA(s.accent, 0.15));
+  root.style.setProperty("--accent-glow", hexA(s.accent, 0.45));
+  root.style.fontSize = `${s.fontSize}px`;
+}
+
+function hexA(hex: string, a: number) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}

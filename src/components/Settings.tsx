@@ -1,0 +1,364 @@
+import { getVersion } from "@tauri-apps/api/app";
+import { useEffect, useMemo, useState } from "react";
+import * as A from "../actions";
+import { api } from "../api";
+import { bindingsOf, chordOf, COMMAND_BY_ID, COMMANDS, formatBinding } from "../commands";
+import { commandFor } from "../keys";
+import { isMac } from "../platform";
+import { ACCENTS } from "../settings";
+import { useStore } from "../store";
+import type { Settings as SettingsT } from "../types";
+import { checkForUpdate } from "../updater";
+
+const SECTIONS = [
+  { id: "general", label: "一般" },
+  { id: "appearance", label: "外観" },
+  { id: "keys", label: "キーボード" },
+  { id: "favorites", label: "お気に入り" },
+  { id: "network", label: "ネットワーク" },
+  { id: "about", label: "情報" },
+];
+
+export function SettingsView() {
+  const section = useStore((s) => s.settingsOpen);
+  const [recording, setRecording] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!section) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !recording && !(e.target as HTMLElement).closest("input")) useStore.getState().set({ settingsOpen: null });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [section, recording]);
+
+  if (!section) return null;
+  const close = () => useStore.getState().set({ settingsOpen: null });
+  return (
+    <div className="overlay center" onMouseDown={close}>
+      <div className="settings" onMouseDown={(e) => e.stopPropagation()}>
+        <nav className="settings-nav">
+          <div className="settings-heading">設定</div>
+          {SECTIONS.map((s) => (
+            <button key={s.id} className={section === s.id ? "on" : ""} onClick={() => useStore.getState().set({ settingsOpen: s.id })}>
+              {s.label}
+            </button>
+          ))}
+        </nav>
+        <div className="settings-body">
+          <button className="settings-close" onClick={close} aria-label="閉じる">×</button>
+          {section === "general" && <General />}
+          {section === "appearance" && <Appearance />}
+          {section === "keys" && <Keys recording={recording} setRecording={setRecording} />}
+          {section === "favorites" && <Favorites />}
+          {section === "network" && <Network />}
+          {section === "about" && <About />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function useSettings(): [SettingsT, (p: Partial<SettingsT>) => void] {
+  const settings = useStore((s) => s.settings);
+  return [settings, (p) => useStore.getState().updateSettings(p)];
+}
+
+function Row({ label, desc, children }: { label: string; desc?: string; children: React.ReactNode }) {
+  return (
+    <div className="set-row">
+      <div className="set-label">
+        <div>{label}</div>
+        {desc && <div className="set-desc">{desc}</div>}
+      </div>
+      <div className="set-control">{children}</div>
+    </div>
+  );
+}
+
+function Toggle({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+  return <button className={`toggle${value ? " on" : ""}`} role="switch" aria-checked={value} onClick={() => onChange(!value)} />;
+}
+
+function Segments<T extends string | number>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <div className="segments">
+      {options.map(([v, label]) => (
+        <button key={String(v)} className={v === value ? "on" : ""} onClick={() => onChange(v)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function General() {
+  const [s, set] = useSettings();
+  return (
+    <>
+      <h2>一般</h2>
+      <Row label="起動時" desc="「前回の続き」では、タブ・履歴・カーソル位置・レイアウト・ウインドウの位置を復元します">
+        <Segments value={s.startup} options={[["restore", "前回の続きから"], ["home", "ホームフォルダ"]]} onChange={(v) => set({ startup: v })} />
+      </Row>
+      <Row label="隠しファイルを表示">
+        <Toggle value={s.showHidden} onChange={(v) => set({ showHidden: v })} />
+      </Row>
+      <Row label="フォルダを先頭に表示">
+        <Toggle value={s.foldersFirst} onChange={(v) => set({ foldersFirst: v })} />
+      </Row>
+      <Row label="ゴミ箱に入れる前に確認" desc="ゴミ箱からはいつでも元に戻せます">
+        <Toggle value={s.confirmTrash} onChange={(v) => set({ confirmTrash: v })} />
+      </Row>
+      <Row label="ピン留めタブを固定" desc="ピン留めしたタブで別のフォルダを開くと、新しいタブで開きます">
+        <Toggle value={s.pinnedOpensNewTab} onChange={(v) => set({ pinnedOpensNewTab: v })} />
+      </Row>
+      <Row label="起動時に自動アップデート" desc="新しいバージョンがあれば自動でダウンロードしてインストールします">
+        <Toggle value={s.autoUpdate} onChange={(v) => set({ autoUpdate: v })} />
+      </Row>
+    </>
+  );
+}
+
+function Appearance() {
+  const [s, set] = useSettings();
+  return (
+    <>
+      <h2>外観</h2>
+      <Row label="テーマ">
+        <Segments value={s.theme} options={[["dark", "ダーク"], ["light", "ライト"], ["system", "システム"]]} onChange={(v) => set({ theme: v })} />
+      </Row>
+      <Row label="アクセントカラー">
+        <div className="swatches">
+          {ACCENTS.map((c) => (
+            <button key={c} className={`swatch${s.accent === c ? " on" : ""}`} style={{ background: c }} onClick={() => set({ accent: c })} aria-label={c} />
+          ))}
+          <label className="swatch custom" title="カスタム">
+            <input type="color" value={s.accent} onChange={(e) => set({ accent: e.target.value })} />
+          </label>
+        </div>
+      </Row>
+      <Row label="文字サイズ">
+        <Segments value={s.fontSize} options={[[12, "小"], [13, "標準"], [14, "大"], [15, "特大"]]} onChange={(v) => set({ fontSize: v })} />
+      </Row>
+      <Row label="行の間隔">
+        <Segments value={s.density} options={[["compact", "詰める"], ["normal", "標準"], ["comfy", "ゆったり"]]} onChange={(v) => set({ density: v })} />
+      </Row>
+      <Row label="日付の表示">
+        <Segments value={s.dateFormat} options={[["absolute", "2026/12/06 10:30"], ["relative", "3日前"]]} onChange={(v) => set({ dateFormat: v })} />
+      </Row>
+      <Row label="サイドバー">
+        <Toggle value={s.showSidebar} onChange={(v) => set({ showSidebar: v })} />
+      </Row>
+      <Row label="プレビューパネル">
+        <Toggle value={s.showPreview} onChange={(v) => set({ showPreview: v })} />
+      </Row>
+    </>
+  );
+}
+
+function Keys({ recording, setRecording }: { recording: string | null; setRecording: (id: string | null) => void }) {
+  const keymap = useStore((s) => s.settings.keymap);
+  const [q, setQ] = useState("");
+  const [captured, setCaptured] = useState<string[]>([]);
+
+  const setBindings = (id: string, list: string[]) => {
+    useStore.getState().updateSettings((st) => ({ keymap: { ...st.keymap, [id]: list } }));
+  };
+
+  // Record a shortcut: one key/chord, or two in a row for sequences like "g g".
+  useEffect(() => {
+    if (!recording) return;
+    let chords: string[] = [];
+    let timer: number | undefined;
+    const finish = () => {
+      window.removeEventListener("keydown", onKey, true);
+      setRecording(null);
+      setCaptured([]);
+      if (!chords.length) return;
+      const binding = chords.join(" ");
+      const owner = commandFor(binding);
+      if (owner && owner !== recording) {
+        setBindings(owner, bindingsOf(owner).filter((b) => b !== binding));
+        useStore.getState().toast({ kind: "info", text: `「${COMMAND_BY_ID.get(owner)?.title}」から ${formatBinding(binding)} を外しました` });
+      }
+      const current = bindingsOf(recording);
+      if (!current.includes(binding)) setBindings(recording, [...current, binding]);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape" && !chords.length) {
+        finish();
+        return;
+      }
+      const c = chordOf(e);
+      if (!c) return;
+      chords.push(c);
+      setCaptured([...chords]);
+      clearTimeout(timer);
+      // A plain key may be the first of a sequence: wait briefly for a second one.
+      if (chords.length >= 2 || c.includes("+")) finish();
+      else timer = window.setTimeout(finish, 900);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("keydown", onKey, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recording]);
+
+  const groups = useMemo(() => {
+    const m = new Map<string, typeof COMMANDS>();
+    for (const c of COMMANDS) {
+      if (q && !`${c.title} ${c.category} ${bindingsOf(c.id).map(formatBinding).join(" ")}`.toLowerCase().includes(q.toLowerCase())) continue;
+      m.set(c.category, [...(m.get(c.category) ?? []), c]);
+    }
+    return [...m];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, keymap]);
+
+  return (
+    <>
+      <h2>キーボード</h2>
+      <p className="set-note">
+        「＋」を押してからキーを入力すると追加できます。<kbd>g</kbd> → <kbd>g</kbd> のように 2 つ続けて押すと連続キーになります。
+        {isMac ? "" : " ⌘ の表記は Ctrl です。"}
+      </p>
+      <div className="keys-toolbar">
+        <input className="text-input" placeholder="コマンドやキーを検索…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn" onClick={() => useStore.getState().updateSettings({ keymap: {} })} disabled={!Object.keys(keymap).length}>
+          すべて既定に戻す
+        </button>
+      </div>
+      {groups.map(([cat, list]) => (
+        <div key={cat} className="keys-group">
+          <div className="keys-cat">{cat}</div>
+          {list.map((c) => {
+            const binds = bindingsOf(c.id);
+            const changed = c.id in keymap;
+            return (
+              <div key={c.id} className={`key-row${recording === c.id ? " recording" : ""}`}>
+                <span className="key-title">
+                  {c.title}
+                  {changed && <span className="key-changed">変更済み</span>}
+                </span>
+                <span className="key-binds">
+                  {binds.map((b) => (
+                    <span key={b} className="key-chip">
+                      <kbd>{formatBinding(b)}</kbd>
+                      <button onClick={() => setBindings(c.id, binds.filter((x) => x !== b))} aria-label="削除">×</button>
+                    </span>
+                  ))}
+                  {recording === c.id ? (
+                    <span className="key-recording">{captured.length ? formatBinding(captured.join(" ")) : "キーを押してください…"}</span>
+                  ) : (
+                    <button className="key-add" onClick={() => setRecording(c.id)} title="ショートカットを追加">＋</button>
+                  )}
+                  {changed && (
+                    <button
+                      className="key-reset"
+                      title="既定に戻す"
+                      onClick={() =>
+                        useStore.getState().updateSettings((st) => {
+                          const keymap = { ...st.keymap };
+                          delete keymap[c.id];
+                          return { keymap };
+                        })
+                      }
+                    >
+                      ↺
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function Favorites() {
+  const favorites = useStore((s) => s.settings.favorites);
+  return (
+    <>
+      <h2>お気に入り</h2>
+      <p className="set-note">
+        フォルダを選んで <kbd>b</kbd>、右クリック →「お気に入りに追加」、またはサイドバーへドラッグで追加できます。サイドバー上でドラッグすると並べ替えられます。
+      </p>
+      {favorites.length === 0 && <div className="set-empty">まだありません</div>}
+      {favorites.map((f, i) => (
+        <div key={f.path} className="list-row">
+          <div className="list-main">
+            <div>{f.name}</div>
+            <div className="set-desc">{f.path}</div>
+          </div>
+          <button className="btn small" disabled={i === 0} onClick={() => A.moveFavorite(i, i - 1)}>↑</button>
+          <button className="btn small" disabled={i === favorites.length - 1} onClick={() => A.moveFavorite(i, i + 2)}>↓</button>
+          <button className="btn small" onClick={() => A.renameFavorite(f.path)}>名前</button>
+          <button className="btn small danger" onClick={() => A.removeFavorite(f.path)}>削除</button>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function Network() {
+  const servers = useStore((s) => s.settings.servers);
+  return (
+    <>
+      <h2>ネットワーク</h2>
+      <p className="set-note">
+        NAS やファイルサーバを登録すると、サイドバーの「ネットワーク」からワンクリックで接続できます。
+        同じネットワーク内で見つかったサーバは、サイドバーに薄い色で自動表示されます。
+        {isMac ? " OS の「サーバへ接続」でマウント済みのものは「場所」に表示されます。" : " ネットワークドライブ（Z: など）は「場所」に表示されます。"}
+      </p>
+      <div className="keys-toolbar">
+        <button className="btn primary" onClick={() => A.connectDialog()}>サーバへ接続…</button>
+      </div>
+      {servers.length === 0 && <div className="set-empty">登録済みのサーバはありません</div>}
+      {servers.map((s) => (
+        <div key={s.url} className="list-row">
+          <div className="list-main">
+            <div>{s.name}</div>
+            <div className="set-desc">{s.url}</div>
+          </div>
+          <button className="btn small" onClick={() => void A.connectTo(s.url)}>接続</button>
+          <button className="btn small danger" onClick={() => A.removeServer(s.url)}>削除</button>
+        </div>
+      ))}
+      <Row label="接続が切れたとき" desc="タブはそのフォルダのまま待機し、最後の内容を表示します。接続が戻ると自動で再表示します（「再接続」ボタンでもすぐに復帰できます）">
+        <span className="set-desc">自動</span>
+      </Row>
+    </>
+  );
+}
+
+function About() {
+  const [version, setVersion] = useState("");
+  const [dir, setDir] = useState("");
+  useEffect(() => {
+    void getVersion().then(setVersion);
+    void api.configDir().then(setDir);
+  }, []);
+  return (
+    <>
+      <h2>情報</h2>
+      <div className="about">
+        <span className="brand-mark big">F</span>
+        <div>
+          <div className="about-name">Folio {import.meta.env.DEV && <span className="dev-badge">DEV</span>}</div>
+          <div className="set-desc">バージョン {version}</div>
+        </div>
+      </div>
+      <Row label="アップデート" desc="GitHub Releases から最新版を確認します">
+        <button className="btn" onClick={() => void checkForUpdate(true)}>今すぐ確認</button>
+      </Row>
+      <Row label="設定の保存場所" desc={dir}>
+        <button className="btn" onClick={() => void api.openPath(dir)}>開く</button>
+      </Row>
+    </>
+  );
+}

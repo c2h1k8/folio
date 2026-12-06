@@ -1,0 +1,47 @@
+# Every pull request: build-check on macOS and Windows, and require a release label.
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  release-label:
+    name: リリースラベルの確認
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require exactly one release label
+        env:
+          LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
+        run: |
+          n=$(echo "$LABELS" | jq '[.[] | select(. == "release:major" or . == "release:minor" or . == "release:patch" or . == "no-release")] | length')
+          if [ "$n" -ne 1 ]; then
+            echo "::error::PR に release:major / release:minor / release:patch / no-release のどれか 1 つを付けてください"
+            exit 1
+          fi
+
+  check:
+    if: github.event.action != 'labeled' && github.event.action != 'unlabeled'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: npm ci
+      - run: npm run build
+      - run: cargo check --locked
+        working-directory: src-tauri
