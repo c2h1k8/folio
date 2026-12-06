@@ -1,14 +1,13 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import * as A from "../actions";
-import { isMac, mod } from "../platform";
+import { beginDrag, dragJustEnded } from "../dnd";
+import { composing, isMac, mod } from "../platform";
 import { ROW_HEIGHT } from "../settings";
 import { useStore } from "../store";
 import type { Entry, MenuItemDef, SortKey, Tab } from "../types";
 import { formatDate, formatSize, visibleEntries } from "../view";
 import { FileIcon } from "./Icon";
-
-export const DRAG_MIME = "application/x-folio-paths";
 
 /** Right-click menu for files (also used for empty space when `entry` is undefined). */
 export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
@@ -58,7 +57,6 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
   const entries = visibleEntries(tab, settings);
   const row = ROW_HEIGHT[settings.density];
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
 
   const virt = useVirtualizer({
     count: entries.length,
@@ -100,28 +98,14 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
     st.set({ menu: { x: e.clientX, y: e.clientY, items: fileMenu(i === null ? undefined : entries[i]) } });
   };
 
-  const onDragStart = (e: React.DragEvent, entry: Entry) => {
-    const paths = marked.has(entry.path) ? tab.marked : [entry.path];
-    e.dataTransfer.setData(DRAG_MIME, JSON.stringify(paths));
-    e.dataTransfer.effectAllowed = "copyMove";
-  };
-
-  const acceptDrop = (e: React.DragEvent, dest: string) => {
-    if (!e.dataTransfer.types.includes(DRAG_MIME)) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = e.altKey ? "copy" : "move";
-    setDropTarget(dest);
-  };
-
-  const onDrop = (e: React.DragEvent, dest: string) => {
-    setDropTarget(null);
-    const raw = e.dataTransfer.getData(DRAG_MIME);
-    if (!raw) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const paths = (JSON.parse(raw) as string[]).filter((p) => p !== dest);
-    // Option/Alt copies, a plain drop moves (like Finder within a volume).
-    void A.dropInto(paths, dest, !e.altKey);
+  const onRowMouseDown = (e: React.MouseEvent, entry: Entry) => {
+    if (tab.renaming === entry.path) return;
+    beginDrag(e, () => {
+      // Dragging an unmarked item drags just that item.
+      const st = useStore.getState().findTab(tab.id);
+      const paths = st?.marked.includes(entry.path) ? st.marked : [entry.path];
+      return { kind: "files", paths };
+    });
   };
 
   return (
@@ -129,11 +113,10 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
       <ColumnHeader tab={tab} />
       <div
         ref={scrollRef}
-        className={`flist-scroll${dropTarget === tab.path ? " drop" : ""}`}
+        className="flist-scroll"
+        data-drop="folder"
+        data-path={tab.path}
         onContextMenu={(e) => onContext(e, null)}
-        onDragOver={(e) => acceptDrop(e, tab.path)}
-        onDragLeave={() => setDropTarget(null)}
-        onDrop={(e) => onDrop(e, tab.path)}
       >
         {!tab.listing ? (
           tab.loading ? <div className="flist-empty"><span className="spin" /> 読み込み中…</div> : null
@@ -151,7 +134,6 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                 marked.has(entry.path) && "marked",
                 entry.hidden && "hidden",
                 cut?.has(entry.path) && "cut",
-                dropTarget === entry.path && "drop",
               ]
                 .filter(Boolean)
                 .join(" ");
@@ -160,11 +142,10 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                   key={entry.path}
                   className={cls}
                   style={{ transform: `translateY(${v.start}px)`, height: row }}
-                  draggable={tab.renaming !== entry.path}
-                  onDragStart={(e) => onDragStart(e, entry)}
-                  onDragOver={entry.isDir ? (e) => { e.stopPropagation(); acceptDrop(e, entry.path); } : undefined}
-                  onDrop={entry.isDir ? (e) => onDrop(e, entry.path) : undefined}
-                  onClick={(e) => onRowClick(e, v.index, entry)}
+                  data-drop={entry.isDir ? "folder" : undefined}
+                  data-path={entry.isDir ? entry.path : undefined}
+                  onMouseDown={(e) => onRowMouseDown(e, entry)}
+                  onClick={(e) => !dragJustEnded() && onRowClick(e, v.index, entry)}
                   onDoubleClick={() => void A.openEntry(entry)}
                   onContextMenu={(e) => { e.stopPropagation(); onContext(e, v.index); }}
                 >
@@ -233,7 +214,7 @@ function RenameInput({ tabId, entry }: { tabId: string; entry: Entry }) {
       spellCheck={false}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
-        if (e.nativeEvent.isComposing) return;
+        if (composing(e)) return;
         if (e.key === "Enter") finish(true);
         if (e.key === "Escape") finish(false);
       }}

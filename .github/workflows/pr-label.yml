@@ -1,0 +1,27 @@
+# Every pull request needs exactly one release label (see README).
+# Kept separate from CI so changing a label never cancels a running build check.
+name: Release label
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  release-label:
+    name: リリースラベルの確認
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require exactly one release label
+        env:
+          LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
+        run: |
+          n=$(echo "$LABELS" | jq '[.[] | select(. == "release:major" or . == "release:minor" or . == "release:patch" or . == "no-release")] | length')
+          if [ "$n" -ne 1 ]; then
+            echo "::error::PR に release:major / release:minor / release:patch / no-release のどれか 1 つを付けてください"
+            exit 1
+          fi
+

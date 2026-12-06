@@ -73,10 +73,12 @@ interface State {
   toasts: Toast[];
   paletteOpen: boolean;
   settingsOpen: string | null;
+  searchOpen: boolean;
   pendingKeys: string;
   filterFocus: string | null;
   menu: { x: number; y: number; items: (MenuItemDef | null)[] } | null;
   dialog: Dialog | null;
+  drag: { x: number; y: number; label: string; copy: boolean; ok: boolean } | null;
 
   init(): Promise<void>;
   tab(paneIdx?: number): Tab;
@@ -87,7 +89,7 @@ interface State {
   refresh(tabId: string): Promise<void>;
   setActivePane(i: number): void;
   setLayout(l: Layout): void;
-  newTab(paneIdx?: number, path?: string): void;
+  newTab(paneIdx?: number, path?: string, focusName?: string): void;
   closeTab(paneIdx: number, tabIdx: number): void;
   closeOtherTabs(paneIdx: number, tabIdx: number): void;
   activateTab(paneIdx: number, tabIdx: number): void;
@@ -118,10 +120,12 @@ export const useStore = create<State>((set, get) => ({
   toasts: [],
   paletteOpen: false,
   settingsOpen: null,
+  searchOpen: false,
   pendingKeys: "",
   filterFocus: null,
   menu: null,
   dialog: null,
+  drag: null,
 
   set: (p) => set(p),
 
@@ -151,6 +155,7 @@ export const useStore = create<State>((set, get) => ({
       ready: true,
     });
     for (const pane of panes) for (const tab of pane.tabs) void loadInto(tab.id, tab.path, { initial: true });
+    configureSearch(settings);
     void api.discoverServers().then((d) => set({ discovered: d.map((s) => ({ name: s.name, url: s.url })) }));
   },
 
@@ -202,10 +207,10 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ layout, activePane: Math.min(s.activePane, paneCount(layout) - 1) }));
   },
 
-  newTab(paneIdx, path) {
+  newTab(paneIdx, path, focusName) {
     const s = get();
     const pi = paneIdx ?? s.activePane;
-    const t = makeTab(path ?? s.tab(pi).path);
+    const t = makeTab(path ?? s.tab(pi).path, { cursorName: focusName });
     set({
       activePane: pi,
       panes: s.panes.map((p, i) => {
@@ -300,7 +305,11 @@ export const useStore = create<State>((set, get) => ({
   updateSettings(patch) {
     const s = get();
     const settings = { ...s.settings, ...(typeof patch === "function" ? patch(s.settings) : patch) };
+    const searchChanged = (["searchEnabled", "searchRoots", "searchExcludes", "searchHidden"] as const).some(
+      (k) => JSON.stringify(settings[k]) !== JSON.stringify(s.settings[k]),
+    );
     set({ settings });
+    if (searchChanged) configureSearch(settings);
     applyAppearance(settings);
     save("settings", settings, 200);
   },
@@ -320,6 +329,12 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
   },
 }));
+
+/** (Re)build the search index in the background (or empty it when search is off). */
+export function configureSearch(s: Settings) {
+  if (s.searchEnabled) void api.searchConfigure(s.searchRoots, s.searchExcludes, s.searchHidden);
+  else void api.searchConfigure(["\u0000"], [], false); // no valid roots = empty index
+}
 
 function parse(raw: string | null) {
   try {

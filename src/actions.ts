@@ -491,3 +491,19 @@ export function leaveOffline(tabId: string) {
   void s.navigate(pi, s.home);
 }
 
+
+/* ---------- opened from outside (default file manager, command line) ---------- */
+
+/** Folders open in a new tab (or the tab already showing them); files are shown in their folder. */
+export async function openExternal() {
+  const paths = await api.takePendingOpens();
+  if (!paths.length) return;
+  const dirs = await api.dirsOf(paths);
+  const s = S();
+  paths.forEach((p, i) => {
+    const isDir = dirs[i] === p;
+    const existing = s.panes[s.activePane].tabs.findIndex((t) => t.path === dirs[i]);
+    if (isDir && existing >= 0) return s.activateTab(s.activePane, existing);
+    s.newTab(s.activePane, dirs[i], isDir ? undefined : p.split(/[\\/]/).pop());
+  });
+}

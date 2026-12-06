@@ -1,9 +1,12 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect } from "react";
-import { ContextMenu, DialogView, Palette, Sidebar, StatusBar, TitleBar, Toasts } from "./components/Chrome";
+import { ContextMenu, DialogView, DragGhost, Palette, Sidebar, StatusBar, TitleBar, Toasts } from "./components/Chrome";
+import { openExternal } from "./actions";
+import { listenExternalDrops } from "./dnd";
 import { Pane } from "./components/Pane";
 import { PreviewPanel } from "./components/Preview";
+import { SearchView } from "./components/Search";
 import { SettingsView } from "./components/Settings";
 import { onKeyDown, onMenu } from "./keys";
 import { applyAppearance } from "./settings";
@@ -18,11 +21,19 @@ export default function App() {
   const showPreview = useStore((s) => s.settings.showPreview);
 
   useEffect(() => {
-    void useStore.getState().init().then(autoUpdate);
+    void useStore
+      .getState()
+      .init()
+      .then(() => {
+        autoUpdate();
+        void openExternal();
+      });
     window.addEventListener("keydown", onKeyDown);
     const unlisten = [
       listen<{ id: string }>("fs-change", (e) => void useStore.getState().refresh(e.payload.id)),
       listen<string>("menu", (e) => onMenu(e.payload)),
+      listenExternalDrops(),
+      listen("open-paths", () => void openExternal()),
       // Save the session before the window goes away, so the next launch continues from here.
       getCurrentWindow().onCloseRequested(async () => {
         await flushAll();
@@ -62,10 +73,12 @@ export default function App() {
       </div>
       <StatusBar />
       <Palette />
+      <SearchView />
       <SettingsView />
       <DialogView />
       <ContextMenu />
       <Toasts />
+      <DragGhost />
     </div>
   );
 }

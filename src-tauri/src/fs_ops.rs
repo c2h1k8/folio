@@ -201,8 +201,17 @@ pub fn open_path(path: String) -> Result<(), String> {
     tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Shows the item in Finder / Explorer. On macOS this asks Finder directly, because when Folio
+/// is the default file viewer the usual "reveal" would come back to Folio.
 #[tauri::command]
 pub fn reveal_path(path: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let esc = path.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!("tell application \"Finder\"\nreveal POSIX file \"{esc}\"\nactivate\nend tell");
+        std::process::Command::new("osascript").args(["-e", &script]).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
     tauri_plugin_opener::reveal_item_in_dir(path).map_err(|e| e.to_string())
 }
 
@@ -508,4 +517,16 @@ fn mount_source_of(path: &str) -> Option<String> {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn mount_source_of(_path: &str) -> Option<String> {
     None
+}
+
+/// Which of the given paths are folders (used when files are dropped onto favorites).
+#[tauri::command]
+pub fn dirs_of(paths: Vec<String>) -> Vec<String> {
+    paths
+        .into_iter()
+        .map(|p| {
+            let path = PathBuf::from(&p);
+            if path.is_dir() { p } else { path.parent().map(s).unwrap_or(p) }
+        })
+        .collect()
 }

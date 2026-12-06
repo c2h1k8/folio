@@ -98,6 +98,11 @@ export interface Settings {
   keymap: Record<string, string[]>;
   favorites: Favorite[];
   servers: Server[];
+  searchEnabled: boolean;
+  /** Folders to index; empty = home folder (+ Applications on macOS). */
+  searchRoots: string[];
+  searchExcludes: string[];
+  searchHidden: boolean;
   /** Mount point / share → server URL, learnt when folders are opened; used to reconnect. */
   remotes: Record<string, string>;
 }

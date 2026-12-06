@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import * as A from "../actions";
+import { beginDrag, dragJustEnded } from "../dnd";
+import { composing } from "../platform";
 import { useStore } from "../store";
 import type { Pane as PaneT, Tab } from "../types";
 import { formatSize, visibleEntries } from "../view";
 import { FileList } from "./FileList";
-
-const TAB_MIME = "application/x-folio-tab";
 
 export function Pane({ pane, index }: { pane: PaneT; index: number }) {
   const active = useStore((s) => s.activePane === index);
@@ -33,21 +33,7 @@ function PinIcon() {
 }
 
 function TabBar({ pane, index }: { pane: PaneT; index: number }) {
-  const [over, setOver] = useState<number | null>(null);
   const s = useStore.getState;
-  const drop = (e: React.DragEvent, at: number) => {
-    setOver(null);
-    const raw = e.dataTransfer.getData(TAB_MIME);
-    if (!raw) return;
-    e.preventDefault();
-    const { pane: fp, idx } = JSON.parse(raw);
-    s().moveTab(fp, idx, index, at);
-  };
-  const allow = (e: React.DragEvent, at: number) => {
-    if (!e.dataTransfer.types.includes(TAB_MIME)) return;
-    e.preventDefault();
-    setOver(at);
-  };
   const menu = (e: React.MouseEvent, i: number) => {
     e.preventDefault();
     e.stopPropagation();
@@ -70,20 +56,21 @@ function TabBar({ pane, index }: { pane: PaneT; index: number }) {
     });
   };
   return (
-    <div className="tabbar" onDragLeave={() => setOver(null)} onDragOver={(e) => allow(e, pane.tabs.length)} onDrop={(e) => drop(e, pane.tabs.length)}>
+    <div className="tabbar" data-drop="tabbar" data-pane={index}>
       {pane.tabs.map((t, i) => (
         <div
           key={t.id}
-          className={`tab${i === pane.active ? " on" : ""}${over === i ? " drop" : ""}${t.pinned ? " pinned" : ""}${t.offline ? " offline" : ""}`}
+          className={`tab${i === pane.active ? " on" : ""}${t.pinned ? " pinned" : ""}${t.offline ? " offline" : ""}`}
           title={t.path}
-          draggable
-          onDragStart={(e) => e.dataTransfer.setData(TAB_MIME, JSON.stringify({ pane: index, idx: i }))}
-          onDragOver={(e) => { e.stopPropagation(); allow(e, i); }}
-          onDrop={(e) => { e.stopPropagation(); drop(e, i); }}
+          data-drop="tab"
+          data-pane={index}
+          data-index={i}
+          data-path={t.path}
           onMouseDown={(e) => {
-            if (e.button === 1) { e.preventDefault(); s().closeTab(index, i); }
+            if (e.button === 1) { e.preventDefault(); s().closeTab(index, i); return; }
+            beginDrag(e, () => ({ kind: "tab", pane: index, index: i, label: tabTitle(t) }));
           }}
-          onClick={() => s().activateTab(index, i)}
+          onClick={() => !dragJustEnded() && s().activateTab(index, i)}
           onDoubleClick={() => s().newTab(index, t.path)}
           onContextMenu={(e) => menu(e, i)}
         >
@@ -125,7 +112,7 @@ function PathBar({ tab, paneIdx }: { tab: Tab; paneIdx: number }) {
           defaultValue={tab.path}
           spellCheck={false}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (composing(e)) return;
             if (e.key === "Enter") { const v = e.currentTarget.value; stopEdit(); s().setActivePane(paneIdx); void A.goToPath(v); }
             if (e.key === "Escape") stopEdit();
           }}
@@ -199,7 +186,7 @@ function Footer({ tab }: { tab: Tab }) {
             spellCheck={false}
             onChange={(e) => useStore.getState().patchTab(tab.id, { filter: e.target.value, cursor: 0, anchor: 0 })}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
+              if (composing(e)) return;
               if (e.key === "Enter") close(false);
               else if (e.key === "Escape") close(true);
               else if (e.key === "ArrowDown") { e.preventDefault(); A.moveCursor(1); }
