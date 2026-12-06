@@ -6,6 +6,7 @@ import type { Layout } from "./types";
 import { checkForUpdate } from "./updater";
 import { undoLast } from "./undo";
 import * as O from "./organize";
+import { terminalHere, toggleTerminal } from "./terminal";
 
 const S = () => useStore.getState();
 
@@ -72,6 +73,10 @@ export const COMMANDS: Command[] = [
     keys: [`alt+${n + 1}`],
     run: O.toggleTagN(n),
   })),
+  { id: "zip-create", category: "ファイル", title: "zip に圧縮", keys: ["z c"], run: () => void A.zipCreate() },
+  { id: "zip-extract", category: "ファイル", title: "zip をここに展開", keys: ["z x"], run: () => void A.zipExtractHere() },
+  { id: "terminal", category: "表示", title: "ターミナルを表示 / 隠す", keys: ["ctrl+`"], run: () => toggleTerminal() },
+  { id: "terminal-cd", category: "表示", title: "ターミナルをこのフォルダへ移動", keys: ["shift+t"], run: () => terminalHere() },
   { id: "undo", category: "ファイル操作", title: "元に戻す", keys: ["mod+z", "u"], run: () => void undoLast() },
   { id: "batch-rename", category: "ファイル操作", title: "一括リネーム…", keys: ["mod+shift+r", "shift+r"], run: () => A.openBatchRename() },
   { id: "dir-size", category: "ファイル操作", title: "フォルダのサイズを計算", keys: ["c s"], run: () => void A.computeDirSizes() },

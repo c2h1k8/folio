@@ -35,6 +35,8 @@ regex = "1"
 globset = "0.4"
 chardetng = "0.1"
 encoding_rs = "0.8"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+portable-pty = "0.9"
 rustmigemo = { git = "https://github.com/oguna/rustmigemo", rev = "121101dfcfd9465c998ba53fabe43773b14bf868" }
 
 [target.'cfg(target_os = "macos")'.dependencies]

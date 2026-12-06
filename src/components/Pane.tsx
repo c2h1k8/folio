@@ -211,8 +211,41 @@ function Footer({ tab }: { tab: Tab }) {
           </span>
         )}
       </span>
+      <GitBranch tab={tab} />
       <DiskSpace path={tab.path} listing={tab.listing} />
     </div>
+  );
+}
+
+/** Git: the branch in the footer, and a mark per item in the list (re-read when files change). */
+function GitBranch({ tab }: { tab: Tab }) {
+  const on = useStore((s) => s.settings.gitStatus);
+  const { id, path, listing } = tab;
+  useEffect(() => {
+    if (!on || !listing || path.startsWith("folio://") || /\.zip([\\/]|$)/i.test(path)) {
+      if (useStore.getState().findTab(id)?.git) useStore.getState().patchTab(id, { git: null });
+      return;
+    }
+    let alive = true;
+    const t = setTimeout(() => {
+      void api.gitStatus(path).then((git) => alive && useStore.getState().patchTab(id, { git })).catch(() => {});
+    }, 150);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [on, id, path, listing]);
+  const git = tab.git;
+  if (!on || !git) return null;
+  const changed = Object.keys(git.items).length;
+  return (
+    <span className="footer-git" title={`Git ブランチ ${git.branch}${changed ? ` ・ 変更 ${changed} 項目` : ""}`}>
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden><path d="M5 3v7M5 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5 3a1.5 1.5 0 1 0 0-.01M11 5a2 2 0 1 0 0-.01M11 7c0 3-6 2-6 4" fill="none" stroke="currentColor" strokeWidth="1.3" /></svg>
+      {git.branch}
+      {git.ahead > 0 && <span className="git-ab">↑{git.ahead}</span>}
+      {git.behind > 0 && <span className="git-ab">↓{git.behind}</span>}
+      {changed > 0 && <span className="git-dirty">●</span>}
+    </span>
   );
 }
 

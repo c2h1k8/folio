@@ -406,6 +406,15 @@ function Features() {
       <Row label="サムネイル表示" desc="v で一覧とサムネイルを切り替え（写真・動画・PDF など）">
         <Toggle value={s.thumbnails} onChange={(v) => set({ thumbnails: v })} />
       </Row>
+      <Row label="zip の中を見る" desc="Enter で zip をフォルダのように開き、中身をコピーで取り出せます（z c で圧縮、z x で展開）">
+        <Toggle value={s.zipBrowse} onChange={(v) => set({ zipBrowse: v })} />
+      </Row>
+      <Row label="Git の状態" desc="フォルダが Git 管理下のとき、ブランチと変更のある項目を表示（git コマンドが必要）">
+        <Toggle value={s.gitStatus} onChange={(v) => set({ gitStatus: v })} />
+      </Row>
+      <Row label="内蔵ターミナル" desc={`${isMac ? "⌃`" : "Ctrl+`"} で表示 / 隠す、${isMac ? "⇧T" : "Shift+T"} で今のフォルダへ移動`}>
+        <Toggle value={s.terminal} onChange={(v) => set({ terminal: v })} />
+      </Row>
       <Row label="マウスジェスチャー" desc="割り当ては「マウスジェスチャー」で変更">
         <Toggle value={s.gesturesEnabled} onChange={(v) => set({ gesturesEnabled: v })} />
       </Row>

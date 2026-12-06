@@ -1,0 +1,147 @@
+/** xterm.js connected to a pty in the backend. Loaded the first time it is opened. */
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useRef, useState } from "react";
+import type { Terminal } from "@xterm/xterm";
+import type { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
+import { api } from "../api";
+import { isMac } from "../platform";
+import { shellQuote, terminalCwd, toggleTerminal, useTerminal } from "../terminal";
+
+let counter = 0;
+
+export function TerminalPanel() {
+  const { open, height, cdTo, focusNonce } = useTerminal();
+  const [started, setStarted] = useState(false);
+  useEffect(() => {
+    if (open) setStarted(true);
+  }, [open]);
+  if (!started) return null;
+  return (
+    <div className="term-panel" style={{ height, display: open ? undefined : "none" }}>
+      <Resizer />
+      <div className="term-head">
+        <span>ターミナル</span>
+        <span className="term-hint">{isMac ? "⇧T" : "Shift+T"} で今のフォルダへ移動 ・ {isMac ? "⌃`" : "Ctrl+`"} で閉じる</span>
+        <button className="icon-btn" title="閉じる" onClick={toggleTerminal}>×</button>
+      </div>
+      <XTerm cdTo={cdTo} focusNonce={focusNonce} visible={open} />
+    </div>
+  );
+}
+
+function Resizer() {
+  return (
+    <div
+      className="term-resizer"
+      onMouseDown={(e) => {
+        e.preventDefault();
+        const startY = e.clientY;
+        const startH = useTerminal.getState().height;
+        const move = (ev: MouseEvent) => {
+          const h = Math.max(120, Math.min(window.innerHeight - 200, startH + startY - ev.clientY));
+          useTerminal.setState({ height: h });
+        };
+        const up = () => {
+          window.removeEventListener("mousemove", move);
+          window.removeEventListener("mouseup", up);
+          localStorage.setItem("folio.termHeight", String(useTerminal.getState().height));
+        };
+        window.addEventListener("mousemove", move);
+        window.addEventListener("mouseup", up);
+      }}
+    />
+  );
+}
+
+function XTerm({ cdTo, focusNonce, visible }: { cdTo: string | null; focusNonce: number; visible: boolean }) {
+  const host = useRef<HTMLDivElement>(null);
+  const term = useRef<{ t: Terminal; fit: FitAddon; id: string } | null>(null);
+  const height = useTerminal((s) => s.height);
+
+  useEffect(() => {
+    let disposed = false;
+    const id = `term-${++counter}`;
+    const offs: Promise<() => void>[] = [];
+    void (async () => {
+      const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
+      if (disposed || !host.current) return;
+      const css = getComputedStyle(document.documentElement);
+      const t = new Terminal({
+        fontFamily: isMac ? "Menlo, 'SF Mono', monospace" : "'Cascadia Mono', Consolas, 'MS Gothic', monospace",
+        fontSize: 12.5,
+        cursorBlink: true,
+        allowProposedApi: true,
+        macOptionIsMeta: true,
+        scrollback: 5000,
+        theme: {
+          background: css.getPropertyValue("--bg").trim() || "#16181d",
+          foreground: css.getPropertyValue("--text").trim() || "#e6e6e6",
+          cursor: css.getPropertyValue("--accent").trim() || "#f5a03c",
+          selectionBackground: "rgba(245,160,60,.3)",
+        },
+      });
+      const fit = new FitAddon();
+      t.loadAddon(fit);
+      t.open(host.current);
+      fit.fit();
+      term.current = { t, fit, id };
+      offs.push(listen<{ id: string; data: string }>("term-data", (e) => e.payload.id === id && t.write(e.payload.data)));
+      offs.push(
+        listen<string>("term-exit", (e) => {
+          if (e.payload !== id) return;
+          t.write("\r\n\x1b[2m[終了しました。閉じて開き直すと新しいシェルになります]\x1b[0m\r\n");
+        }),
+      );
+      // Ctrl+` closes the panel even while typing in it.
+      t.attachCustomKeyEventHandler((ev) => {
+        if (ev.type === "keydown" && ev.ctrlKey && (ev.key === "`" || ev.code === "Backquote")) {
+          ev.preventDefault();
+          toggleTerminal();
+          return false;
+        }
+        return true;
+      });
+      t.onData((d) => void api.termWrite(id, d).catch(() => {}));
+      t.onResize(({ cols, rows }) => void api.termResize(id, cols, rows));
+      await api.termOpen(id, useTerminal.getState().cdTo ?? terminalCwd(), t.cols, t.rows);
+      useTerminal.setState({ cdTo: null });
+      t.focus();
+    })();
+    return () => {
+      disposed = true;
+      offs.forEach((p) => void p.then((f) => f()));
+      if (term.current) {
+        void api.termClose(term.current.id);
+        term.current.t.dispose();
+        term.current = null;
+      }
+    };
+  }, []);
+
+  // Fit to the panel when it is shown or resized.
+  useEffect(() => {
+    if (!visible) return;
+    const r = requestAnimationFrame(() => term.current?.fit.fit());
+    return () => cancelAnimationFrame(r);
+  }, [visible, height]);
+  useEffect(() => {
+    const onResize = () => visible && term.current?.fit.fit();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [visible]);
+
+  useEffect(() => {
+    if (visible) requestAnimationFrame(() => term.current?.t.focus());
+  }, [focusNonce, visible]);
+
+  useEffect(() => {
+    const cur = term.current;
+    if (!cdTo || !cur) return;
+    const win = !isMac && navigator.userAgent.includes("Windows");
+    void api.termWrite(cur.id, `cd ${shellQuote(cdTo, win)}\r`);
+    useTerminal.setState({ cdTo: null });
+  }, [cdTo]);
+
+  return <div ref={host} className="term-host" onKeyDown={(e) => e.stopPropagation()} />;
+}

@@ -14,6 +14,7 @@ import { SettingsView } from "./components/Settings";
 import { onKeyDown, onMenu } from "./keys";
 import { installGestures } from "./gestures";
 import { setupMigemo } from "./organize";
+import { TerminalPanel } from "./components/TerminalPanel";
 import { applyAppearance } from "./settings";
 import { flushAll, onFolderChanged, paneCount, setWindowShown, useStore, windowShown } from "./store";
 import { autoUpdate } from "./updater";
@@ -25,6 +26,7 @@ export default function App() {
   const showSidebar = useStore((s) => s.settings.showSidebar);
   const showPreview = useStore((s) => s.settings.showPreview);
   const migemo = useStore((s) => s.settings.migemo);
+  const terminalOn = useStore((s) => s.settings.terminal);
   useEffect(() => setupMigemo(), [migemo]);
 
   useEffect(() => {
@@ -85,9 +87,12 @@ export default function App() {
       <TitleBar />
       <div className="body">
         {showSidebar && <Sidebar />}
-        <main className={`grid layout-${layout}`}>
-          {ready && panes.slice(0, paneCount(layout)).map((p, i) => <Pane key={p.id} pane={p} index={i} />)}
-        </main>
+        <div className="main-col">
+          <main className={`grid layout-${layout}`}>
+            {ready && panes.slice(0, paneCount(layout)).map((p, i) => <Pane key={p.id} pane={p} index={i} />)}
+          </main>
+          {terminalOn && <TerminalPanel />}
+        </div>
         {showPreview && ready && <PreviewPanel />}
       </div>
       <StatusBar />

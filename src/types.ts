@@ -75,6 +75,7 @@ export interface Tab {
   /** Result of comparing with the other pane (name → state). */
   compare?: Record<string, CompareState>;
   view?: "list" | "grid";
+  git?: import("./api").GitInfo | null;
   pinned: boolean;
   /** The folder could not be read (e.g. the NAS went offline). The last listing stays visible. */
   offline: boolean;
@@ -134,6 +135,9 @@ export interface Settings {
   migemo: boolean;
   showTags: boolean;
   thumbnails: boolean;
+  zipBrowse: boolean;
+  gitStatus: boolean;
+  terminal: boolean;
   servers: Server[];
   /** "system": the icons the OS shows (the app that opens the file); "simple": Folio's own. */
   iconStyle: "system" | "simple";
