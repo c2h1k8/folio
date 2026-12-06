@@ -138,6 +138,11 @@ export interface Settings {
   zipBrowse: boolean;
   gitStatus: boolean;
   terminal: boolean;
+  /** Copy in Folio also puts the files on the OS clipboard (paste in Finder / Explorer). */
+  osClipboard: boolean;
+  dragOut: boolean;
+  /** Launcher (quick window). */
+  launcher: LauncherSettings;
   servers: Server[];
   /** "system": the icons the OS shows (the app that opens the file); "simple": Folio's own. */
   iconStyle: "system" | "simple";
@@ -178,4 +183,38 @@ export interface MenuItemDef {
   /** A colour dot before the label (tags). */
   color?: string;
   run: () => void;
+}
+
+export interface WebSearch {
+  keyword: string;
+  name: string;
+  /** {q} is replaced with the search words. */
+  url: string;
+}
+export interface Snippet {
+  keyword: string;
+  name: string;
+  text: string;
+}
+export interface ScriptCommand {
+  name: string;
+  keyword: string;
+  command: string;
+  /** Run in Folio's terminal instead of in the background. */
+  terminal: boolean;
+  /** Show the output in the launcher. */
+  showOutput: boolean;
+}
+export interface LauncherSettings {
+  /** The quick window opens as the launcher (off: file search only). */
+  enabled: boolean;
+  apps: boolean;
+  files: boolean;
+  bookmarks: boolean;
+  system: boolean;
+  calculator: boolean;
+  clipboard: boolean;
+  webSearches: WebSearch[];
+  snippets: Snippet[];
+  scripts: ScriptCommand[];
 }

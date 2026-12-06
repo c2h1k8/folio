@@ -1,6 +1,7 @@
 import { api, errText, type Choice, type JobDone } from "./api";
 import { formatBinding } from "./commands";
 import { runJob } from "./jobs";
+import { runInTerminal } from "./terminal";
 import { recordUndo } from "./undo";
 import { isMac } from "./platform";
 import { mountRoot, paneCount, useStore, withSizes } from "./store";
@@ -204,10 +205,19 @@ function refreshPath(path: string) {
 
 const parentOf = (p: string) => p.replace(/[\\/][^\\/]+[\\/]?$/, "") || p.slice(0, 1);
 
+/** Files last put on the OS clipboard by Folio, to tell them from files copied elsewhere. */
+let lastOsFiles: string[] = [];
+
 export function copy(mode: "copy" | "cut" = "copy") {
   const paths = selection();
   if (!paths.length) return;
   S().set({ clipboard: { mode, paths } });
+  // Also on the OS clipboard, so Finder / Explorer, mail or chat can paste the files.
+  const real = paths.filter((p) => !p.startsWith("folio://") && !/\.zip[\\/]/i.test(p));
+  if (S().settings.osClipboard && real.length) {
+    lastOsFiles = real;
+    void api.clipWriteFiles(real).catch(() => {});
+  }
   S().toast({ kind: "info", text: `${paths.length} 項目を${mode === "copy" ? "コピー" : "切り取り"}` });
 }
 
@@ -262,6 +272,16 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
 
 export async function paste() {
   const { s, tab } = current();
+  // Files copied in Finder / Explorer (since Folio's last copy) are pasted as a copy.
+  const os = s.settings.osClipboard ? await api.clipReadFiles().catch(() => [] as string[]) : [];
+  const fromElsewhere = os.length > 0 && os.join("\n") !== lastOsFiles.join("\n");
+  if (fromElsewhere) {
+    if (!realFolder()) return;
+    lastOsFiles = os;
+    s.set({ clipboard: null });
+    await transfer(os, tab.path, false);
+    return;
+  }
   if (!s.clipboard) return;
   const { mode, paths } = s.clipboard;
   if (!realFolder()) return;
@@ -552,8 +572,10 @@ export function leaveOffline(tabId: string) {
 /** Folders open in a new tab (or the tab already showing them); files are shown in their folder. */
 export async function openExternal() {
   const all = await api.takePendingOpens();
+  // From the launcher: a command for the terminal.
+  all.filter((p) => p.startsWith("folio://shell?")).forEach((p) => runInTerminal(new URLSearchParams(p.slice("folio://shell?".length)).get("cmd") ?? ""));
   // Search results sent from the quick search window open as a tab.
-  all.filter((p) => p.startsWith("folio://")).forEach((p) => S().newTab(S().activePane, p));
+  all.filter((p) => p.startsWith("folio://") && !p.startsWith("folio://shell?")).forEach((p) => S().newTab(S().activePane, p));
   const paths = all.filter((p) => !p.startsWith("folio://"));
   if (!paths.length) return;
   const dirs = await api.dirsOf(paths);
@@ -690,4 +712,17 @@ export async function zipExtractHere() {
     }
   }
   void s.refresh(tab.id);
+}
+
+/** Copy / move the selection to a folder chosen from a list (other panes, favourites, recent). */
+export function transferTo(move: boolean) {
+  const paths = selection();
+  if (!paths.length) return;
+  if (move && zipReadOnly(paths)) return;
+  S().set({
+    folderPicker: {
+      title: `${paths.length} 項目を${move ? "移動" : "コピー"}する先`,
+      onPick: (dest: string) => void transfer(paths, dest, move).then(() => clearMarks()),
+    },
+  });
 }

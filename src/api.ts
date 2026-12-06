@@ -100,7 +100,41 @@ export interface GitInfo {
   items: Record<string, "M" | "A" | "?" | "D" | "U">;
 }
 
+export interface ClipItem {
+  text: string;
+  time: number;
+}
+export interface LauncherApp {
+  name: string;
+  alt: string | null;
+  path: string;
+}
+export interface Bookmark {
+  name: string;
+  url: string;
+  source: string;
+}
+export interface SysAction {
+  id: string;
+  name: string;
+  keywords: string;
+  confirm: boolean;
+}
+
 export const api = {
+  clipHistory: () => invoke<ClipItem[]>("clip_history"),
+  clipSetEnabled: (on: boolean) => invoke<void>("clip_set_enabled", { on }),
+  clipRemove: (text: string | null) => invoke<void>("clip_remove", { text }),
+  clipWriteText: (text: string) => invoke<void>("clip_write_text", { text }),
+  clipWriteFiles: (paths: string[]) => invoke<void>("clip_write_files", { paths }),
+  clipReadFiles: () => invoke<string[]>("clip_read_files"),
+  launcherApps: () => invoke<LauncherApp[]>("launcher_apps"),
+  launcherBookmarks: () => invoke<Bookmark[]>("launcher_bookmarks"),
+  launcherSystemActions: () => invoke<SysAction[]>("launcher_system_actions"),
+  launcherSystemAction: (id: string) => invoke<void>("launcher_system_action", { id }),
+  launcherRun: (command: string, cwd: string | null, capture: boolean) => invoke<string>("launcher_run", { command, cwd, capture }),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
+  dragOut: (paths: string[], isMove: boolean) => invoke<void>("drag_out", { paths, isMove }),
   zipExtract: (sources: string[], dest: string) => invoke<string[]>("zip_extract", { sources, dest }),
   zipExtractHere: (path: string) => invoke<string>("zip_extract_here", { path }),
   zipOpen: (path: string) => invoke<void>("zip_open", { path }),

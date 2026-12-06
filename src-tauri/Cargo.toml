@@ -37,14 +37,15 @@ chardetng = "0.1"
 encoding_rs = "0.8"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 portable-pty = "0.9"
+clipboard-rs = { version = "0.3", default-features = false }
 rustmigemo = { git = "https://github.com/oguna/rustmigemo", rev = "121101dfcfd9465c998ba53fabe43773b14bf868" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
 objc2 = "0.6"
 plist = "1"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSData", "NSDictionary", "NSGeometry"] }
-objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSGraphicsContext", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSData", "NSDictionary", "NSGeometry", "NSURL", "NSArray", "NSObject"] }
+objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics", "NSGraphicsContext", "objc2-core-foundation", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSView", "NSWindow", "NSApplication", "NSResponder", "NSPasteboard"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -54,7 +55,8 @@ xattr = "1"
 winreg = "0.55"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_NetworkManagement_WNet", "Win32_NetworkManagement_NetManagement", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_Com"] }
 png = "0.18"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_System_Com", "Win32_Graphics_Gdi"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_Graphics_Gdi"] }
+windows-core = "0.62"
 
 # The dev build is optimized a little so searching a large index stays snappy while developing.
 [profile.dev]

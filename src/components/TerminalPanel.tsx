@@ -11,7 +11,7 @@ import { shellQuote, terminalCwd, toggleTerminal, useTerminal } from "../termina
 let counter = 0;
 
 export function TerminalPanel() {
-  const { open, height, cdTo, focusNonce } = useTerminal();
+  const { open, height, cdTo, run, focusNonce } = useTerminal();
   const [started, setStarted] = useState(false);
   useEffect(() => {
     if (open) setStarted(true);
@@ -25,7 +25,7 @@ export function TerminalPanel() {
         <span className="term-hint">{isMac ? "⇧T" : "Shift+T"} で今のフォルダへ移動 ・ {isMac ? "⌃`" : "Ctrl+`"} で閉じる</span>
         <button className="icon-btn" title="閉じる" onClick={toggleTerminal}>×</button>
       </div>
-      <XTerm cdTo={cdTo} focusNonce={focusNonce} visible={open} />
+      <XTerm cdTo={cdTo} run={run} focusNonce={focusNonce} visible={open} />
     </div>
   );
 }
@@ -54,7 +54,8 @@ function Resizer() {
   );
 }
 
-function XTerm({ cdTo, focusNonce, visible }: { cdTo: string | null; focusNonce: number; visible: boolean }) {
+function XTerm({ cdTo, run, focusNonce, visible }: { cdTo: string | null; run: string | null; focusNonce: number; visible: boolean }) {
+  const [ready, setReady] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<{ t: Terminal; fit: FitAddon; id: string } | null>(null);
   const height = useTerminal((s) => s.height);
@@ -106,6 +107,7 @@ function XTerm({ cdTo, focusNonce, visible }: { cdTo: string | null; focusNonce:
       t.onResize(({ cols, rows }) => void api.termResize(id, cols, rows));
       await api.termOpen(id, useTerminal.getState().cdTo ?? terminalCwd(), t.cols, t.rows);
       useTerminal.setState({ cdTo: null });
+      setReady(true);
       t.focus();
     })();
     return () => {
@@ -134,6 +136,15 @@ function XTerm({ cdTo, focusNonce, visible }: { cdTo: string | null; focusNonce:
   useEffect(() => {
     if (visible) requestAnimationFrame(() => term.current?.t.focus());
   }, [focusNonce, visible]);
+
+  useEffect(() => {
+    const cur = term.current;
+    if (!run || !cur || !ready) return;
+    // Give a new shell a moment to print its prompt.
+    const t = setTimeout(() => void api.termWrite(cur.id, `${run}\r`), 250);
+    useTerminal.setState({ run: null });
+    return () => clearTimeout(t);
+  }, [run, ready]);
 
   useEffect(() => {
     const cur = term.current;

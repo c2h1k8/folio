@@ -80,6 +80,14 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
       if (!p) return cleanup();
       document.body.classList.add("dragging");
     }
+    // Files dragged to the window's edge: continue as an OS drag into other apps.
+    if (p.kind === "files" && S().settings.dragOut && atEdge(ev)) {
+      const real = p.paths.filter((x) => !x.startsWith("folio://") && !/\.zip[\\/]/i.test(x));
+      const move = !wantsCopy(ev) && ev.shiftKey;
+      cleanup();
+      if (real.length) void api.dragOut(real, move);
+      return;
+    }
     const t = targetAt(ev.clientX, ev.clientY);
     const ok = accepts(p, t);
     hover(ok ? t!.el : null);
@@ -104,6 +112,8 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
   window.addEventListener("mousemove", move);
   window.addEventListener("mouseup", up, true);
 }
+
+const atEdge = (ev: MouseEvent) => ev.clientX <= 2 || ev.clientY <= 2 || ev.clientX >= window.innerWidth - 3 || ev.clientY >= window.innerHeight - 3;
 
 /** True right after a drag ended, so the click that follows mouseup is ignored. */
 export const dragJustEnded = () => suppressClick;

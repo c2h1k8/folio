@@ -7,6 +7,8 @@ interface TermState {
   height: number;
   /** Set when the panel should `cd` to a folder; the panel clears it. */
   cdTo: string | null;
+  /** A command to type into the shell (launcher ">", script commands). */
+  run: string | null;
   focusNonce: number;
 }
 
@@ -14,8 +16,16 @@ export const useTerminal = create<TermState>(() => ({
   open: false,
   height: Number(localStorage.getItem("folio.termHeight")) || 260,
   cdTo: null,
+  run: null,
   focusNonce: 0,
 }));
+
+/** Runs a command in the terminal panel (opening it). */
+export function runInTerminal(cmd: string) {
+  const s = useStore.getState();
+  if (!s.settings.terminal) return s.toast({ kind: "info", text: "ターミナルは 設定 → 機能 でオフになっています" });
+  useTerminal.setState((t) => ({ open: true, run: cmd, focusNonce: t.focusNonce + 1 }));
+}
 
 const realFolder = () => {
   const p = useStore.getState().tab().path;
