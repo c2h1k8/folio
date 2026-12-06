@@ -1,0 +1,67 @@
+/**
+ * Development build only: lets screenshots of each screen be taken without sending keystrokes.
+ * Steps are read from devdrive.json in the dev build's config folder, run, and the file is
+ * cleared; devdone.json is written afterwards. While devlock.json exists, keyboard shortcuts are
+ * ignored, so typing meant for another app can't act on files.
+ */
+import { api } from "./api";
+import { COMMAND_BY_ID } from "./commands";
+import { useStore } from "./store";
+import type { Settings } from "./types";
+import { visibleEntries } from "./view";
+
+let devLocked = false;
+
+interface Step {
+  /** A command id from commands.ts. */
+  run?: string;
+  /** Store fields to set (e.g. { settingsOpen: "appearance" }). */
+  set?: Record<string, unknown>;
+  settings?: Partial<Settings>;
+  layout?: "single" | "cols" | "rows" | "quad";
+  pane?: number;
+  nav?: string;
+  /** Put the cursor on the entry with this name. */
+  cursor?: string;
+  wait?: number;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function runStep(st: Step) {
+  const s = useStore.getState();
+  if (st.pane !== undefined) s.setActivePane(st.pane);
+  if (st.layout) s.setLayout(st.layout);
+  if (st.settings) s.updateSettings(st.settings);
+  if (st.nav) await s.navigate(st.pane ?? useStore.getState().activePane, st.nav);
+  if (st.cursor) {
+    const t = useStore.getState().tab();
+    const i = visibleEntries(t, useStore.getState().settings).findIndex((e) => e.name === st.cursor);
+    if (i >= 0) useStore.getState().patchTab(t.id, { cursor: i, anchor: i });
+  }
+  if (st.set) useStore.getState().set(st.set as never);
+  if (st.run) COMMAND_BY_ID.get(st.run)?.run();
+  await sleep(st.wait ?? 150);
+}
+
+export async function startDevDriver() {
+  if (!import.meta.env.DEV) return;
+  devLocked = !!(await api.loadJson("devlock").catch(() => null));
+  if (!devLocked) return;
+  // Swallow every key before anything in the page sees it.
+  window.addEventListener("keydown", (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true);
+  window.addEventListener("keyup", (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true);
+  setInterval(async () => {
+    const raw = await api.loadJson("devdrive").catch(() => null);
+    let steps: Step[] | null = null;
+    try {
+      steps = raw ? JSON.parse(raw) : null;
+    } catch {
+      steps = null;
+    }
+    if (!Array.isArray(steps)) return;
+    await api.saveJson("devdrive", "null");
+    for (const st of steps) await runStep(st);
+    await api.saveJson("devdone", JSON.stringify(Date.now()));
+  }, 500);
+}

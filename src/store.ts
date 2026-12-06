@@ -85,6 +85,8 @@ interface State {
   /** "jump": the palette lists folders you go to often (g j). */
   paletteMode: "all" | "jump";
   settingsOpen: string | null;
+  /** Text in the search field of the settings. */
+  settingsQuery: string;
   searchOpen: boolean;
   /** Paths being renamed in the batch rename dialog. */
   batchRename: string[] | null;
@@ -139,6 +141,7 @@ export const useStore = create<State>((set, get) => ({
   paletteOpen: false,
   paletteMode: "all",
   settingsOpen: null,
+  settingsQuery: "",
   searchOpen: false,
   batchRename: null,
   pendingKeys: "",

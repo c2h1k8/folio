@@ -49,7 +49,8 @@ const norm = (t: string) => t.normalize("NFKC").toLowerCase();
 export function SettingsView() {
   const section = useStore((s) => s.settingsOpen);
   const [recording, setRecording] = useState<string | null>(null);
-  const [q, setQ] = useState("");
+  const q = useStore((s) => s.settingsQuery);
+  const setQ = (v: string) => useStore.getState().set({ settingsQuery: v });
   const bodyRef = useRef<HTMLDivElement>(null);
   const [hits, setHits] = useState(0);
 
@@ -77,14 +78,14 @@ export function SettingsView() {
   useEffect(() => {
     if (!section) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !composing(e) && !recording && !(e.target as HTMLElement).closest("input")) useStore.getState().set({ settingsOpen: null });
+      if (e.key === "Escape" && !composing(e) && !recording && !(e.target as HTMLElement).closest("input")) useStore.getState().set({ settingsOpen: null, settingsQuery: "" });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [section, recording]);
 
   if (!section) return null;
-  const close = () => useStore.getState().set({ settingsOpen: null });
+  const close = () => useStore.getState().set({ settingsOpen: null, settingsQuery: "" });
   return (
     <div className="overlay center" onMouseDown={close}>
       <div className="settings" onMouseDown={(e) => e.stopPropagation()}>
