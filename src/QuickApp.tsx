@@ -3,7 +3,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { SearchPanel } from "./components/SearchPanel";
-import { applyAppearance, DEFAULT_SETTINGS } from "./settings";
+import { Launcher } from "./components/Launcher";
+import { applyAppearance, DEFAULT_SETTINGS, mergeSettings } from "./settings";
 import type { Settings } from "./types";
 
 /**
@@ -14,10 +15,12 @@ export function QuickApp() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [home, setHome] = useState("");
   const [focusKey, setFocusKey] = useState(0);
+  const [mode, setMode] = useState<"launcher" | "files">("launcher");
+  const [initial, setInitial] = useState("");
 
   const reload = async () => {
     const raw = await api.loadJson("settings").catch(() => null);
-    const s = { ...DEFAULT_SETTINGS, ...(raw ? JSON.parse(raw) : {}) } as Settings;
+    const s = mergeSettings(raw ? JSON.parse(raw) : null);
     setSettings(s);
     applyAppearance(s);
   };
@@ -30,6 +33,8 @@ export function QuickApp() {
     const subs = [
       listen("quick-show", () => {
         void reload();
+        setMode("launcher");
+        setInitial("");
         setFocusKey((k) => k + 1);
       }),
       win.onFocusChanged(({ payload: focused }) => {
@@ -40,8 +45,22 @@ export function QuickApp() {
   }, []);
 
   const hide = () => void api.hideQuick();
+  if (settings.launcher.enabled && mode === "launcher")
+    return (
+      <Launcher
+        settings={settings}
+        focusKey={focusKey}
+        hide={hide}
+        toFileSearch={(q) => {
+          setInitial(q);
+          setMode("files");
+          setFocusKey((k) => k + 1);
+        }}
+      />
+    );
   return (
     <SearchPanel
+      initialQuery={initial}
       quick
       settings={settings}
       folder={home}

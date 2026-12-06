@@ -15,6 +15,7 @@ import { onKeyDown, onMenu } from "./keys";
 import { installGestures } from "./gestures";
 import { setupMigemo } from "./organize";
 import { TerminalPanel } from "./components/TerminalPanel";
+import { FolderPicker } from "./components/FolderPicker";
 import { applyAppearance } from "./settings";
 import { flushAll, onFolderChanged, paneCount, setWindowShown, useStore, windowShown } from "./store";
 import { autoUpdate } from "./updater";
@@ -27,6 +28,8 @@ export default function App() {
   const showPreview = useStore((s) => s.settings.showPreview);
   const migemo = useStore((s) => s.settings.migemo);
   const terminalOn = useStore((s) => s.settings.terminal);
+  const clipOn = useStore((s) => s.settings.launcher.enabled && s.settings.launcher.clipboard);
+  useEffect(() => void api.clipSetEnabled(clipOn), [clipOn]);
   useEffect(() => setupMigemo(), [migemo]);
 
   useEffect(() => {
@@ -100,6 +103,7 @@ export default function App() {
       <SearchView />
       <SettingsView />
       <DialogView />
+      <FolderPicker />
       <ContextMenu />
       <BatchRename />
       <JobsPanel />

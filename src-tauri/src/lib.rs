@@ -1,10 +1,13 @@
 mod archive;
+mod clipboard;
 mod default_app;
+mod dragout;
 mod fs_ops;
 mod git;
 mod grep;
 mod icons;
 mod jobs;
+mod launcher;
 mod menu;
 mod migemo;
 mod network;
@@ -45,6 +48,7 @@ pub fn run() {
         .manage(grep::GrepState::default())
         .manage(jobs::Jobs::default())
         .manage(terminal::Terminals::default())
+        .manage(clipboard::ClipHistory::default())
         .manage(migemo::Migemo::default())
         .register_asynchronous_uri_scheme_protocol("icon", {
             let cache = icons::IconCache::default();
@@ -54,6 +58,7 @@ pub fn run() {
             resident::build_tray(app.handle())?;
             persist::init(app.handle());
             tauri::Manager::state::<migemo::Migemo>(app).load(app.handle());
+            tauri::Manager::state::<clipboard::ClipHistory>(app).start();
             // Launched at login: stay in the menu bar / tray until asked for.
             if std::env::args().any(|a| a == "--background") {
                 #[cfg(target_os = "macos")]
@@ -71,6 +76,19 @@ pub fn run() {
         })
         .on_menu_event(|app, event| menu::forward(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
+            clipboard::clip_history,
+            clipboard::clip_set_enabled,
+            clipboard::clip_remove,
+            clipboard::clip_write_text,
+            clipboard::clip_write_files,
+            clipboard::clip_read_files,
+            launcher::launcher_apps,
+            launcher::launcher_bookmarks,
+            launcher::launcher_system_actions,
+            launcher::launcher_system_action,
+            launcher::launcher_run,
+            launcher::open_url,
+            dragout::drag_out,
             archive::zip_extract,
             archive::zip_extract_here,
             archive::zip_open,

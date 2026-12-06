@@ -51,6 +51,30 @@ export const DEFAULT_SETTINGS: Settings = {
   zipBrowse: true,
   gitStatus: true,
   terminal: true,
+  osClipboard: true,
+  dragOut: true,
+  launcher: {
+    enabled: true,
+    apps: true,
+    files: true,
+    bookmarks: true,
+    system: true,
+    calculator: true,
+    clipboard: true,
+    webSearches: [
+      { keyword: "g", name: "Google", url: "https://www.google.com/search?q={q}" },
+      { keyword: "y", name: "YouTube", url: "https://www.youtube.com/results?search_query={q}" },
+      { keyword: "w", name: "Wikipedia", url: "https://ja.wikipedia.org/w/index.php?search={q}" },
+      { keyword: "map", name: "Google マップ", url: "https://www.google.com/maps/search/{q}" },
+      { keyword: "gh", name: "GitHub", url: "https://github.com/search?q={q}" },
+      { keyword: "tr", name: "Google 翻訳", url: "https://translate.google.com/?sl=auto&tl=ja&text={q}" },
+    ],
+    snippets: [
+      { keyword: "today", name: "今日の日付", text: "{date:yyyy/MM/dd}" },
+      { keyword: "now", name: "今の日時", text: "{date:yyyy/MM/dd HH:mm}" },
+    ],
+    scripts: [],
+  },
   gestures: DEFAULT_GESTURES,
   resident: true,
   quickHotkey: navigator.userAgent.includes("Mac") ? "alt+space" : "mod+shift+space",
@@ -98,3 +122,10 @@ export const EDITOR_PRESETS: { label: string; cmd: string }[] = navigator.userAg
 
 /** Finder's tag colours by number. */
 export const TAG_COLORS = ["transparent", "#9a9aa0", "#5ac15e", "#b67ae0", "#4f9bf7", "#f2c94c", "#f2555a", "#f5a03c"];
+
+/** Saved settings over the defaults (nested groups too, so new options get their default). */
+export function mergeSettings(saved: Partial<Settings> | null | undefined): Settings {
+  const s = { ...DEFAULT_SETTINGS, ...(saved ?? {}) } as Settings;
+  s.launcher = { ...DEFAULT_SETTINGS.launcher, ...(saved?.launcher ?? {}) };
+  return s;
+}

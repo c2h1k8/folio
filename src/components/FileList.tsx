@@ -55,6 +55,7 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
     null,
     ...(entry && !entry.isDir && entry.ext === "zip" ? [{ label: "ここに展開", keys: "z x", run: () => void A.zipExtractHere() }] : []),
     ...(entry ? [{ label: "zip に圧縮", keys: "z c", run: () => void A.zipCreate() }] : []),
+    ...(entry ? [{ label: "フォルダを選んでコピー…", keys: "shift+f5", run: () => A.transferTo(false) }, { label: "フォルダを選んで移動…", keys: "shift+f6", run: () => A.transferTo(true) }] : []),
     { label: "フォルダのサイズを計算", keys: "c s", run: () => void A.computeDirSizes() },
     null,
     { label: "新規フォルダ", keys: "mod+shift+n", run: () => void A.newFolder() },

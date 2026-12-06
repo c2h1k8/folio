@@ -29,6 +29,8 @@ interface Props {
   /** Bumped by the host to focus and select the input (quick window shown again). */
   focusKey?: number;
   quick?: boolean;
+  /** Text to start with (from the launcher). */
+  initialQuery?: string;
 }
 
 /** Search by name (instant, from the index) or inside files (Grep), shared by the main window and the quick window. */
@@ -99,7 +101,7 @@ function Highlight({ name, query, regex, caseSensitive }: { name: string; query:
   return <>{parts.map(([t, m], i) => (m ? <mark key={i}>{t}</mark> : <span key={i}>{t}</span>))}</>;
 }
 
-function NameSearch({ settings, actions, folder, focusKey }: Props) {
+function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props) {
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<"all" | "dir" | "file">("all");
   const [here, setHere] = useState(false);
@@ -114,9 +116,10 @@ function NameSearch({ settings, actions, folder, focusKey }: Props) {
   const seq = useRef(0);
 
   useEffect(() => {
+    if (initialQuery) setQ(initialQuery);
     inputRef.current?.focus();
     inputRef.current?.select();
-  }, [focusKey]);
+  }, [focusKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Status is polled only while the index is being built (the quick window stays loaded,
   // hidden, all day: it must not keep working in the background).

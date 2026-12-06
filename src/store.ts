@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { api, errText } from "./api";
 import { toAccelerator } from "./platform";
-import { applyAppearance, DEFAULT_SETTINGS } from "./settings";
+import { applyAppearance, DEFAULT_SETTINGS, mergeSettings } from "./settings";
 import type { Dialog, Layout, Listing, MenuItemDef, Pane, Place, Server, Settings, SortKey, Tab, Toast } from "./types";
 import { visibleEntries } from "./view";
 
@@ -89,6 +89,7 @@ interface State {
   filterFocus: string | null;
   menu: { x: number; y: number; items: (MenuItemDef | null)[] } | null;
   dialog: Dialog | null;
+  folderPicker: { title: string; onPick: (path: string) => void } | null;
   drag: { x: number; y: number; label: string; copy: boolean; ok: boolean } | null;
 
   init(): Promise<void>;
@@ -139,6 +140,7 @@ export const useStore = create<State>((set, get) => ({
   filterFocus: null,
   menu: null,
   dialog: null,
+  folderPicker: null,
   drag: null,
 
   set: (p) => set(p),
@@ -150,7 +152,7 @@ export const useStore = create<State>((set, get) => ({
       api.loadJson("settings").catch(() => null),
       api.loadJson("session").catch(() => null),
     ]);
-    const settings: Settings = { ...DEFAULT_SETTINGS, ...parse(rawSettings) };
+    const settings: Settings = mergeSettings(parse(rawSettings) as Partial<Settings>);
     const saved = settings.startup === "restore" ? (parse(rawSession) as SavedSession | null) : null;
     applyAppearance(settings);
 

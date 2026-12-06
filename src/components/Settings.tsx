@@ -19,6 +19,7 @@ const SECTIONS = [
   { id: "features", label: "機能" },
   { id: "gestures", label: "マウスジェスチャー" },
   { id: "resident", label: "常駐・クイック検索" },
+  { id: "launcher", label: "ランチャー" },
   { id: "search", label: "検索" },
   { id: "favorites", label: "お気に入り" },
   { id: "network", label: "ネットワーク" },
@@ -57,6 +58,7 @@ export function SettingsView() {
           {section === "appearance" && <Appearance />}
           {section === "keys" && <Keys recording={recording} setRecording={setRecording} />}
           {section === "features" && <Features />}
+          {section === "launcher" && <LauncherSettingsView />}
           {section === "gestures" && <Gestures />}
           {section === "resident" && <Resident />}
           {section === "search" && <SearchSettings />}
@@ -406,6 +408,12 @@ function Features() {
       <Row label="サムネイル表示" desc="v で一覧とサムネイルを切り替え（写真・動画・PDF など）">
         <Toggle value={s.thumbnails} onChange={(v) => set({ thumbnails: v })} />
       </Row>
+      <Row label="OS のクリップボードと連携" desc={`Folio でコピーしたファイルを ${isMac ? "Finder" : "エクスプローラー"}・メール・チャットに貼り付け、ほかのアプリでコピーしたファイルを Folio に貼り付け`}>
+        <Toggle value={s.osClipboard} onChange={(v) => set({ osClipboard: v })} />
+      </Row>
+      <Row label="ほかのアプリへドラッグ" desc="ファイルをウインドウの外までドラッグすると、ほかのアプリにドロップできます（Shift で移動）">
+        <Toggle value={s.dragOut} onChange={(v) => set({ dragOut: v })} />
+      </Row>
       <Row label="zip の中を見る" desc="Enter で zip をフォルダのように開き、中身をコピーで取り出せます（z c で圧縮、z x で展開）">
         <Toggle value={s.zipBrowse} onChange={(v) => set({ zipBrowse: v })} />
       </Row>
@@ -421,6 +429,121 @@ function Features() {
       <Row label="ウインドウを閉じても常駐する" desc="クイック検索のショートカットは「常駐・クイック検索」で変更">
         <Toggle value={s.resident} onChange={(v) => set({ resident: v })} />
       </Row>
+    </>
+  );
+}
+
+type Field<T> = { key: keyof T; label: string; width?: number; mono?: boolean; multiline?: boolean; check?: boolean };
+
+/** A small table editor for lists of records (web searches, snippets, commands). */
+function ListEditor<T extends object>({ items, fields, blank, onChange, addLabel }: { items: T[]; fields: Field<T>[]; blank: T; onChange: (v: T[]) => void; addLabel: string }) {
+  const update = (i: number, k: keyof T, v: unknown) => onChange(items.map((it, j) => (j === i ? { ...it, [k]: v } : it)));
+  return (
+    <div className="list-editor">
+      {items.map((it, i) => (
+        <div key={i} className="list-editor-row">
+          {fields.map((f) =>
+            f.check ? (
+              <label key={String(f.key)} className="check small">
+                <input type="checkbox" checked={Boolean(it[f.key])} onChange={(e) => update(i, f.key, e.target.checked)} />
+                {f.label}
+              </label>
+            ) : f.multiline ? (
+              <textarea key={String(f.key)} className="text-input small multi" placeholder={f.label} value={String(it[f.key] ?? "")} spellCheck={false} onChange={(e) => update(i, f.key, e.target.value)} style={{ flex: f.width ? `0 0 ${f.width}px` : 1 }} />
+            ) : (
+              <input key={String(f.key)} className={`text-input small${f.mono ? "" : " sans"}`} placeholder={f.label} value={String(it[f.key] ?? "")} spellCheck={false} onChange={(e) => update(i, f.key, e.target.value)} style={{ flex: f.width ? `0 0 ${f.width}px` : 1 }} />
+            ),
+          )}
+          <button className="btn small ghost" title="削除" onClick={() => onChange(items.filter((_, j) => j !== i))}>×</button>
+        </div>
+      ))}
+      <button className="btn small" onClick={() => onChange([...items, { ...blank }])}>{addLabel}</button>
+    </div>
+  );
+}
+
+function LauncherSettingsView() {
+  const [s, set] = useSettings();
+  const L = s.launcher;
+  const setL = (p: Partial<typeof L>) => set({ launcher: { ...L, ...p } });
+  return (
+    <>
+      <h2>ランチャー</h2>
+      <p className="set-note">
+        クイック検索のショートカット（{formatBinding(s.quickHotkey)}）で開くランチャーです。アプリ・ファイル・ブックマーク・計算・Web 検索・クリップボード履歴などを一か所から使えます。Tab で選んだ項目の操作の一覧、{isMac ? "⌘" : "Ctrl+"}F でファイル検索に切り替えます。
+      </p>
+      <Row label="ランチャーを使う" desc="オフにするとクイック検索はファイル検索だけになります">
+        <Toggle value={L.enabled} onChange={(v) => setL({ enabled: v })} />
+      </Row>
+      <Row label="アプリ" desc={isMac ? "/Applications などのアプリ（日本語名でも英語名でも）" : "スタートメニューのアプリ"}>
+        <Toggle value={L.apps} onChange={(v) => setL({ apps: v })} />
+      </Row>
+      <Row label="ファイル" desc="高速検索のインデックスから">
+        <Toggle value={L.files} onChange={(v) => setL({ files: v })} />
+      </Row>
+      <Row label="ブラウザのブックマーク" desc={isMac ? "Chrome・Edge・Brave・Vivaldi・Arc（Safari はフルディスクアクセスが必要）" : "Chrome・Edge・Brave・Vivaldi"}>
+        <Toggle value={L.bookmarks} onChange={(v) => setL({ bookmarks: v })} />
+      </Row>
+      <Row label="システム操作" desc="ロック、スリープ、ゴミ箱を空にする、ダークモード切り替え、再起動など">
+        <Toggle value={L.system} onChange={(v) => setL({ system: v })} />
+      </Row>
+      <Row label="計算機" desc="「1+2*3」や「=sqrt(2)」で計算、Enter で結果をコピー">
+        <Toggle value={L.calculator} onChange={(v) => setL({ calculator: v })} />
+      </Row>
+      <Row label="クリップボード履歴" desc="「cb」で一覧。テキストだけを最大 300 件、この PC にだけ保存。パスワード管理アプリがコピーしたものは記録しません">
+        <span className="hotkey">
+          <Toggle value={L.clipboard} onChange={(v) => setL({ clipboard: v })} />
+          <button className="btn small ghost" onClick={() => void api.clipRemove(null).then(() => useStore.getState().toast({ kind: "success", text: "クリップボード履歴を消しました" }))}>履歴を消す</button>
+        </span>
+      </Row>
+
+      <h2 className="sub">Web 検索</h2>
+      <p className="set-note">「キーワード 検索語」で検索します（例: g 東京 天気）。URL の {"{q}"} が検索語に置き換わります。</p>
+      <ListEditor
+        items={L.webSearches}
+        fields={[
+          { key: "keyword", label: "キーワード", width: 80, mono: true },
+          { key: "name", label: "名前", width: 140 },
+          { key: "url", label: "URL（{q} が検索語）", mono: true },
+        ]}
+        blank={{ keyword: "", name: "", url: "https://" }}
+        onChange={(v) => setL({ webSearches: v })}
+        addLabel="Web 検索を追加"
+      />
+
+      <h2 className="sub">スニペット</h2>
+      <p className="set-note">
+        キーワードを入力して Enter でコピーします（「sn」で一覧）。{"{date}"}・{"{date:yyyy-MM-dd HH:mm}"}・{"{date:ddd}"}（曜日）・{"{clipboard}"} が使えます。
+      </p>
+      <ListEditor
+        items={L.snippets}
+        fields={[
+          { key: "keyword", label: "キーワード", width: 80, mono: true },
+          { key: "name", label: "名前", width: 140 },
+          { key: "text", label: "内容", multiline: true },
+        ]}
+        blank={{ keyword: "", name: "", text: "" }}
+        onChange={(v) => setL({ snippets: v })}
+        addLabel="スニペットを追加"
+      />
+
+      <h2 className="sub">コマンド</h2>
+      <p className="set-note">
+        よく使うコマンドを名前で実行します。{"{q}"} はキーワードの後に入力した文字に置き換わります（例: キーワード「ip」、コマンド「curl -s ifconfig.me」）。
+      </p>
+      <ListEditor
+        items={L.scripts}
+        fields={[
+          { key: "name", label: "名前", width: 140 },
+          { key: "keyword", label: "キーワード", width: 80, mono: true },
+          { key: "command", label: "コマンド", mono: true },
+          { key: "terminal", label: "ターミナルで", check: true },
+          { key: "showOutput", label: "結果を表示", check: true },
+        ]}
+        blank={{ name: "", keyword: "", command: "", terminal: false, showOutput: true }}
+        onChange={(v) => setL({ scripts: v })}
+        addLabel="コマンドを追加"
+      />
     </>
   );
 }
