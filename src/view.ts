@@ -18,10 +18,11 @@ export function visibleEntries(tab: Tab, opts: ViewOpts): Entry[] {
   const hit = cache.get(listing);
   if (hit && hit.key === key) return hit.result;
 
-  const q = tab.filter.toLowerCase();
+  // NFC: macOS keeps many Japanese names decomposed (か + ゛), while typed text is composed.
+  const q = tab.filter.normalize("NFC").toLowerCase();
   const dir = tab.sort.asc ? 1 : -1;
   const result = listing.entries
-    .filter((e) => (showHidden || !e.hidden) && (!q || e.name.toLowerCase().includes(q)))
+    .filter((e) => (showHidden || !e.hidden) && (!q || e.name.normalize("NFC").toLowerCase().includes(q)))
     .sort((a, b) => {
       if (foldersFirst && a.isDir !== b.isDir) return a.isDir ? -1 : 1;
       let c = 0;

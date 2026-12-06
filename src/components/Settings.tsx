@@ -14,6 +14,7 @@ const SECTIONS = [
   { id: "general", label: "一般" },
   { id: "appearance", label: "外観" },
   { id: "keys", label: "キーボード" },
+  { id: "search", label: "検索" },
   { id: "favorites", label: "お気に入り" },
   { id: "network", label: "ネットワーク" },
   { id: "about", label: "情報" },
@@ -50,6 +51,7 @@ export function SettingsView() {
           {section === "general" && <General />}
           {section === "appearance" && <Appearance />}
           {section === "keys" && <Keys recording={recording} setRecording={setRecording} />}
+          {section === "search" && <SearchSettings />}
           {section === "favorites" && <Favorites />}
           {section === "network" && <Network />}
           {section === "about" && <About />}
@@ -112,10 +114,39 @@ function General() {
       <Row label="ピン留めタブを固定" desc="ピン留めしたタブで別のフォルダを開くと、新しいタブで開きます">
         <Toggle value={s.pinnedOpensNewTab} onChange={(v) => set({ pinnedOpensNewTab: v })} />
       </Row>
+      <DefaultFiler />
       <Row label="起動時に自動アップデート" desc="新しいバージョンがあれば自動でダウンロードしてインストールします">
         <Toggle value={s.autoUpdate} onChange={(v) => set({ autoUpdate: v })} />
       </Row>
     </>
+  );
+}
+
+function DefaultFiler() {
+  const [on, setOn] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void api.isDefaultFiler().then(setOn);
+  }, []);
+  const toggle = async (v: boolean) => {
+    setBusy(true);
+    try {
+      await api.setDefaultFiler(v);
+      setOn(v);
+      useStore.getState().toast({ kind: "success", text: v ? "Folio を既定のファイラーにしました" : "既定のファイラーを元に戻しました" });
+    } catch (e) {
+      useStore.getState().toast({ kind: "error", text: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const desc = isMac
+    ? "ほかのアプリの「Finder で表示」や、フォルダを開く操作が Folio で開きます。Finder 自体（Dock・デスクトップ）はそのまま残ります。"
+    : "エクスプローラなどからフォルダやドライブを開く操作が Folio で開きます。オフにすると元に戻ります。";
+  return (
+    <Row label="Folio を既定のファイラーにする" desc={import.meta.env.DEV ? `${desc}（開発版では設定できません）` : desc}>
+      <Toggle value={on} onChange={(v) => !busy && !import.meta.env.DEV && void toggle(v)} />
+    </Row>
   );
 }
 
@@ -277,6 +308,71 @@ function Keys({ recording, setRecording }: { recording: string | null; setRecord
           })}
         </div>
       ))}
+    </>
+  );
+}
+
+function SearchSettings() {
+  const [s, set] = useSettings();
+  const [status, setStatus] = useState<{ indexed: number; building: boolean; roots: string[] } | null>(null);
+  const [excludes, setExcludes] = useState(s.searchExcludes.join(", "));
+  useEffect(() => {
+    const tick = () => void api.searchStatus().then(setStatus);
+    tick();
+    const t = setInterval(tick, 1000);
+    return () => clearInterval(t);
+  }, []);
+  const roots = s.searchRoots;
+  const addCurrent = () => {
+    const p = useStore.getState().tab().path;
+    if (!roots.includes(p)) set({ searchRoots: [...(roots.length ? roots : status?.roots ?? []), p] });
+  };
+  return (
+    <>
+      <h2>検索</h2>
+      <p className="set-note">
+        <kbd>{formatBinding(bindingsOf("search")[0] ?? "mod+f")}</kbd> で、対象フォルダ内のすべてのファイル名・フォルダ名から瞬時に検索できます（Everything 方式）。
+        名前の一覧はメモリ上に作られ、ファイルの追加・削除・名前変更は自動で反映されます。
+      </p>
+      <Row label="検索インデックスを使う" desc={status ? (status.building ? `作成中… ${status.indexed.toLocaleString()} 件` : `${status.indexed.toLocaleString()} 件を登録済み`) : ""}>
+        <Toggle value={s.searchEnabled} onChange={(v) => set({ searchEnabled: v })} />
+      </Row>
+      <div className="set-row column">
+        <div className="set-label">
+          <div>対象フォルダ</div>
+          <div className="set-desc">ドライブ全体（例: {isMac ? "/" : "C:\\ や D:\\"}）も指定できます。NAS を含めると作成に時間がかかります。</div>
+        </div>
+        {(roots.length ? roots : status?.roots ?? []).map((r) => (
+          <div key={r} className="list-row">
+            <div className="list-main">{r}{!roots.length && <span className="set-desc"> （既定）</span>}</div>
+            <button
+              className="btn small danger"
+              onClick={() => set({ searchRoots: (roots.length ? roots : status?.roots ?? []).filter((x) => x !== r) })}
+            >
+              外す
+            </button>
+          </div>
+        ))}
+        <div className="keys-toolbar">
+          <button className="btn" onClick={addCurrent}>今開いているフォルダを追加</button>
+          {roots.length > 0 && <button className="btn ghost" onClick={() => set({ searchRoots: [] })}>既定に戻す</button>}
+        </div>
+      </div>
+      <Row label="隠しファイルも対象にする">
+        <Toggle value={s.searchHidden} onChange={(v) => set({ searchHidden: v })} />
+      </Row>
+      <div className="set-row column">
+        <div className="set-label">
+          <div>除外するフォルダ名</div>
+          <div className="set-desc">カンマ区切り。この名前のフォルダの中は登録しません</div>
+        </div>
+        <input
+          className="text-input"
+          value={excludes}
+          onChange={(e) => setExcludes(e.target.value)}
+          onBlur={() => set({ searchExcludes: excludes.split(",").map((x) => x.trim()).filter(Boolean) })}
+        />
+      </div>
     </>
   );
 }

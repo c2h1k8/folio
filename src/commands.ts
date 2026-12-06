@@ -41,6 +41,7 @@ export const COMMANDS: Command[] = [
   { id: "go-documents", category: "移動", title: "書類へ", keys: ["g c"], run: () => A.goPlace("documents") },
   { id: "go-downloads", category: "移動", title: "ダウンロードへ", keys: ["g d"], run: () => A.goPlace("downloads") },
   { id: "goto", category: "移動", title: "パスを入力して移動…", keys: ["mod+l"], run: () => S().patchTab(A.current().tab.id, { editingPath: true }) },
+  { id: "search", category: "移動", title: "PC 全体からファイル / フォルダを検索", keys: ["mod+f", "mod+shift+f"], run: () => S().set({ searchOpen: true }) },
   { id: "filter", category: "移動", title: "絞り込み", keys: ["/"], run: () => S().set({ filterFocus: A.current().tab.id }) },
   { id: "escape", category: "移動", title: "絞り込み / マークを解除", keys: ["escape"], run: A.escape },
   { id: "connect", category: "移動", title: "サーバへ接続…", keys: ["mod+shift+k"], run: () => A.connectDialog() },

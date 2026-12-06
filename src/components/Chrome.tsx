@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
+import { beginDrag, dragJustEnded } from "../dnd";
 import { COMMANDS, bindingsOf, formatBinding } from "../commands";
 import { composing, isMac } from "../platform";
-import { mountRoot, useStore } from "../store";
+import { mountRoot, paneCount, useStore } from "../store";
 import type { Layout, MenuItemDef } from "../types";
-import { DRAG_MIME } from "./FileList";
 import { LayoutIcon } from "./Icon";
 
 const LAYOUTS: { id: Layout; label: string }[] = [
@@ -66,24 +66,24 @@ function SideItem(props: {
   on?: boolean;
   dim?: boolean;
   badge?: string;
+  drop?: Record<string, string | number>;
   onClick: () => void;
   onMenu?: (e: React.MouseEvent) => void;
-  drag?: { onDragStart: (e: React.DragEvent) => void; onDragOver: (e: React.DragEvent) => void; onDrop: (e: React.DragEvent) => void; over: boolean };
+  onMouseDown?: (e: React.MouseEvent) => void;
 }) {
+  const data = Object.fromEntries(Object.entries(props.drop ?? {}).map(([k, v]) => [`data-${k}`, v]));
   return (
     <button
-      className={`side-item${props.on ? " on" : ""}${props.dim ? " dim" : ""}${props.drag?.over ? " drop" : ""}`}
+      className={`side-item${props.on ? " on" : ""}${props.dim ? " dim" : ""}`}
       title={props.title}
-      onClick={props.onClick}
+      {...data}
+      onMouseDown={props.onMouseDown}
+      onClick={() => !dragJustEnded() && props.onClick()}
       onContextMenu={(e) => {
         if (!props.onMenu) return;
         e.preventDefault();
         props.onMenu(e);
       }}
-      draggable={!!props.drag}
-      onDragStart={props.drag?.onDragStart}
-      onDragOver={props.drag?.onDragOver}
-      onDrop={props.drag?.onDrop}
     >
       <span className={`side-dot k-${props.dot}`} />
       <span className="side-label">{props.label}</span>
@@ -92,34 +92,27 @@ function SideItem(props: {
   );
 }
 
-const FAV_MIME = "application/x-folio-fav";
+/** Show a folder: switch to a tab that already shows it, otherwise open it in the active tab. */
+export function showFolder(path: string) {
+  const s = useStore.getState();
+  const visible = paneCount(s.layout);
+  const order = [s.activePane, ...Array.from({ length: visible }, (_, i) => i).filter((i) => i !== s.activePane)];
+  for (const pi of order) {
+    const ti = s.panes[pi].tabs.findIndex((t) => t.path === path);
+    if (ti >= 0) return s.activateTab(pi, ti);
+  }
+  void s.navigate(s.activePane, path);
+}
 
 export function Sidebar() {
   const places = useStore((s) => s.places);
   const settings = useStore((s) => s.settings);
   const discovered = useStore((s) => s.discovered);
   const activePath = useStore((s) => (s.ready ? s.tab().path : ""));
-  const [over, setOver] = useState<number | null>(null);
   const [scanning, setScanning] = useState(false);
   const st = useStore.getState;
-  const go = (path: string) => void st().navigate(st().activePane, path);
   const menu = (e: React.MouseEvent, items: (MenuItemDef | null)[]) => st().set({ menu: { x: e.clientX, y: e.clientY, items } });
-
   const favs = settings.favorites;
-  const onFavDrop = (e: React.DragEvent, at: number) => {
-    setOver(null);
-    const fav = e.dataTransfer.getData(FAV_MIME);
-    const files = e.dataTransfer.getData(DRAG_MIME);
-    e.preventDefault();
-    e.stopPropagation();
-    if (fav) A.moveFavorite(Number(fav), at);
-    else if (files) (JSON.parse(files) as string[]).forEach((p) => A.addFavorite(p));
-  };
-  const allowFav = (e: React.DragEvent, at: number) => {
-    if (!e.dataTransfer.types.includes(FAV_MIME) && !e.dataTransfer.types.includes(DRAG_MIME)) return;
-    e.preventDefault();
-    setOver(at);
-  };
 
   const rescan = async () => {
     setScanning(true);
@@ -133,8 +126,8 @@ export function Sidebar() {
   const remoteRoots = new Set(Object.keys(settings.remotes));
 
   return (
-    <nav className="sidebar" onDragLeave={() => setOver(null)}>
-      <div className="side-group" onDragOver={(e) => allowFav(e, favs.length)} onDrop={(e) => onFavDrop(e, favs.length)}>
+    <nav className="sidebar">
+      <div className="side-group" data-drop="favs">
         <div className="side-title">お気に入り</div>
         {favs.map((f, i) => (
           <SideItem
@@ -143,26 +136,22 @@ export function Sidebar() {
             title={f.path}
             dot="fav"
             on={activePath === f.path}
-            onClick={() => go(f.path)}
+            drop={{ drop: "fav", index: i }}
+            onMouseDown={(e) => beginDrag(e, () => ({ kind: "fav", index: i, label: f.name }))}
+            onClick={() => showFolder(f.path)}
             onMenu={(e) =>
               menu(e, [
-                { label: "開く", run: () => go(f.path) },
+                { label: "開く", run: () => showFolder(f.path) },
                 { label: "新しいタブで開く", run: () => st().newTab(st().activePane, f.path) },
                 null,
                 { label: "名前を変更", run: () => A.renameFavorite(f.path) },
                 { label: "お気に入りから削除", danger: true, run: () => A.removeFavorite(f.path) },
               ])
             }
-            drag={{
-              over: over === i,
-              onDragStart: (e) => e.dataTransfer.setData(FAV_MIME, String(i)),
-              onDragOver: (e) => { e.stopPropagation(); allowFav(e, i); },
-              onDrop: (e) => onFavDrop(e, i),
-            }}
           />
         ))}
         {favs.length === 0 && (
-          <div className={`side-hint${over !== null ? " drop" : ""}`}>
+          <div className="side-hint">
             フォルダをここへドラッグ、または <kbd>{keyOf("favorite")}</kbd> で追加
           </div>
         )}
@@ -171,7 +160,7 @@ export function Sidebar() {
       <div className="side-group">
         <div className="side-title">よく使う項目</div>
         {places.filter((p) => p.kind !== "volume").map((p) => (
-          <SideItem key={p.path} label={p.name} title={p.path} dot={p.kind} on={activePath === p.path} onClick={() => go(p.path)} />
+          <SideItem key={p.path} label={p.name} title={p.path} dot={p.kind} on={activePath === p.path} drop={{ drop: "folder", path: p.path }} onClick={() => showFolder(p.path)} />
         ))}
       </div>
 
@@ -185,7 +174,8 @@ export function Sidebar() {
             dot="volume"
             badge={remoteRoots.has(mountRoot(p.path) ?? "") ? "NET" : undefined}
             on={activePath === p.path}
-            onClick={() => go(p.path)}
+            drop={{ drop: "folder", path: p.path }}
+            onClick={() => showFolder(p.path)}
           />
         ))}
       </div>
@@ -213,7 +203,20 @@ export function Sidebar() {
           />
         ))}
         {others.map((s) => (
-          <SideItem key={s.url} label={s.name} title={`${s.url}（自動検出）`} dot="server" dim onClick={() => void A.connectTo(s.url)} onMenu={(e) => menu(e, [{ label: "接続して開く", run: () => void A.connectTo(s.url) }, { label: "ネットワークに保存", run: () => st().updateSettings((x) => ({ servers: [...x.servers, s] })) }])} />
+          <SideItem
+            key={s.url}
+            label={s.name}
+            title={`${s.url}（自動検出）`}
+            dot="server"
+            dim
+            onClick={() => void A.connectTo(s.url)}
+            onMenu={(e) =>
+              menu(e, [
+                { label: "接続して開く", run: () => void A.connectTo(s.url) },
+                { label: "ネットワークに保存", run: () => st().updateSettings((x) => ({ servers: [...x.servers, s] })) },
+              ])
+            }
+          />
         ))}
         <button className="side-item add" onClick={() => A.connectDialog()}>
           <span className="side-plus">+</span>
@@ -221,6 +224,18 @@ export function Sidebar() {
         </button>
       </div>
     </nav>
+  );
+}
+
+/** Follows the mouse while dragging. */
+export function DragGhost() {
+  const drag = useStore((s) => s.drag);
+  if (!drag) return null;
+  return (
+    <div className={`drag-ghost${drag.ok ? "" : " no"}`} style={{ left: drag.x + 14, top: drag.y + 10 }}>
+      {drag.ok && drag.copy && <span className="drag-plus">+</span>}
+      {drag.label}
+    </div>
   );
 }
 
@@ -334,8 +349,8 @@ export function Palette() {
     const s = useStore.getState();
     const all: PaletteItem[] = [
       ...COMMANDS.map((c) => ({ id: c.id, title: c.title, sub: c.category, keys: keyOf(c.id), run: c.run })),
-      ...s.settings.favorites.map((f) => ({ id: `fav:${f.path}`, title: `お気に入り: ${f.name}`, sub: f.path, run: () => void s.navigate(s.activePane, f.path) })),
-      ...s.places.map((p) => ({ id: `place:${p.path}`, title: `移動: ${p.name}`, sub: p.path, run: () => void s.navigate(s.activePane, p.path) })),
+      ...s.settings.favorites.map((f) => ({ id: `fav:${f.path}`, title: `お気に入り: ${f.name}`, sub: f.path, run: () => showFolder(f.path) })),
+      ...s.places.map((p) => ({ id: `place:${p.path}`, title: `移動: ${p.name}`, sub: p.path, run: () => showFolder(p.path) })),
       ...s.settings.servers.map((v) => ({ id: `srv:${v.url}`, title: `接続: ${v.name}`, sub: v.url, run: () => void A.connectTo(v.url) })),
     ];
     const scored = q

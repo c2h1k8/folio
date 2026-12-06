@@ -18,6 +18,10 @@ export const DEFAULT_SETTINGS: Settings = {
   favorites: [],
   servers: [],
   remotes: {},
+  searchEnabled: true,
+  searchRoots: [],
+  searchExcludes: ["node_modules", ".git", "Caches", ".Trash", "$RECYCLE.BIN", "System Volume Information", "AppData"],
+  searchHidden: false,
 };
 
 export const ACCENTS = ["#8ea2ff", "#b48cff", "#5fd4a8", "#4cc9f0", "#f5b454", "#ff7a90", "#e8e8e8"];

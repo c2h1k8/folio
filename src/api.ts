@@ -8,7 +8,31 @@ export interface Preview {
   truncated: boolean;
 }
 
+export interface SearchHit {
+  path: string;
+  name: string;
+  parent: string;
+  isDir: boolean;
+  size: number;
+  modified: number;
+}
+export interface SearchResult {
+  hits: SearchHit[];
+  total: number;
+  indexed: number;
+  building: boolean;
+  millis: number;
+}
+export interface SearchStatus {
+  indexed: number;
+  building: boolean;
+  roots: string[];
+}
+
 export const api = {
+  searchConfigure: (roots: string[], excludes: string[], hidden: boolean) => invoke<SearchStatus>("search_configure", { roots, excludes, hidden }),
+  searchStatus: () => invoke<SearchStatus>("search_status"),
+  searchQuery: (query: string, kind: string, scope: string | null, limit: number) => invoke<SearchResult>("search_query", { query, kind, scope, limit }),
   listDir: (path: string) => invoke<Listing>("list_dir", { path }),
   homeDir: () => invoke<string>("home_dir"),
   places: () => invoke<Place[]>("places"),
@@ -23,6 +47,10 @@ export const api = {
   openTerminal: (path: string) => invoke<void>("open_terminal", { path }),
   quickLook: (path: string) => invoke<void>("quick_look", { path }),
   readPreview: (path: string) => invoke<Preview>("read_preview", { path }),
+  dirsOf: (paths: string[]) => invoke<string[]>("dirs_of", { paths }),
+  takePendingOpens: () => invoke<string[]>("take_pending_opens"),
+  isDefaultFiler: () => invoke<boolean>("is_default_filer"),
+  setDefaultFiler: (enable: boolean) => invoke<void>("set_default_filer", { enable }),
   mountSource: (path: string) => invoke<string | null>("mount_source", { path }),
   discoverServers: () => invoke<{ name: string; host: string; url: string }[]>("discover_servers"),
   connectServer: (url: string) => invoke<string | null>("connect_server", { url }),
