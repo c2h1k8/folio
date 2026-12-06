@@ -28,6 +28,7 @@ pub fn run() {
             default_app::deliver(app, args.into_iter().skip(1).collect());
         }))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -125,6 +126,8 @@ pub fn run() {
             persist::load_json,
             persist::save_json,
             persist::config_dir,
+            persist::write_text_file,
+            persist::read_text_file,
             search::search_configure,
             search::search_status,
             search::search_query,

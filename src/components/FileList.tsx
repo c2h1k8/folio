@@ -1,12 +1,12 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as A from "../actions";
 import * as O from "../organize";
 import { beginDrag, dragJustEnded } from "../dnd";
 import { composing, isMac, mod } from "../platform";
 import { ROW_HEIGHT, TAG_COLORS } from "../settings";
 import { useStore } from "../store";
-import type { Entry, MenuItemDef, SortKey, Tab } from "../types";
+import type { ColumnKey, Entry, MenuItemDef, Settings, SortKey, Tab } from "../types";
 import { formatDate, formatSize, visibleEntries } from "../view";
 import { FileIcon, iconUrl, thumbUrl } from "./Icon";
 
@@ -88,6 +88,9 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
     if (entries.length) virt.scrollToIndex(tab.cursor, { align: "auto" });
   }, [tab.cursor, entries.length, virt]);
 
+  const [flistRef, width] = useWidth();
+  const layout = columnLayout(width, settings);
+
   const marked = new Set(tab.marked);
   const cut = clipboard?.mode === "cut" ? new Set(clipboard.paths) : null;
   const focus = () => useStore.getState().setActivePane(paneIdx);
@@ -133,9 +136,19 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
       </div>
     );
 
+  const dateMode = layout.short ? "short" : settings.dateFormat;
+  const cell = (key: ColumnKey, entry: Entry) => {
+    switch (key) {
+      case "modified": return <span key={key} className="c-mod">{formatDate(entry.modified, dateMode)}</span>;
+      case "created": return <span key={key} className="c-mod">{formatDate(entry.created, dateMode)}</span>;
+      case "size": return <span key={key} className="c-size">{entry.isDir ? (tab.dirSizes?.[entry.path] !== undefined ? formatSize(entry.size) : "—") : formatSize(entry.size)}</span>;
+      case "ext": return <span key={key} className="c-ext">{entry.isDir ? "フォルダ" : entry.ext.toUpperCase() || "—"}</span>;
+    }
+  };
+
   return (
-    <div className={`flist${tab.offline ? " stale" : ""}`} onMouseDown={focus}>
-      <ColumnHeader tab={tab} />
+    <div ref={flistRef} className={`flist${tab.offline ? " stale" : ""}`} onMouseDown={focus} style={{ "--cols": layout.template } as React.CSSProperties}>
+      <ColumnHeader tab={tab} cols={layout.cols} />
       <div
         ref={scrollRef}
         className="flist-scroll"
@@ -146,15 +159,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
         {!tab.listing ? (
           tab.loading ? <div className="flist-empty"><span className="spin" /> 読み込み中…</div> : null
         ) : entries.length === 0 ? (
-          <div className="flist-empty">
-            {tab.filter
-              ? `「${tab.filter}」に一致する項目はありません`
-              : tab.path.startsWith("folio://tag")
-                ? `このタグの付いた項目はありません。ファイルを選んで ${isMac ? "⌥" : "Alt+"}1〜7、またはサイドバーのタグへドラッグで付けられます`
-                : tab.path.startsWith("folio://")
-                  ? "見つかりませんでした"
-                  : "空のフォルダ"}
-          </div>
+          <EmptyState tab={tab} canPaste={!!clipboard} />
         ) : (
           <div style={{ height: virt.getTotalSize(), position: "relative" }}>
             {virt.getVirtualItems().map((v) => {
@@ -195,15 +200,42 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                     {tab.git?.items[entry.name] && <span className={`git-mark git-${GIT_CLASS[tab.git.items[entry.name]]}`} title={GIT_LABEL[tab.git.items[entry.name]]}>{tab.git.items[entry.name]}</span>}
                     {tab.compare?.[entry.path] && tab.compare[entry.path] !== "same" && <span className={`cmp-badge cmp-${tab.compare[entry.path]}`}>{CMP_LABEL[tab.compare[entry.path]]}</span>}
                   </span>
-                  <span className="c-mod">{formatDate(entry.modified, settings.dateFormat)}</span>
-                  <span className="c-size">{entry.isDir ? (tab.dirSizes?.[entry.path] !== undefined ? formatSize(entry.size) : "—") : formatSize(entry.size)}</span>
-                  <span className="c-ext">{entry.isDir ? "フォルダ" : entry.ext.toUpperCase() || "—"}</span>
+                  {layout.cols.map((c) => cell(c.key, entry))}
                 </div>
               );
             })}
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** What an empty list says, with the next step as buttons. */
+function EmptyState({ tab, canPaste }: { tab: Tab; canPaste: boolean }) {
+  const st = useStore.getState;
+  if (tab.filter)
+    return (
+      <div className="flist-empty">
+        <p>「{tab.filter}」に一致する項目はありません</p>
+        <div className="empty-actions">
+          <button className="btn small" onClick={() => st().patchTab(tab.id, { filter: "", cursor: 0 })}>絞り込みを解除</button>
+        </div>
+      </div>
+    );
+  if (tab.path.startsWith("folio://tag"))
+    return <div className="flist-empty"><p>このタグの付いた項目はありません</p><p className="empty-hint">ファイルを選んで {isMac ? "⌥" : "Alt+"}1〜7 を押すか、サイドバーのタグへドラッグすると付けられます</p></div>;
+  if (tab.path.startsWith("folio://")) return <div className="flist-empty"><p>見つかりませんでした</p></div>;
+  if (/\.zip([\\/]|$)/i.test(tab.path)) return <div className="flist-empty"><p>空のフォルダ</p></div>;
+  return (
+    <div className="flist-empty">
+      <p>空のフォルダ</p>
+      <div className="empty-actions">
+        <button className="btn small" onClick={() => void A.newFolder()}>新規フォルダ</button>
+        <button className="btn small" onClick={() => void A.newFile()}>新規ファイル</button>
+        {canPaste && <button className="btn small" onClick={() => void A.paste()}>貼り付け</button>}
+      </div>
+      <p className="empty-hint">ほかのアプリやペインからファイルをドラッグしても入れられます</p>
     </div>
   );
 }
@@ -299,9 +331,66 @@ function Thumb({ entry }: { entry: Entry }) {
   );
 }
 
-function ColumnHeader({ tab }: { tab: Tab }) {
+export const COLUMNS: { key: ColumnKey; label: string; cls: string }[] = [
+  { key: "modified", label: "更新日", cls: "c-mod" },
+  { key: "created", label: "作成日", cls: "c-mod" },
+  { key: "size", label: "サイズ", cls: "c-size" },
+  { key: "ext", label: "種類", cls: "c-ext" },
+];
+/** When the pane is too narrow, columns are dropped in this order. */
+const DROP_ORDER: ColumnKey[] = ["ext", "created", "modified", "size"];
+const NAME_MIN = 170;
+const SIDE = 36; // row padding and margins
+const GAP = 10;
+
+/**
+ * The columns that fit: every column chosen in the settings while the name keeps room; when it
+ * doesn't, dates get a short form ("26/12/06") first, then columns go one by one.
+ */
+export function columnLayout(width: number, settings: Settings) {
+  const dateW = (short: boolean) => (short ? 70 : settings.dateFormat === "relative" ? 84 : 132);
+  const widthOf = (k: ColumnKey, short: boolean) => (k === "size" ? 74 : k === "ext" ? 64 : dateW(short));
+  let keys = COLUMNS.filter((c) => settings.columns[c.key]).map((c) => c.key);
+  const need = (ks: ColumnKey[], short: boolean) => SIDE + NAME_MIN + ks.reduce((n, k) => n + widthOf(k, short) + GAP, 0);
+  let short = false;
+  if (width && need(keys, false) > width) {
+    short = settings.dateFormat === "absolute" && keys.some((k) => k === "modified" || k === "created");
+    for (const k of DROP_ORDER) {
+      if (need(keys, short) <= width) break;
+      keys = keys.filter((x) => x !== k);
+    }
+  }
+  const cols = COLUMNS.filter((c) => keys.includes(c.key));
+  return { cols, short, template: ["minmax(0,1fr)", ...cols.map((c) => `${widthOf(c.key, short)}px`)].join(" ") };
+}
+
+/** A callback ref and the element's width, kept up to date. */
+function useWidth(): [(el: HTMLElement | null) => void, number] {
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  const [w, setW] = useState(0);
+  useLayoutEffect(() => {
+    if (!el) return;
+    setW(el.clientWidth);
+    const ro = new ResizeObserver(() => setW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el]);
+  return [setEl, w];
+}
+
+/** Right-click on the column header: choose the columns. */
+export function columnMenu(): MenuItemDef[] {
+  const st = useStore.getState();
+  return COLUMNS.map((c) => ({
+    label: `${st.settings.columns[c.key] ? "✓ " : "　"}${c.label}`,
+    run: () => useStore.getState().updateSettings((s) => ({ columns: { ...s.columns, [c.key]: !s.columns[c.key] } })),
+  }));
+}
+
+function ColumnHeader({ tab, cols }: { tab: Tab; cols: typeof COLUMNS }) {
   const col = (key: SortKey, label: string, cls: string) => (
     <button
+      key={key}
       className={`${cls}${tab.sort.key === key ? " sorted" : ""}`}
       onClick={() => useStore.getState().patchTab(tab.id, { sort: { key, asc: tab.sort.key === key ? !tab.sort.asc : true } })}
     >
@@ -310,11 +399,17 @@ function ColumnHeader({ tab }: { tab: Tab }) {
     </button>
   );
   return (
-    <div className="flist-head">
+    <div
+      className="flist-head"
+      title="右クリックで表示する列を選べます"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        useStore.getState().set({ menu: { x: e.clientX, y: e.clientY, items: columnMenu() } });
+      }}
+    >
       {col("name", "名前", "c-name")}
-      {col("modified", "更新日", "c-mod")}
-      {col("size", "サイズ", "c-size")}
-      {col("ext", "種類", "c-ext")}
+      {cols.map((c) => col(c.key, c.label, c.cls))}
     </div>
   );
 }

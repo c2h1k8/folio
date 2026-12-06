@@ -6,6 +6,8 @@ export interface Entry {
   hidden: boolean;
   size: number;
   modified: number;
+  /** 0 when the file system doesn't record it. */
+  created: number;
   ext: string;
   /** Search results / tag views: the folder the item is in. */
   dir?: string;
@@ -50,7 +52,10 @@ export interface Place {
   kind: string;
 }
 
-export type SortKey = "name" | "ext" | "size" | "modified";
+export type SortKey = "name" | "ext" | "size" | "modified" | "created";
+
+/** Optional columns of the file list (the name is always shown). */
+export type ColumnKey = "modified" | "created" | "size" | "ext";
 
 export interface Tab {
   id: string;
@@ -123,6 +128,8 @@ export interface Settings {
   fontSize: number;
   density: "compact" | "normal" | "comfy";
   dateFormat: "absolute" | "relative";
+  /** Columns shown in the file list. Narrow panes drop the less important ones first. */
+  columns: Record<ColumnKey, boolean>;
   showSidebar: boolean;
   showPreview: boolean;
   /** Command id → key bindings that replace the defaults. */
