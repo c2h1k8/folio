@@ -375,6 +375,12 @@ kbd {
 .swatch.custom input { position: absolute; inset: 0; opacity: 0; }
 .keys-toolbar { display: flex; gap: 10px; margin-bottom: 12px; }
 .keys-group { margin-bottom: 18px; }
+.keys-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+.keys-tabs button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid var(--line); color: var(--text-2); font-size: 12px; }
+.keys-tabs button:hover { background: var(--panel-2); color: var(--text); }
+.keys-tabs button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.keys-tabs.searching button { opacity: .6; }
+.keys-tab-n { font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .keys-cat { font-size: 11px; font-weight: 600; letter-spacing: .06em; color: var(--dim); padding: 6px 0; border-bottom: 1px solid var(--line); }
 .key-row { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 4px 6px; border-radius: 6px; }
 .key-row:hover { background: var(--panel-2); }
@@ -794,3 +800,49 @@ select.text-input { appearance: auto; }
 .layout-single .pane.active::before { opacity: 0; }
 .layout-single .pane-num { display: none; }
 .dialog.batch:focus, .dialog.wide:focus { outline: none; }
+
+/* "?": the shortcut sheet over the window */
+.keysheet {
+  width: min(1080px, 94vw); max-height: 84vh; display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 12px; background: var(--glass); backdrop-filter: blur(20px);
+  border: 1px solid var(--line-2); box-shadow: 0 30px 80px -20px rgba(0,0,0,.7);
+  animation: pop .14s cubic-bezier(.2,.9,.3,1.2);
+}
+.keysheet-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.keysheet-title { font-weight: 700; font-size: 14px; white-space: nowrap; }
+.keysheet-search { flex: 1; max-width: 320px; margin-left: auto; }
+.keysheet-body { overflow-y: auto; padding: 12px 16px 16px; column-width: 300px; column-gap: 28px; }
+.keysheet-group { break-inside: avoid; margin-bottom: 16px; }
+.keysheet-group h3 { margin: 0 0 4px; padding-bottom: 4px; font-size: 11px; font-weight: 600; letter-spacing: .06em; color: var(--accent); border-bottom: 1px solid var(--line); }
+.keysheet-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 24px; font-size: 12px; color: var(--text-2); }
+.keysheet-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keysheet-keys { display: flex; gap: 4px; flex: none; }
+.keysheet-keys kbd { font-size: 10.5px; }
+
+/* ▸ open a folder in place in the list */
+.disclose { flex: none; width: 12px; margin-right: -4px; display: inline-grid; place-items: center; font-size: 10px; color: var(--dim); transition: transform .12s; border-radius: 3px; }
+.disclose:not(.none):hover { color: var(--text); background: var(--panel-2); }
+.disclose.open { transform: rotate(90deg); }
+.disclose .spin.small { width: 9px; height: 9px; }
+
+/* sidebar folder tree */
+.tree-item { gap: 4px; }
+.tree-item .side-chev { flex: none; width: 12px; text-align: center; font-size: 9px; }
+.tree-item .side-chev:hover { color: var(--text); }
+.tree-item .side-chev.empty { visibility: hidden; }
+.tree-item .spin { margin-left: auto; width: 8px; height: 8px; }
+.tree-item:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* settings: sidebar groups, shown / hidden and their order */
+.side-order { display: flex; flex-direction: column; gap: 2px; width: 100%; max-width: 360px; }
+.side-order-row { display: flex; align-items: center; justify-content: space-between; padding: 3px 6px; border-radius: 6px; }
+.side-order-row:hover { background: var(--panel-2); }
+.side-order-row.off .check { color: var(--dim); }
+.side-order-btns { display: flex; gap: 2px; }
+.side-order-btns .icon-btn:disabled { opacity: .3; }
+.side-order > .btn { align-self: flex-start; margin-top: 6px; }
+.keysheet-row.bykey { justify-content: flex-start; }
+.keysheet-row.bykey .keysheet-keys { min-width: 92px; }
+.keysheet-row.bykey.free kbd { opacity: .45; }
+.keysheet-row.bykey.prefix .keysheet-name { color: var(--dim); }
+.keysheet-head .segments { flex: none; }

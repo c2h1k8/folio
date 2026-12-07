@@ -1,5 +1,7 @@
 /** The terminal panel under the panes: open / close, follow the folder on screen. */
 import { create } from "zustand";
+import { api } from "./api";
+import { isMac } from "./platform";
 import { useStore } from "./store";
 
 interface TermState {
@@ -9,6 +11,12 @@ interface TermState {
   cdTo: string | null;
   /** A command to type into the shell (launcher ">", script commands). */
   run: string | null;
+  /** Hide the panel when the shell `run` was typed into exits (launcher ">>"). */
+  closeOnExit: boolean;
+  /** Bumped to start a new shell (after one exited). */
+  gen: number;
+  /** The shell has exited: the next open / run starts a new one. */
+  exited: boolean;
   focusNonce: number;
 }
 
@@ -17,14 +25,32 @@ export const useTerminal = create<TermState>(() => ({
   height: Number(localStorage.getItem("folio.termHeight")) || 260,
   cdTo: null,
   run: null,
+  closeOnExit: false,
+  gen: 0,
+  exited: false,
   focusNonce: 0,
 }));
 
-/** Runs a command in the terminal panel (opening it). */
-export function runInTerminal(cmd: string) {
+/** A new shell in place of one that exited. */
+const revive = (t: TermState) => (t.exited ? { gen: t.gen + 1, exited: false } : {});
+
+/**
+ * Runs a command in the terminal chosen in the settings: the panel (opening it), or a new
+ * Command Prompt / PowerShell / Terminal window. With `close`, the shell ends after the command
+ * (the panel hides, the window closes).
+ */
+export function runInTerminal(cmd: string, close = false) {
   const s = useStore.getState();
+  const target = s.settings.shellTarget;
+  if (target !== "internal") {
+    void api.runInShellWindow(cmd, terminalCwd(), target, !close).catch((e) => s.toast({ kind: "error", text: String(e) }));
+    return;
+  }
   if (!s.settings.terminal) return s.toast({ kind: "info", text: "ターミナルは 設定 → 機能 でオフになっています" });
-  useTerminal.setState((t) => ({ open: true, run: cmd, focusNonce: t.focusNonce + 1 }));
+  const win = !isMac && navigator.userAgent.includes("Windows");
+  // The panel's shell is cmd on Windows, the login shell elsewhere.
+  const line = close ? (win ? `${cmd} & exit` : `${cmd}; exit`) : cmd;
+  useTerminal.setState((t) => ({ ...revive(t), open: true, run: line, closeOnExit: close, focusNonce: t.focusNonce + 1 }));
 }
 
 const realFolder = () => {
@@ -36,7 +62,7 @@ export function toggleTerminal() {
   const s = useStore.getState();
   if (!s.settings.terminal) return s.toast({ kind: "info", text: "ターミナルは 設定 → 機能 でオフになっています" });
   const open = !useTerminal.getState().open;
-  useTerminal.setState((t) => ({ open, focusNonce: open ? t.focusNonce + 1 : t.focusNonce }));
+  useTerminal.setState((t) => ({ ...(open ? revive(t) : {}), open, focusNonce: open ? t.focusNonce + 1 : t.focusNonce }));
   if (!open) document.querySelector<HTMLElement>(".pane.active .flist-scroll")?.focus();
 }
 
@@ -46,7 +72,7 @@ export function terminalHere() {
   if (!s.settings.terminal) return s.toast({ kind: "info", text: "ターミナルは 設定 → 機能 でオフになっています" });
   const dir = realFolder();
   if (!dir) return s.toast({ kind: "info", text: "このフォルダではターミナルを開けません" });
-  useTerminal.setState((t) => ({ open: true, cdTo: dir, focusNonce: t.focusNonce + 1 }));
+  useTerminal.setState((t) => ({ ...revive(t), open: true, cdTo: dir, focusNonce: t.focusNonce + 1 }));
 }
 
 export const terminalCwd = () => realFolder() ?? useStore.getState().home;

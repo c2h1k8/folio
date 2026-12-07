@@ -660,6 +660,54 @@ pub fn open_terminal(path: String) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| format!("ターミナルを開けません: {e}"))
 }
 
+/// Runs a command in a new window of a terminal outside Folio: on Windows `kind` picks the Command
+/// Prompt ("cmd") or PowerShell ("powershell"); elsewhere it is the OS terminal app. With
+/// `keep_open` false the window closes when the command ends.
+#[tauri::command]
+pub fn run_in_shell_window(command: String, cwd: Option<String>, kind: String, keep_open: bool) -> Result<(), String> {
+    let dir = cwd
+        .filter(|d| std::path::Path::new(d).is_dir())
+        .or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| ".".into());
+    #[cfg(windows)]
+    let r = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x10;
+        let mut c = if kind == "powershell" {
+            let mut c = std::process::Command::new("powershell");
+            c.arg("-NoLogo");
+            if keep_open {
+                c.arg("-NoExit");
+            }
+            c.args(["-Command", &command]);
+            c
+        } else {
+            // cmd parses its own command line: pass it as is, not quoted the way Rust quotes args.
+            let mut c = std::process::Command::new("cmd");
+            c.raw_arg(format!("/{} {}", if keep_open { "K" } else { "C" }, command));
+            c
+        };
+        c.current_dir(&dir).creation_flags(CREATE_NEW_CONSOLE).spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let r = {
+        let _ = kind;
+        let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+        let line = format!("cd {} && {}{}", q(&dir), command, if keep_open { "" } else { "; exit" });
+        let esc = line.replace('\\', "\\\\").replace('"', "\\\"");
+        std::process::Command::new("osascript")
+            .args(["-e", &format!("tell application \"Terminal\"\nactivate\ndo script \"{esc}\"\nend tell")])
+            .spawn()
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let r = {
+        let _ = kind;
+        let script = if keep_open { format!("{command}; exec \"${{SHELL:-sh}}\"") } else { command };
+        std::process::Command::new("x-terminal-emulator").current_dir(&dir).args(["-e", "sh", "-c", &script]).spawn()
+    };
+    r.map(|_| ()).map_err(|e| format!("ターミナルを開けません: {e}"))
+}
+
 /// macOS Quick Look (the same preview Finder shows on Space).
 #[tauri::command]
 pub fn quick_look(path: String) -> Result<(), String> {

@@ -3,6 +3,7 @@ mod disktools;
 mod eject;
 mod photos;
 mod clipboard;
+mod shellmenu;
 mod default_app;
 mod dragout;
 mod fs_ops;
@@ -101,6 +102,7 @@ pub fn run() {
             launcher::launcher_run,
             launcher::open_url,
             dragout::drag_out,
+            shellmenu::show_shell_menu,
             archive::zip_extract,
             archive::zip_extract_here,
             archive::zip_open,
@@ -120,6 +122,7 @@ pub fn run() {
             fs_ops::create_dir,
             fs_ops::create_file,
             fs_ops::open_terminal,
+            fs_ops::run_in_shell_window,
             fs_ops::quick_look,
             fs_ops::read_preview,
             fs_ops::mount_source,
@@ -150,6 +153,7 @@ pub fn run() {
             migemo::migemo_status,
             migemo::migemo_query,
             migemo::migemo_install,
+            migemo::migemo_install_file,
             migemo::migemo_uninstall,
             tags::set_tag,
             jobs::job_transfer,

@@ -82,6 +82,8 @@ interface State {
   closedTabs: string[];
   toasts: Toast[];
   paletteOpen: boolean;
+  /** The shortcut sheet over the window ("?"). */
+  keysOpen: boolean;
   /** "jump": the palette lists folders you go to often (g j). */
   paletteMode: "all" | "jump";
   settingsOpen: string | null;
@@ -113,7 +115,10 @@ interface State {
   refresh(tabId: string): Promise<void>;
   setActivePane(i: number): void;
   setLayout(l: Layout): void;
-  newTab(paneIdx?: number, path?: string, focusName?: string): void;
+  /** Opens `path` in a new tab, or shows the tab of that pane already showing it (unless `duplicate`). */
+  newTab(paneIdx?: number, path?: string, focusName?: string, duplicate?: boolean): void;
+  /** Shows another tab of the pane that already shows `path` (instead of opening it twice). */
+  showOpenTab(paneIdx: number, path: string, focusName?: string): boolean;
   closeTab(paneIdx: number, tabIdx: number): void;
   closeOtherTabs(paneIdx: number, tabIdx: number): void;
   activateTab(paneIdx: number, tabIdx: number): void;
@@ -127,8 +132,19 @@ interface State {
   set(p: Partial<State>): void;
 }
 
+/** Same folder: trailing separators ignored, and case too on Windows. */
+const winPaths = navigator.userAgent.includes("Windows");
+const normPath = (p: string) => {
+  const t = p.length > 1 && !/^[a-zA-Z]:[\\/]$/.test(p) ? p.replace(/[\\/]+$/, "") : p;
+  return winPaths ? t.toLowerCase() : t;
+};
+export const samePath = (a: string, b: string) => normPath(a) === normPath(b);
+
+/** Run after a tab reloads its folder (actions.ts reads folders opened in place again). */
+let afterReload: ((tabId: string) => void) | null = null;
+export const onTabReloaded = (f: (tabId: string) => void) => void (afterReload = f);
+
 let toastSeq = 0;
-const pinnedCount = (p: Pane) => p.tabs.filter((t) => t.pinned).length;
 
 export const useStore = create<State>((set, get) => ({
   ready: false,
@@ -143,6 +159,7 @@ export const useStore = create<State>((set, get) => ({
   closedTabs: [],
   toasts: [],
   paletteOpen: false,
+  keysOpen: false,
   paletteMode: "all",
   settingsOpen: null,
   settingsQuery: "",
@@ -225,9 +242,24 @@ export const useStore = create<State>((set, get) => ({
     }));
   },
 
+  showOpenTab(paneIdx, path, focusName) {
+    const s = get();
+    const pane = s.panes[paneIdx];
+    if (!pane) return false;
+    const i = pane.tabs.findIndex((t, j) => j !== pane.active && samePath(t.path, path));
+    if (i < 0) return false;
+    const t = pane.tabs[i];
+    const at = focusName ? visibleEntries(t, s.settings).findIndex((e) => e.name === focusName) : -1;
+    set({ activePane: paneIdx, panes: s.panes.map((p, k) => (k === paneIdx ? { ...p, active: i } : p)) });
+    if (at >= 0) s.patchTab(t.id, { cursor: at, anchor: at });
+    return true;
+  },
+
   async navigate(paneIdx, path, opts = {}) {
     const s = get();
     const tab = s.tab(paneIdx);
+    // Already open in another tab of this pane: show that one rather than a second copy.
+    if (!opts.keep && !opts.initial && !samePath(path, tab.path) && s.showOpenTab(paneIdx, path, opts.focus)) return;
     // A pinned tab stays where it is: going elsewhere opens a new tab (like Tablacus' tab lock).
     if (tab.pinned && s.settings.pinnedOpensNewTab && opts.history !== false && !opts.keep && path !== tab.path) {
       s.newTab(paneIdx, path);
@@ -249,15 +281,16 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ layout, activePane: Math.min(s.activePane, paneCount(layout) - 1) }));
   },
 
-  newTab(paneIdx, path, focusName) {
+  newTab(paneIdx, path, focusName, duplicate) {
     const s = get();
     const pi = paneIdx ?? s.activePane;
+    if (path && !duplicate && (samePath(path, s.tab(pi).path) ? false : s.showOpenTab(pi, path, focusName))) return;
     const t = makeTab(path ?? s.tab(pi).path, { cursorName: focusName });
     set({
       activePane: pi,
       panes: s.panes.map((p, i) => {
         if (i !== pi) return p;
-        const at = Math.max(p.active + 1, pinnedCount(p));
+        const at = p.active + 1;
         const tabs = [...p.tabs];
         tabs.splice(at, 0, t);
         return { ...p, tabs, active: at };
@@ -313,9 +346,6 @@ export const useStore = create<State>((set, get) => ({
     panes[fromPane].tabs.splice(fromIdx, 1);
     let idx = toIdx;
     if (fromPane === toPane && fromIdx < toIdx) idx--;
-    // Pinned tabs stay in front of the others.
-    const pins = pinnedCount(panes[toPane]);
-    idx = tab.pinned ? Math.min(idx, pins) : Math.max(idx, pins);
     idx = Math.max(0, Math.min(idx, panes[toPane].tabs.length));
     panes[toPane].tabs.splice(idx, 0, tab);
     if (fromPane !== toPane) {
@@ -329,11 +359,10 @@ export const useStore = create<State>((set, get) => ({
   togglePin(paneIdx, tabIdx) {
     const s = get();
     const pane = s.panes[paneIdx];
-    const tab = { ...pane.tabs[tabIdx], pinned: !pane.tabs[tabIdx].pinned };
-    const rest = pane.tabs.filter((_, i) => i !== tabIdx);
-    const at = rest.filter((t) => t.pinned).length; // end of the pinned group
-    rest.splice(at, 0, tab);
-    set({ panes: s.panes.map((p, i) => (i === paneIdx ? { ...p, tabs: rest, active: at } : p)) });
+    if (!pane.tabs[tabIdx]) return;
+    // The tab keeps its place: pinning only locks it.
+    const tabs = pane.tabs.map((t, i) => (i === tabIdx ? { ...t, pinned: !t.pinned } : t));
+    set({ panes: s.panes.map((p, i) => (i === paneIdx ? { ...p, tabs } : p)) });
   },
 
   reopenTab() {
@@ -494,15 +523,17 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
       };
       if (opts.keep && t.listing) {
         // Same folder reloaded: keep the cursor on the same item and drop marks that vanished.
-        const prevName = visibleEntries(t, st.settings)[t.cursor]?.name;
+        const prevPath = visibleEntries(t, st.settings)[t.cursor]?.path;
         const names = new Set(listing.entries.map((e) => e.path));
-        next.marked = t.marked.filter((p) => names.has(p));
+        // (Items inside folders opened in place are checked when those are read again.)
+        next.marked = t.marked.filter((p) => names.has(p) || Object.keys(t.expanded ?? {}).some((d) => p.startsWith(d)));
         const vis = visibleEntries(next, st.settings);
-        const idx = vis.findIndex((e) => e.name === prevName);
+        const idx = vis.findIndex((e) => e.path === prevPath);
         next.cursor = idx >= 0 ? idx : Math.min(t.cursor, Math.max(vis.length - 1, 0));
       } else {
         next.filter = "";
         next.marked = [];
+        if (listing.path !== t.path) next.expanded = undefined;
         next.renaming = null;
         const vis = visibleEntries(next, st.settings);
         const want = opts.focus ?? t.restoreName;
@@ -512,6 +543,7 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
       }
       return next;
     });
+    if (opts.keep) afterReload?.(tabId);
     if (wasOffline) toast({ kind: "success", text: `再接続しました: ${listing.path}` });
     if (!opts.keep && !opts.initial && st.settings.frecency) recordVisit(listing.path);
     // (Re)start watching: needed for a new folder and after a connection came back.

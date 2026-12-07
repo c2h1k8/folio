@@ -7,6 +7,7 @@ import { api } from "./api";
 import { listenExternalDrops } from "./dnd";
 import { Pane } from "./components/Pane";
 import { PreviewPanel } from "./components/Preview";
+import { KeySheet } from "./components/KeySheet";
 import { ConflictDialog, JobsPanel } from "./components/Jobs";
 import { BatchRename } from "./components/BatchRename";
 import { SearchView } from "./components/Search";
@@ -106,6 +107,7 @@ export default function App() {
       </div>
       <StatusBar />
       <Palette />
+      <KeySheet />
       <SearchView />
       <SettingsView />
       <DialogView />

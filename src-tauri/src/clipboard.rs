@@ -70,10 +70,11 @@ impl ClipHistory {
                     if !self.0.enabled.load(Ordering::Relaxed) {
                         return;
                     }
-                    if SECRET_FORMATS.iter().any(|f| self.1.has(ContentFormat::Other(f.to_string()))) {
-                        return;
-                    }
-                    if self.1.has(ContentFormat::Files) {
+                    // Let the app that copied and other clipboard tools go first: while one
+                    // program has the clipboard open, the others can't open it.
+                    #[cfg(windows)]
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    if skip(&self.1) {
                         return;
                     }
                     if let Ok(t) = self.1.get_text() {
@@ -87,6 +88,26 @@ impl ClipHistory {
             w.start_watch();
         });
     }
+}
+
+/// Secrets and files are not recorded. On Windows this is asked without opening the clipboard
+/// (each `has` would open and close it, holding up other clipboard tools on every copy).
+#[cfg(windows)]
+fn skip(_ctx: &ClipboardContext) -> bool {
+    use windows_sys::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
+    const CF_HDROP: u32 = 15;
+    let has = |name: &str| {
+        let w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let id = unsafe { RegisterClipboardFormatW(w.as_ptr()) };
+        id != 0 && unsafe { IsClipboardFormatAvailable(id) } != 0
+    };
+    let files = unsafe { IsClipboardFormatAvailable(CF_HDROP) } != 0;
+    files || SECRET_FORMATS.iter().any(|f| has(f))
+}
+
+#[cfg(not(windows))]
+fn skip(ctx: &ClipboardContext) -> bool {
+    SECRET_FORMATS.iter().any(|f| ctx.has(ContentFormat::Other(f.to_string()))) || ctx.has(ContentFormat::Files)
 }
 
 #[tauri::command]

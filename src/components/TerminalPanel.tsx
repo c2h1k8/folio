@@ -11,7 +11,7 @@ import { shellQuote, terminalCwd, toggleTerminal, useTerminal } from "../termina
 let counter = 0;
 
 export function TerminalPanel() {
-  const { open, height, cdTo, run, focusNonce } = useTerminal();
+  const { open, height, cdTo, run, focusNonce, gen } = useTerminal();
   const [started, setStarted] = useState(false);
   useEffect(() => {
     if (open) setStarted(true);
@@ -25,7 +25,7 @@ export function TerminalPanel() {
         <span className="term-hint">{isMac ? "⇧T" : "Shift+T"} で今のフォルダへ移動 ・ {isMac ? "⌃`" : "Ctrl+`"} で閉じる</span>
         <button className="icon-btn" title="閉じる" onClick={toggleTerminal}>×</button>
       </div>
-      <XTerm cdTo={cdTo} run={run} focusNonce={focusNonce} visible={open} />
+      <XTerm key={gen} cdTo={cdTo} run={run} focusNonce={focusNonce} visible={open} />
     </div>
   );
 }
@@ -91,6 +91,14 @@ function XTerm({ cdTo, run, focusNonce, visible }: { cdTo: string | null; run: s
       offs.push(
         listen<string>("term-exit", (e) => {
           if (e.payload !== id) return;
+          // Started by ">>": hide the panel and have a new shell ready for next time.
+          if (useTerminal.getState().closeOnExit) {
+            const wasOpen = useTerminal.getState().open;
+            useTerminal.setState((s) => ({ open: false, closeOnExit: false, gen: s.gen + 1 }));
+            if (wasOpen) document.querySelector<HTMLElement>(".pane.active .flist-scroll")?.focus();
+            return;
+          }
+          useTerminal.setState({ exited: true });
           t.write("\r\n\x1b[2m[終了しました。閉じて開き直すと新しいシェルになります]\x1b[0m\r\n");
         }),
       );

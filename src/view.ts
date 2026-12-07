@@ -25,34 +25,76 @@ const fold = (e: Entry) => {
   return f;
 };
 
+/** Sorted (and hidden files dropped) the way the tab sorts. */
+function sortEntries(entries: Entry[], tab: Tab, opts: ViewOpts): Entry[] {
+  const { showHidden, foldersFirst } = opts;
+  const dir = tab.sort.asc ? 1 : -1;
+  return entries
+    .filter((e) => showHidden || !e.hidden)
+    .sort((a, b) => {
+      if (foldersFirst && a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      let c = 0;
+      switch (tab.sort.key) {
+        case "size": c = a.size - b.size; break;
+        case "modified": c = a.modified - b.modified; break;
+        case "created": c = a.created - b.created; break;
+        case "ext": c = collator.compare(a.ext, b.ext); break;
+      }
+      // Duplicate view: files of one group stay together.
+      return (c || (a.group ?? 0) - (b.group ?? 0) || collator.compare(a.name, b.name)) * dir;
+    });
+}
+
+function filterEntries(entries: Entry[], filter: string): Entry[] {
+  // NFC: macOS keeps many Japanese names decomposed (か + ゛), while typed text is composed.
+  const q = filter.normalize("NFC").toLowerCase();
+  const match = extraMatcher?.(filter) ?? null;
+  return entries.filter((e) => fold(e).includes(q) || (match?.(e.name) ?? false));
+}
+
+/** Folders opened in place in the list (▸): how deep an entry is shown (0 = the folder itself). */
+const depths = new WeakMap<Entry, number>();
+export const depthOf = (e: Entry) => depths.get(e) ?? 0;
+let expandedCache = new WeakMap<object, { key: string; top: Entry[]; result: Entry[] }>();
+
 /**
  * Entries as shown in a tab: hidden files, filter and sort applied. Sorting is cached per
  * listing, so typing in the filter only filters (re-sorting tens of thousands of names with a
- * locale-aware collator on each keystroke is what made big folders lag).
+ * locale-aware collator on each keystroke is what made big folders lag). Folders opened in place
+ * have their contents right below them, sorted and filtered the same way.
  */
 export function visibleEntries(tab: Tab, opts: ViewOpts): Entry[] {
+  const top = topEntries(tab, opts);
+  const open = tab.expanded;
+  if (!open || tab.view === "grid" || !Object.keys(open).length) return top;
+  const key = `${opts.showHidden}|${opts.foldersFirst}|${tab.sort.key}|${tab.sort.asc}|${tab.filter}|${matcherVersion}`;
+  const hit = expandedCache.get(open);
+  if (hit && hit.key === key && hit.top === top) return hit.result;
+  const result: Entry[] = [];
+  const walk = (list: Entry[], depth: number) => {
+    for (const e of list) {
+      depths.set(e, depth);
+      result.push(e);
+      const kids = e.isDir ? open[e.path] : undefined;
+      if (kids) {
+        const sortedKids = sortEntries(kids, tab, opts);
+        walk(tab.filter ? filterEntries(sortedKids, tab.filter) : sortedKids, depth + 1);
+      }
+    }
+  };
+  walk(top, 0);
+  expandedCache.set(open, { key, top, result });
+  return result;
+}
+
+function topEntries(tab: Tab, opts: ViewOpts): Entry[] {
   const { showHidden, foldersFirst } = opts;
   const listing = tab.listing;
   if (!listing) return [];
   const sortKey = `${showHidden}|${foldersFirst}|${tab.sort.key}|${tab.sort.asc}|${listing.entries.length}`;
   let base = sorted.get(listing);
   if (!base || base.key !== sortKey) {
-    const dir = tab.sort.asc ? 1 : -1;
-    const result = listing.entries
-      .filter((e) => showHidden || !e.hidden)
-      .sort((a, b) => {
-        if (foldersFirst && a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-        let c = 0;
-        switch (tab.sort.key) {
-          case "size": c = a.size - b.size; break;
-          case "modified": c = a.modified - b.modified; break;
-          case "created": c = a.created - b.created; break;
-          case "ext": c = collator.compare(a.ext, b.ext); break;
-        }
-        // Duplicate view: files of one group stay together.
-        return (c || (a.group ?? 0) - (b.group ?? 0) || collator.compare(a.name, b.name)) * dir;
-      });
-    base = { key: sortKey, result };
+    base = { key: sortKey, result: sortEntries(listing.entries, tab, opts) };
     sorted.set(listing, base);
     filtered.delete(listing);
   }
@@ -60,10 +102,7 @@ export function visibleEntries(tab: Tab, opts: ViewOpts): Entry[] {
   const fkey = `${sortKey}|${tab.filter}|${matcherVersion}`;
   const hit = filtered.get(listing);
   if (hit && hit.key === fkey) return hit.result;
-  // NFC: macOS keeps many Japanese names decomposed (か + ゛), while typed text is composed.
-  const q = tab.filter.normalize("NFC").toLowerCase();
-  const match = extraMatcher?.(tab.filter) ?? null;
-  const result = base.result.filter((e) => fold(e).includes(q) || (match?.(e.name) ?? false));
+  const result = filterEntries(base.result, tab.filter);
   filtered.set(listing, { key: fkey, result });
   return result;
 }
@@ -71,6 +110,7 @@ export function visibleEntries(tab: Tab, opts: ViewOpts): Entry[] {
 export function resetViewCache() {
   sorted = new WeakMap();
   filtered = new WeakMap();
+  expandedCache = new WeakMap();
 }
 
 export function formatSize(n: number): string {

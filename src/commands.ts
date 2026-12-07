@@ -39,6 +39,8 @@ export const COMMANDS: Command[] = [
 
   { id: "open", category: "移動", title: "開く", keys: ["l", "right", "enter", "mod+down"], run: () => void A.openEntry() },
   { id: "parent", category: "移動", title: "親フォルダへ", keys: ["h", "left", "backspace", "mod+up"], run: A.goParent },
+  { id: "expand", category: "表示", title: "フォルダをその場で開く / 閉じる", keys: ["z a"], run: () => A.toggleExpandHere() },
+  { id: "collapse-all", category: "表示", title: "その場で開いたフォルダをすべて閉じる", keys: ["z m"], run: () => A.collapseAll() },
   { id: "back", category: "移動", title: "戻る", keys: ["shift+h", "mod+[", "alt+left"], run: () => A.historyGo(-1) },
   { id: "forward", category: "移動", title: "進む", keys: ["shift+l", "mod+]", "alt+right"], run: () => A.historyGo(1) },
   { id: "go-home", category: "移動", title: "ホームへ", keys: ["g h", "~"], run: () => void S().navigate(S().activePane, S().home) },
@@ -139,7 +141,7 @@ export const COMMANDS: Command[] = [
 
   { id: "palette", category: "その他", title: "コマンドパレット", keys: ["mod+k", ":", "mod+shift+p"], run: () => S().set({ paletteOpen: true, paletteMode: "all" }) },
   { id: "settings", category: "その他", title: "設定", keys: ["mod+,"], run: () => S().set({ settingsOpen: "general" }) },
-  { id: "shortcuts", category: "その他", title: "キーボードショートカット", keys: ["?"], run: () => S().set({ settingsOpen: "keys" }) },
+  { id: "shortcuts", category: "その他", title: "キーボードショートカット", keys: ["?"], run: () => S().set({ keysOpen: !S().keysOpen }) },
   { id: "check-update", category: "その他", title: "アップデートを確認", keys: [], run: () => void checkForUpdate(true) },
   { id: "github", category: "その他", title: "Folio のウェブサイト", keys: [], run: () => void api.openPath("https://github.com/c2h1k8/folio") },
 ];
