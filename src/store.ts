@@ -67,6 +67,8 @@ interface NavOpts {
   keep?: boolean;
   /** First load of a tab (session restore or a new tab). */
   initial?: boolean;
+  /** Stay in this tab even when the folder is open in another one, so Back comes here again. */
+  here?: boolean;
 }
 
 interface State {
@@ -259,7 +261,7 @@ export const useStore = create<State>((set, get) => ({
     const s = get();
     const tab = s.tab(paneIdx);
     // Already open in another tab of this pane: show that one rather than a second copy.
-    if (!opts.keep && !opts.initial && !samePath(path, tab.path) && s.showOpenTab(paneIdx, path, opts.focus)) return;
+    if (!opts.here && !opts.keep && !opts.initial && !samePath(path, tab.path) && s.showOpenTab(paneIdx, path, opts.focus)) return;
     // A pinned tab stays where it is: going elsewhere opens a new tab (like Tablacus' tab lock).
     if (tab.pinned && s.settings.pinnedOpensNewTab && opts.history !== false && !opts.keep && path !== tab.path) {
       s.newTab(paneIdx, path);
@@ -508,6 +510,14 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
     patchTab(tabId, (t) => {
       const pushHistory = !opts.initial && !opts.keep && opts.history !== false && listing.path !== t.path;
       const history = pushHistory ? [...t.history.slice(0, t.histIndex + 1), listing.path].slice(-100) : t.history;
+      // Leaving a location: remember the item under the cursor for back / forward.
+      let leftAt = t.leftAt;
+      const leaving = listing.path !== t.path && t.listing ? visibleEntries(t, st.settings)[t.cursor]?.path : undefined;
+      if (leaving) {
+        const keep = new Set(history);
+        leftAt = Object.fromEntries(Object.entries(t.leftAt ?? {}).filter(([k]) => keep.has(k)));
+        leftAt[t.path] = leaving;
+      }
       const next: Tab = {
         ...t,
         path: listing.path,
@@ -520,6 +530,7 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
         offline: false,
         history,
         histIndex: pushHistory ? history.length - 1 : t.histIndex,
+        leftAt,
       };
       if (opts.keep && t.listing) {
         // Same folder reloaded: keep the cursor on the same item and drop marks that vanished.
@@ -537,7 +548,8 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
         next.renaming = null;
         const vis = visibleEntries(next, st.settings);
         const want = opts.focus ?? t.restoreName;
-        next.cursor = Math.max(0, want ? vis.findIndex((e) => e.name === want) : 0);
+        const was = opts.history === false ? t.leftAt?.[listing.path] : undefined;
+        next.cursor = Math.max(0, want ? vis.findIndex((e) => e.name === want) : was ? vis.findIndex((e) => e.path === was) : 0);
         next.anchor = next.cursor;
         next.restoreName = undefined;
       }
