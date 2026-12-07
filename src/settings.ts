@@ -73,6 +73,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showSidebar: true,
   sidebarCollapsed: [],
   sidebarHidden: [],
+  sidebarOrder: [],
   showPreview: false,
   keymap: {},
   favorites: [],
@@ -100,6 +101,7 @@ export const DEFAULT_SETTINGS: Settings = {
   zipBrowse: true,
   gitStatus: true,
   terminal: true,
+  shellTarget: "internal",
   osClipboard: true,
   winSnap: false,
   winSnapKeys: DEFAULT_SNAP_KEYS,
@@ -145,8 +147,22 @@ export const SIDEBAR_GROUPS: [string, string][] = [
   ["tags", "タグ"],
   ["workspaces", "ワークスペース"],
   ["volumes", "場所"],
+  ["tree", "フォルダ"],
   ["network", "ネットワーク"],
 ];
+
+/** The sidebar groups in the user's order; groups added in later versions go where they are by default. */
+export function sidebarOrderOf(s: { sidebarOrder: string[] }): string[] {
+  const known = SIDEBAR_GROUPS.map(([id]) => id);
+  const order = s.sidebarOrder.filter((id) => known.includes(id));
+  known.forEach((id, i) => {
+    if (order.includes(id)) return;
+    // After the group it follows by default (or first).
+    const prev = known.slice(0, i).reverse().find((p) => order.includes(p));
+    order.splice(prev ? order.indexOf(prev) + 1 : 0, 0, id);
+  });
+  return order;
+}
 
 export const ACCENTS = ["#8ea2ff", "#b48cff", "#5fd4a8", "#4cc9f0", "#f5b454", "#ff7a90", "#e8e8e8"];
 

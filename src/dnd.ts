@@ -57,7 +57,11 @@ function accepts(p: DragPayload | "external", t: Target | null): boolean {
     if (t.drop === "tag") return true;
     return t.drop === "fav" || t.drop === "favs" || t.drop === "favgroup";
   }
-  if (p.kind === "tab") return t.drop === "tab" || t.drop === "tabbar";
+  if (p.kind === "tab") {
+    if (t.drop === "tab" || t.drop === "tabbar") return true;
+    // A tab's folder can be added to the favorites or tagged, if it is a real folder.
+    return !!tabFolder(p) && (t.drop === "fav" || t.drop === "favs" || t.drop === "favgroup" || t.drop === "tag");
+  }
   return t.drop === "fav" || t.drop === "favs" || t.drop === "favgroup";
 }
 
@@ -140,10 +144,18 @@ function drop(p: DragPayload, t: Target, copy: boolean) {
     // A plain drop moves (like Finder within a disk); Option / Ctrl copies.
     void A.dropInto(p.paths, t.path!, !copy);
   } else if (p.kind === "tab") {
+    const folder = tabFolder(p);
+    if (folder && t.drop === "favgroup") return A.addFavorite(folder, t.group);
+    if (folder && (t.drop === "fav" || t.drop === "favs")) return void addFolders([folder], t.index, t.drop === "fav" ? s.settings.favorites[t.index!]?.group : undefined);
+    if (folder && t.drop === "tag") {
+      const tag = s.settings.tagDefs[t.index!];
+      if (tag) void O.toggleTag(tag, [folder], true);
+      return;
+    }
     // Option / Ctrl: open the same folder there too (the tab stays where it was).
     if (copy) {
       const path = s.panes[p.pane].tabs[p.index]?.path;
-      if (path) s.newTab(t.pane!, path);
+      if (path) s.newTab(t.pane!, path, undefined, true);
       return;
     }
     if (t.drop === "tab") s.moveTab(p.pane, p.index, t.pane!, t.index!);
@@ -157,6 +169,12 @@ function drop(p: DragPayload, t: Target, copy: boolean) {
     A.moveFavorite(p.index, t.drop === "fav" ? t.index! : s.settings.favorites.length);
     A.setFavoriteGroup(fav.path, target?.group);
   }
+}
+
+/** The folder a dragged tab shows, unless it is a search, a tag view, the inside of a zip and so on. */
+function tabFolder(p: { pane: number; index: number }) {
+  const path = S().panes[p.pane]?.tabs[p.index]?.path;
+  return path && !path.startsWith("folio://") && !/\.zip([\\/]|$)/i.test(path) ? path : undefined;
 }
 
 async function addFolders(paths: string[], at?: number, group?: string) {

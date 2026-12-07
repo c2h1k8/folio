@@ -142,6 +142,7 @@ export const api = {
   imageBatch: (paths: string[], opts: { format: string; maxWidth: number; maxHeight: number; quality: number; subfolder: boolean; suffix: string }) =>
     invoke<{ source: string; output: string | null; error: string | null }[]>("image_batch", { paths, opts }),
   pdfMerge: (paths: string[], dest: string) => invoke<string>("pdf_merge", { paths, dest }),
+  showShellMenu: (paths: string[], extended: boolean) => invoke<void>("show_shell_menu", { paths, extended }),
   dragOut: (paths: string[], isMove: boolean) => invoke<void>("drag_out", { paths, isMove }),
   zipExtract: (sources: string[], dest: string) => invoke<string[]>("zip_extract", { sources, dest }),
   zipExtractHere: (path: string) => invoke<string>("zip_extract_here", { path }),
@@ -155,6 +156,7 @@ export const api = {
   migemoStatus: () => invoke<{ installed: boolean; ready: boolean }>("migemo_status"),
   migemoQuery: (word: string) => invoke<string | null>("migemo_query", { word }),
   migemoInstall: () => invoke<void>("migemo_install"),
+  migemoInstallFile: (path: string) => invoke<void>("migemo_install_file", { path }),
   migemoUninstall: () => invoke<void>("migemo_uninstall"),
   setTag: (paths: string[], tag: { name: string; color: number }, on: boolean) => invoke<void>("set_tag", { paths, tag, on }),
   grepStart: (id: number, opts: GrepOpts) => invoke<void>("grep_start", { id, opts }),
@@ -187,6 +189,8 @@ export const api = {
   createDir: (parent: string, name: string) => invoke<string>("create_dir", { parent, name }),
   createFile: (parent: string, name: string) => invoke<string>("create_file", { parent, name }),
   openTerminal: (path: string) => invoke<void>("open_terminal", { path }),
+  runInShellWindow: (command: string, cwd: string | null, kind: string, keepOpen: boolean) =>
+    invoke<void>("run_in_shell_window", { command, cwd, kind, keepOpen }),
   quickLook: (path: string) => invoke<void>("quick_look", { path }),
   readPreview: (path: string) => invoke<Preview>("read_preview", { path }),
   dirsOf: (paths: string[]) => invoke<string[]>("dirs_of", { paths }),

@@ -4,9 +4,10 @@ import { runJob } from "./jobs";
 import { runInTerminal } from "./terminal";
 import { recordUndo } from "./undo";
 import { isMac } from "./platform";
-import { mountRoot, paneCount, useStore, withSizes } from "./store";
+import { mountRoot, onTabReloaded, paneCount, useStore, withSizes } from "./store";
 import type { Entry, Layout, SortKey } from "./types";
-import { visibleEntries } from "./view";
+import { depthOf, visibleEntries } from "./view";
+import { sidebarOrderOf } from "./settings";
 
 const S = () => useStore.getState();
 
@@ -18,6 +19,77 @@ export function current(paneIdx?: number) {
 }
 
 const nameOf = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+
+/* ---------- folders opened in place in the list (▸) ---------- */
+
+const isInside = (p: string, dir: string) => p.length > dir.length && p.startsWith(dir) && /[\\/]/.test(p[dir.length] ?? "");
+
+/** Changes which folders are open, keeping the cursor on the same item. */
+function setExpanded(tabId: string, expanded: Record<string, Entry[] | null>) {
+  const s = S();
+  const t = s.findTab(tabId);
+  if (!t) return;
+  const at = visibleEntries(t, s.settings)[t.cursor]?.path;
+  s.patchTab(tabId, (cur) => {
+    const next = { ...cur, expanded };
+    const vis = visibleEntries(next, s.settings);
+    let i = at ? vis.findIndex((e) => e.path === at) : -1;
+    // The cursor was inside a folder that closed: put it on that folder.
+    if (i < 0 && at) i = vis.findIndex((e) => e.isDir && isInside(at, e.path) && !expanded[e.path]);
+    return i >= 0 ? { expanded, cursor: i, anchor: i } : { expanded, cursor: Math.min(cur.cursor, Math.max(vis.length - 1, 0)) };
+  });
+}
+
+/** Opens or closes a folder in place (`open` forces one way). */
+export async function toggleExpand(tabId: string, path: string, open?: boolean) {
+  const t = S().findTab(tabId);
+  if (!t || t.path.startsWith("folio://")) return;
+  const cur = t.expanded ?? {};
+  const isOpen = path in cur;
+  if (open ?? !isOpen) {
+    if (isOpen) return;
+    setExpanded(tabId, { ...cur, [path]: null });
+    try {
+      const listing = await api.listDir(path);
+      const now = S().findTab(tabId)?.expanded ?? {};
+      if (path in now) setExpanded(tabId, { ...now, [path]: listing.entries });
+    } catch (e) {
+      const now = { ...(S().findTab(tabId)?.expanded ?? {}) };
+      delete now[path];
+      setExpanded(tabId, now);
+      S().toast({ kind: "error", text: errText(e) });
+    }
+  } else if (isOpen) {
+    setExpanded(tabId, Object.fromEntries(Object.entries(cur).filter(([p]) => p !== path && !isInside(p, path))));
+  }
+}
+
+/** z a: open / close the folder under the cursor (on an item inside one, close that folder). */
+export function toggleExpandHere() {
+  const { tab, entry } = current();
+  if (!entry || tab.view === "grid") return;
+  if (entry.isDir) return void toggleExpand(tab.id, entry.path);
+  if (depthOf(entry) > 0) void toggleExpand(tab.id, entry.path.replace(/[\\/][^\\/]+$/, ""), false);
+}
+
+/** z m: close every folder opened in place. */
+export function collapseAll() {
+  const { tab } = current();
+  if (tab.expanded && Object.keys(tab.expanded).length) setExpanded(tab.id, {});
+}
+
+/** After the tab reloads: read the open folders again (dropping ones that are gone). */
+export async function reloadExpanded(tabId: string) {
+  const open = Object.keys(S().findTab(tabId)?.expanded ?? {});
+  if (!open.length) return;
+  const read = await Promise.all(open.map((p) => api.listDir(p).then((l) => [p, l.entries] as const, () => null)));
+  const now = S().findTab(tabId)?.expanded;
+  if (!now) return;
+  const next: Record<string, Entry[] | null> = {};
+  for (const r of read) if (r && r[0] in now) next[r[0]] = r[1];
+  setExpanded(tabId, next);
+}
+onTabReloaded((tabId) => void reloadExpanded(tabId));
 
 /* ---------- cursor & marks ---------- */
 
@@ -105,6 +177,8 @@ export function historyGo(delta: number) {
   const { s, tab } = current();
   const i = tab.histIndex + delta;
   if (i < 0 || i >= tab.history.length) return;
+  // Open in another tab of this pane: show it there, and leave this tab's history as it is.
+  if (s.showOpenTab(s.activePane, tab.history[i])) return;
   s.patchTab(tab.id, { histIndex: i });
   void s.navigate(s.activePane, tab.history[i], { history: false });
 }
@@ -365,6 +439,23 @@ export async function commitRename(tabId: string, path: string, newName: string)
   }
 }
 
+/**
+ * ↑ / ↓ while renaming: keep this name and go on renaming the item above / below. The neighbour
+ * is picked before renaming, since the new name can move this item in the sorted list.
+ */
+export async function renameAndStep(tabId: string, path: string, newName: string, step: 1 | -1) {
+  const t = S().findTab(tabId);
+  if (!t) return;
+  const list = visibleEntries(t, S().settings);
+  const next = list[list.findIndex((e) => e.path === path) + step];
+  await commitRename(tabId, path, newName);
+  if (!next) return;
+  const after = S().findTab(tabId);
+  if (!after) return;
+  const idx = visibleEntries(after, S().settings).findIndex((e) => e.path === next.path);
+  if (idx >= 0) S().patchTab(tabId, { cursor: idx, anchor: idx, renaming: next.path });
+}
+
 function freeName(base: string, ext = "") {
   const names = new Set(current().tab.listing?.entries.map((e) => e.name));
   let name = base + ext;
@@ -496,6 +587,18 @@ export function toggleSidebarFold(id: string) {
   S().updateSettings((st) => ({
     sidebarCollapsed: st.sidebarCollapsed.includes(id) ? st.sidebarCollapsed.filter((x) => x !== id) : [...st.sidebarCollapsed, id],
   }));
+}
+
+/** Moves a sidebar group up (-1) or down (+1). */
+export function moveSidebarGroup(id: string, step: -1 | 1) {
+  S().updateSettings((st) => {
+    const order = sidebarOrderOf(st);
+    const i = order.indexOf(id);
+    const j = i + step;
+    if (i < 0 || j < 0 || j >= order.length) return {};
+    [order[i], order[j]] = [order[j], order[i]];
+    return { sidebarOrder: order };
+  });
 }
 
 export function hideSidebarGroup(id: string, hidden: boolean) {
@@ -651,6 +754,20 @@ export async function ejectVolume(path: string, name: string) {
   }
 }
 
+export function renameServer(url: string) {
+  const server = S().settings.servers.find((x) => x.url === url);
+  if (!server) return;
+  S().set({
+    dialog: {
+      title: "サーバの名前",
+      input: { value: server.name },
+      confirmLabel: "変更",
+      onConfirm: (name) =>
+        name.trim() && S().updateSettings((st) => ({ servers: st.servers.map((x) => (x.url === url ? { ...x, name: name.trim() } : x)) })),
+    },
+  });
+}
+
 export function removeServer(url: string) {
   S().updateSettings((st) => ({ servers: st.servers.filter((x) => x.url !== url) }));
 }
@@ -696,7 +813,10 @@ export function leaveOffline(tabId: string) {
 export async function openExternal() {
   const all = await api.takePendingOpens();
   // From the launcher: a command for the terminal.
-  all.filter((p) => p.startsWith("folio://shell?")).forEach((p) => runInTerminal(new URLSearchParams(p.slice("folio://shell?".length)).get("cmd") ?? ""));
+  all.filter((p) => p.startsWith("folio://shell?")).forEach((p) => {
+    const q = new URLSearchParams(p.slice("folio://shell?".length));
+    runInTerminal(q.get("cmd") ?? "", q.get("close") === "1");
+  });
   // Search results sent from the quick search window open as a tab.
   all.filter((p) => p.startsWith("folio://") && !p.startsWith("folio://shell?")).forEach((p) => S().newTab(S().activePane, p));
   const paths = all.filter((p) => !p.startsWith("folio://"));

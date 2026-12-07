@@ -52,7 +52,7 @@ function TabBar({ pane, index }: { pane: PaneT; index: number }) {
         y: e.clientY,
         items: [
           { label: t.pinned ? "ピン留めを外す" : "タブをピン留め", keys: "g p", run: () => s().togglePin(index, i) },
-          { label: "タブを複製", run: () => s().newTab(index, t.path) },
+          { label: "タブを複製", run: () => s().newTab(index, t.path, undefined, true) },
           { label: "お気に入りに追加", run: () => A.addFavorite(t.path) },
           null,
           { label: "タブを閉じる", keys: "mod+w", disabled: t.pinned, run: () => s().closeTab(index, i) },
@@ -78,7 +78,7 @@ function TabBar({ pane, index }: { pane: PaneT; index: number }) {
             beginDrag(e, () => ({ kind: "tab", pane: index, index: i, label: tabTitle(t) }));
           }}
           onClick={() => !dragJustEnded() && s().activateTab(index, i)}
-          onDoubleClick={() => s().newTab(index, t.path)}
+          onDoubleClick={() => s().newTab(index, t.path, undefined, true)}
           onContextMenu={(e) => menu(e, i)}
         >
           {t.loading ? <span className="spin" /> : t.pinned ? <span className="tab-pin"><PinIcon /></span> : null}

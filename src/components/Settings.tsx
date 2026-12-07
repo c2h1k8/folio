@@ -10,7 +10,7 @@ import { gestureLabel } from "../gestures";
 import { COLUMNS } from "./FileList";
 import { clearVisits } from "../frecency";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { ACCENTS, mergeSettings, SIDEBAR_GROUPS, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
+import { ACCENTS, mergeSettings, SIDEBAR_GROUPS, sidebarOrderOf, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
 import { useStore } from "../store";
 import type { Rule, Settings as SettingsT } from "../types";
 import { newRule, previewRules } from "../rules";
@@ -81,7 +81,8 @@ export function SettingsView() {
   useEffect(() => {
     if (!section) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !composing(e) && !recording && !(e.target as HTMLElement).closest("input")) useStore.getState().set({ settingsOpen: null, settingsQuery: "" });
+      // (Not while a dialog is over the settings: its Esc only closes the dialog.)
+      if (e.key === "Escape" && !composing(e) && !recording && !useStore.getState().dialog && !(e.target as HTMLElement).closest("input")) useStore.getState().set({ settingsOpen: null, settingsQuery: "" });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -284,15 +285,24 @@ function Appearance() {
       <Row label="サイドバー">
         <Toggle value={s.showSidebar} onChange={(v) => set({ showSidebar: v })} />
       </Row>
-      <Row stack label="サイドバーに表示する項目" desc="見出しをクリックするとたため、右クリックで隠せます">
-        <span className="checks">
-          {SIDEBAR_GROUPS.map(([id, label]) => (
-            <label key={id} className="check">
-              <input type="checkbox" checked={!s.sidebarHidden.includes(id)} onChange={(e) => A.hideSidebarGroup(id, !e.target.checked)} />
-              {label}
-            </label>
+      <Row stack label="サイドバーに表示する項目と順序" desc="↑↓ で並べ替え。サイドバーの見出しをクリックするとたため、右クリックでも並べ替え・隠すができます">
+        <div className="side-order">
+          {sidebarOrderOf(s).map((id, i, all) => (
+            <div key={id} className={`side-order-row${s.sidebarHidden.includes(id) ? " off" : ""}`}>
+              <label className="check">
+                <input type="checkbox" checked={!s.sidebarHidden.includes(id)} onChange={(e) => A.hideSidebarGroup(id, !e.target.checked)} />
+                {SIDEBAR_GROUPS.find(([g]) => g === id)?.[1]}
+              </label>
+              <span className="side-order-btns">
+                <button className="icon-btn" disabled={i === 0} title="上へ" onClick={() => A.moveSidebarGroup(id, -1)}>↑</button>
+                <button className="icon-btn" disabled={i === all.length - 1} title="下へ" onClick={() => A.moveSidebarGroup(id, 1)}>↓</button>
+              </span>
+            </div>
           ))}
-        </span>
+          {s.sidebarOrder.length > 0 && (
+            <button className="btn small ghost" onClick={() => set({ sidebarOrder: [] })}>既定の順序に戻す</button>
+          )}
+        </div>
       </Row>
       <Row label="プレビューパネル">
         <Toggle value={s.showPreview} onChange={(v) => set({ showPreview: v })} />
@@ -304,6 +314,8 @@ function Appearance() {
 function Keys({ recording, setRecording }: { recording: string | null; setRecording: (id: string | null) => void }) {
   const keymap = useStore((s) => s.settings.keymap);
   const [q, setQ] = useState("");
+  /** The category tab; "" = all. A search looks through every category. */
+  const [cat, setCat] = useState("");
   const [captured, setCaptured] = useState<string[]>([]);
 
   const setBindings = (id: string, list: string[]) => {
@@ -321,13 +333,41 @@ function Keys({ recording, setRecording }: { recording: string | null; setRecord
       setCaptured([]);
       if (!chords.length) return;
       const binding = chords.join(" ");
+      const target = recording;
+      // Keys that overlap as a sequence: "g" alone would run before "g g" / "g h" could be
+      // typed, and "g x" can't be typed while "g" alone runs something.
+      const overlaps = COMMANDS.flatMap((c) =>
+        bindingsOf(c.id)
+          .filter((b) => b.startsWith(binding + " ") || binding.startsWith(b + " "))
+          .map((b) => ({ id: c.id, binding: b })),
+      );
+      // The same key on another command: it moves here (after asking, like the overlaps).
       const owner = commandFor(binding);
-      if (owner && owner !== recording) {
-        setBindings(owner, bindingsOf(owner).filter((b) => b !== binding));
-        useStore.getState().toast({ kind: "info", text: `「${COMMAND_BY_ID.get(owner)?.title}」から ${formatBinding(binding)} を外しました` });
-      }
-      const current = bindingsOf(recording);
-      if (!current.includes(binding)) setBindings(recording, [...current, binding]);
+      const taken = owner && owner !== target ? owner : null;
+      const apply = () => {
+        if (taken) setBindings(taken, bindingsOf(taken).filter((b) => b !== binding));
+        for (const id of new Set(overlaps.map((o) => o.id))) {
+          const drop = new Set(overlaps.filter((o) => o.id === id).map((o) => o.binding));
+          setBindings(id, bindingsOf(id).filter((b) => !drop.has(b)));
+        }
+        const current = bindingsOf(target);
+        if (!current.includes(binding)) setBindings(target, [...current, binding]);
+      };
+      if (!taken && !overlaps.length) return apply();
+      const k = formatBinding(binding);
+      const parts = [
+        taken && `${k} はすでに「${COMMAND_BY_ID.get(taken)?.title}」に割り当てられています（そちらからは外れます）。`,
+        overlaps.length &&
+          `${k} を割り当てると、次のキーが押せなくなります: ${overlaps.map((o) => `${formatBinding(o.binding)}（${COMMAND_BY_ID.get(o.id)?.title}）`).join("、")}（これらも外します）。`,
+      ].filter(Boolean);
+      useStore.getState().set({
+        dialog: {
+          title: taken && !overlaps.length ? "すでに使われているキーです" : "キーが重なっています",
+          message: `${parts.join("")}「${COMMAND_BY_ID.get(target)?.title}」に割り当てますか？`,
+          confirmLabel: "割り当てる",
+          onConfirm: apply,
+        },
+      });
     };
     const onKey = (e: KeyboardEvent) => {
       if (composing(e)) return;
@@ -354,15 +394,22 @@ function Keys({ recording, setRecording }: { recording: string | null; setRecord
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recording]);
 
+  const categories = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of COMMANDS) m.set(c.category, (m.get(c.category) ?? 0) + 1);
+    return [...m];
+  }, []);
+
   const groups = useMemo(() => {
     const m = new Map<string, typeof COMMANDS>();
     for (const c of COMMANDS) {
+      if (!q && cat && c.category !== cat) continue;
       if (q && !`${c.title} ${c.category} ${bindingsOf(c.id).map(formatBinding).join(" ")}`.toLowerCase().includes(q.toLowerCase())) continue;
       m.set(c.category, [...(m.get(c.category) ?? []), c]);
     }
     return [...m];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, keymap]);
+  }, [q, cat, keymap]);
 
   return (
     <>
@@ -377,6 +424,15 @@ function Keys({ recording, setRecording }: { recording: string | null; setRecord
           すべて既定に戻す
         </button>
       </div>
+      <div className={`keys-tabs${q ? " searching" : ""}`} role="tablist">
+        {[["", COMMANDS.length] as [string, number], ...categories].map(([c, n]) => (
+          <button key={c} role="tab" aria-selected={!q && cat === c} className={!q && cat === c ? "on" : ""} onClick={() => { setCat(c); setQ(""); }}>
+            {c || "すべて"}
+            <span className="keys-tab-n">{n}</span>
+          </button>
+        ))}
+      </div>
+      {q && !groups.length && <p className="set-note">「{q}」に合うコマンドはありません</p>}
       {groups.map(([cat, list]) => (
         <div key={cat} className="keys-group">
           <div className="keys-cat">{cat}</div>
@@ -453,16 +509,24 @@ function HotkeyField({ value, onChange }: { value: string; onChange: (v: string)
   );
 }
 
+const MIGEMO_DICT_URL = "https://github.com/oguna/migemo-compact-dict-latest/releases/download/v0.2/migemo-compact-dict";
+
 function MigemoRow() {
   const [s, set] = useSettings();
   const [st, setSt] = useState<{ installed: boolean; ready: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const reload = () => void api.migemoStatus().then(setSt);
   useEffect(reload, []);
-  const install = async () => {
+  /** Download it, or (when the network blocks that) load a copy saved with the browser. */
+  const install = async (fromFile = false) => {
+    let file: string | null = null;
+    if (fromFile) {
+      file = await openDialog({ title: "Migemo の辞書（migemo-compact-dict）を選択", multiple: false, directory: false });
+      if (!file) return;
+    }
     setBusy(true);
     try {
-      await api.migemoInstall();
+      await (file ? api.migemoInstallFile(file) : api.migemoInstall());
       useStore.getState().toast({ kind: "success", text: "Migemo の辞書を入れました" });
     } catch (e) {
       useStore.getState().toast({ kind: "error", text: String(e) });
@@ -482,7 +546,24 @@ function MigemoRow() {
             <button className="btn small ghost" onClick={() => void api.migemoUninstall().then(reload)}>辞書を削除</button>
           </>
         ) : (
-          <button className="btn small primary" disabled={busy} onClick={() => void install()}>{busy ? "ダウンロード中…" : "辞書をダウンロード"}</button>
+          <>
+            <button className="btn small primary" disabled={busy} onClick={() => void install()}>{busy ? "読み込み中…" : "辞書をダウンロード"}</button>
+            <button
+              className="btn small ghost"
+              disabled={busy}
+              title="ダウンロードできないとき：ブラウザで辞書を保存して、そのファイルを選びます"
+              onClick={() => void install(true)}
+            >
+              ファイルから読み込む…
+            </button>
+            <button
+              className="btn small ghost"
+              title="ブラウザで開くと辞書を保存できます"
+              onClick={() => void api.clipWriteText(MIGEMO_DICT_URL).then(() => useStore.getState().toast({ kind: "info", text: "辞書の URL をコピーしました。ブラウザで開くと保存できます" }))}
+            >
+              URL をコピー
+            </button>
+          </>
         )}
       </span>
     </Row>
@@ -522,6 +603,19 @@ function Features() {
       </Row>
       <Row label="内蔵ターミナル" desc={`${isMac ? "⌃`" : "Ctrl+`"} で表示 / 隠す、${isMac ? "⇧T" : "Shift+T"} で今のフォルダへ移動`}>
         <Toggle value={s.terminal} onChange={(v) => set({ terminal: v })} />
+      </Row>
+      <Row label="「ターミナルで実行」の実行先" desc="ランチャーの「> コマンド」とスクリプトの実行先。「>> コマンド」は終わったら閉じます">
+        <select className="text-input small" value={s.shellTarget} onChange={(e) => set({ shellTarget: e.target.value as typeof s.shellTarget })}>
+          <option value="internal">内蔵ターミナル</option>
+          {isMac || !navigator.userAgent.includes("Windows") ? (
+            <option value="system">{isMac ? "ターミナル.app" : "端末"}（新しいウインドウ）</option>
+          ) : (
+            <>
+              <option value="cmd">コマンドプロンプト（新しいウインドウ）</option>
+              <option value="powershell">PowerShell（新しいウインドウ）</option>
+            </>
+          )}
+        </select>
       </Row>
     </>
   );

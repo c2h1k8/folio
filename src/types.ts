@@ -120,6 +120,8 @@ export interface Tab {
   /** Result of comparing with the other pane (name → state). */
   compare?: Record<string, CompareState>;
   view?: "list" | "grid";
+  /** Folders opened in place in the list (▸): path → its entries (null while loading). */
+  expanded?: Record<string, Entry[] | null>;
   git?: import("./api").GitInfo | null;
   pinned: boolean;
   /** The folder could not be read (e.g. the NAS went offline). The last listing stays visible. */
@@ -177,6 +179,8 @@ export interface Settings {
   sidebarCollapsed: string[];
   /** Sidebar groups not shown at all. */
   sidebarHidden: string[];
+  /** Order of the sidebar groups (ids); empty = the default order. */
+  sidebarOrder: string[];
   showPreview: boolean;
   /** Command id → key bindings that replace the defaults. */
   keymap: Record<string, string[]>;
@@ -195,6 +199,11 @@ export interface Settings {
   zipBrowse: boolean;
   gitStatus: boolean;
   terminal: boolean;
+  /**
+   * Where "ターミナルで実行" (launcher ">", script commands) runs: Folio's own terminal, or a new
+   * window of the Command Prompt / PowerShell (Windows) or the OS terminal app (macOS / Linux).
+   */
+  shellTarget: "internal" | "cmd" | "powershell" | "system";
   /** Copy in Folio also puts the files on the OS clipboard (paste in Finder / Explorer). */
   osClipboard: boolean;
   /** Window snapping with global shortcuts (Rectangle / FancyZones style). */

@@ -3,11 +3,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as A from "../actions";
 import * as O from "../organize";
 import { beginDrag, dragJustEnded } from "../dnd";
-import { composing, isMac, mod } from "../platform";
+import { api } from "../api";
+import { composing, isMac, isWindows, mod } from "../platform";
 import { ROW_HEIGHT, TAG_COLORS } from "../settings";
 import { useStore } from "../store";
 import type { ColumnKey, Entry, MenuItemDef, Settings, SortKey, Tab } from "../types";
-import { formatDate, formatSize, visibleEntries } from "../view";
+import { depthOf, formatDate, formatSize, visibleEntries } from "../view";
 import * as D from "../disktools";
 import { FileIcon, iconUrl, thumbUrl } from "./Icon";
 
@@ -80,6 +81,8 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
   const clipboard = useStore((s) => s.clipboard);
   const entries = visibleEntries(tab, settings);
   const row = ROW_HEIGHT[settings.density];
+  // ▸ to open folders in place: real folders only (not search results, tag views, zip contents…).
+  const canExpand = !tab.path.startsWith("folio://") && !/\.zip([\\/]|$)/i.test(tab.path);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const virt = useVirtualizer({
@@ -120,6 +123,16 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
     e.preventDefault();
     focus();
     const st = useStore.getState();
+    // Windows, Shift + right-click: Explorer's own menu (with the entries other apps add).
+    if (e.shiftKey && isWindows) {
+      const clicked = i === null ? undefined : entries[i];
+      const paths = clicked ? (marked.has(clicked.path) ? [...marked] : [clicked.path]) : [tab.path];
+      if (clicked && !marked.has(clicked.path)) st.patchTab(tab.id, { cursor: i!, anchor: i!, marked: [] });
+      if (paths.every((p) => !p.startsWith("folio://") && !/\.zip[\\/]/i.test(p))) {
+        void api.showShellMenu(paths, true).catch((err) => st.toast({ kind: "error", text: String(err) }));
+        return;
+      }
+    }
     if (i !== null && !marked.has(entries[i].path)) st.patchTab(tab.id, { cursor: i, anchor: i, marked: [] });
     if (i === null) st.patchTab(tab.id, { marked: [] });
     st.set({ menu: { x: e.clientX, y: e.clientY, items: fileMenu(i === null ? undefined : entries[i]) } });
@@ -198,7 +211,22 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                   onDoubleClick={() => void A.openEntry(entry)}
                   onContextMenu={(e) => { e.stopPropagation(); onContext(e, v.index); }}
                 >
-                  <span className="c-name">
+                  <span className="c-name" style={canExpand ? { paddingLeft: depthOf(entry) * 16 } : undefined}>
+                    {canExpand && (
+                      <span
+                        className={`disclose${entry.isDir ? "" : " none"}${tab.expanded && entry.path in tab.expanded ? " open" : ""}`}
+                        title={entry.isDir ? "その場で開く / 閉じる（z a）" : undefined}
+                        onMouseDown={(e) => entry.isDir && e.stopPropagation()}
+                        onDoubleClick={(e) => entry.isDir && e.stopPropagation()}
+                        onClick={(e) => {
+                          if (!entry.isDir) return;
+                          e.stopPropagation();
+                          void A.toggleExpand(tab.id, entry.path);
+                        }}
+                      >
+                        {entry.isDir ? (tab.expanded?.[entry.path] === null ? <span className="spin small" /> : "▸") : null}
+                      </span>
+                    )}
                     <FileIcon entry={entry} />
                     {tab.renaming === entry.path ? (
                       <RenameInput tabId={tab.id} entry={entry} />
@@ -436,10 +464,12 @@ function RenameInput({ tabId, entry }: { tabId: string; entry: Entry }) {
     const dot = entry.isDir ? -1 : entry.name.lastIndexOf(".");
     el.setSelectionRange(0, dot > 0 ? dot : entry.name.length);
   }, [entry]);
-  const finish = (commit: boolean) => {
+  const finish = (commit: boolean, step?: 1 | -1) => {
     if (done.current) return;
     done.current = true;
-    if (commit) void A.commitRename(tabId, entry.path, ref.current!.value.trim());
+    const name = ref.current!.value.trim();
+    if (step) void A.renameAndStep(tabId, entry.path, name, step);
+    else if (commit) void A.commitRename(tabId, entry.path, name);
     else useStore.getState().patchTab(tabId, { renaming: null });
   };
   return (
@@ -453,6 +483,11 @@ function RenameInput({ tabId, entry }: { tabId: string; entry: Entry }) {
         if (composing(e)) return;
         if (e.key === "Enter") finish(true);
         if (e.key === "Escape") finish(false);
+        // ↑ / ↓: keep this name and rename the item above / below
+        if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+          e.preventDefault();
+          finish(true, e.key === "ArrowUp" ? -1 : 1);
+        }
       }}
       onBlur={() => finish(true)}
     />

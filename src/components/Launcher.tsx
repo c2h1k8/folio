@@ -4,7 +4,8 @@
  * commands, in one list. Things used often rise to the top.
  *
  *   g 東京 天気   web search by keyword       = 1+2*3   calculator (also without "=")
- *   > ls -la      run in Folio's terminal     cb 会議   clipboard history
+ *   > ls -la      run in the terminal (>> : and close it when done)
+ *                     cb 会議   clipboard history
  *   sn            snippets                    Tab       more actions for the selected item
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -14,6 +15,8 @@ import { composing, isMac } from "../platform";
 import type { Entry, Settings } from "../types";
 import { iconUrl } from "./Icon";
 import { SNAP_ACTIONS } from "../settings";
+
+const SHELL_NAMES: Record<string, string> = { internal: "Folio の内蔵ターミナル", cmd: "コマンドプロンプト", powershell: "PowerShell", system: "ターミナル" };
 
 export interface Action {
   label: string;
@@ -197,6 +200,13 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
     await a.run();
   };
 
+  /** In Folio's terminal panel (through the main window), or straight into a new shell window. */
+  const runShell = (cmd: string, close: boolean) => {
+    if (settings.shellTarget === "internal")
+      return void api.openInMain([`folio://shell?${new URLSearchParams({ cmd, ...(close ? { close: "1" } : {}) })}`]);
+    void api.runInShellWindow(cmd, null, settings.shellTarget, !close).then(hide, (e) => setOutput({ title: cmd, text: String(e) }));
+  };
+
   const copyText = async (text: string) => {
     await api.clipWriteText(text);
     hide();
@@ -207,19 +217,21 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
     const [first, ...restWords] = plain.split(/\s+/);
     const rest = restWords.join(" ");
 
-    // > command: run it in Folio's terminal
+    // > command: run it in the terminal; >> command: and close the terminal when it ends
     if (plain.startsWith(">")) {
-      const cmd = plain.slice(1).trim();
+      const close = plain.startsWith(">>");
+      const cmd = plain.slice(close ? 2 : 1).trim();
+      const where = SHELL_NAMES[settings.shellTarget] ?? SHELL_NAMES.internal;
       out.push({
         id: "shell",
         kind: "shell",
-        title: cmd ? `ターミナルで実行: ${cmd}` : "> の後にコマンドを入力",
-        sub: "Folio の内蔵ターミナルで実行します",
+        title: cmd ? `ターミナルで実行${close ? "して閉じる" : ""}: ${cmd}` : `${close ? ">>" : ">"} の後にコマンドを入力`,
+        sub: `${where}で実行します${close ? "（終わったら閉じる）" : "（>> で終わったら閉じる）"}`,
         glyph: ">_",
         score: 1000,
         actions: cmd
           ? [
-              { label: "ターミナルで実行", run: () => void api.openInMain([`folio://shell?${new URLSearchParams({ cmd })}`]) },
+              { label: close ? "ターミナルで実行して閉じる" : "ターミナルで実行", run: () => runShell(cmd, close) },
               { label: "バックグラウンドで実行して結果を表示", keys: "mod+enter", run: async () => setOutput({ title: cmd, text: await api.launcherRun(cmd, null, true).catch((e) => String(e)) }) },
             ]
           : [],
@@ -417,7 +429,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
           {
             label: sc.terminal ? "ターミナルで実行" : sc.showOutput ? "実行して結果を表示" : "実行",
             run: async () => {
-              if (sc.terminal) return void api.openInMain([`folio://shell?${new URLSearchParams({ cmd })}`]);
+              if (sc.terminal) return runShell(cmd, false);
               if (sc.showOutput) return setOutput({ title: sc.name, text: await api.launcherRun(cmd, null, true).catch((e) => String(e)) });
               await api.launcherRun(cmd, null, false);
               hide();

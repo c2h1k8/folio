@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
 import { dragJustEnded } from "../dnd";
@@ -8,8 +8,9 @@ import { mountRoot, paneCount, sessionOfState, useStore } from "../store";
 import type { Layout, MenuItemDef } from "../types";
 import { LayoutIcon, PlaceIcon } from "./Icon";
 import * as O from "../organize";
-import { SIDEBAR_GROUPS, TAG_COLORS } from "../settings";
+import { SIDEBAR_GROUPS, TAG_COLORS, sidebarOrderOf } from "../settings";
 import { FavTree } from "./FavTree";
+import { FolderTree } from "./FolderTree";
 import { forgetVisit, frecent } from "../frecency";
 
 const LAYOUTS: { id: Layout; label: string }[] = [
@@ -147,169 +148,174 @@ export function Sidebar() {
   const others = discovered.filter((d) => !saved.has(d.url));
   const remoteRoots = new Set(Object.keys(settings.remotes));
 
+  const groups: Record<string, React.ReactNode> = {
+    fav: show("fav") && (
+      <div className={`side-group${fold("fav")}`} data-drop="favs">
+        <SideTitle id="fav" label="お気に入り">
+          <button className="side-title-btn" title="フォルダを作成" onClick={() => A.newFavoriteGroup("")}>＋</button>
+        </SideTitle>
+        <FavTree activePath={activePath} onOpen={showFolder} />
+        {favs.length === 0 && (
+          <div className="side-hint">
+            フォルダをここへドラッグ、または <kbd>{keyOf("favorite")}</kbd> で追加
+          </div>
+        )}
+      </div>
+    ),
+    places: show("places") && (
+      <div className={`side-group${fold("places")}`}>
+        <SideTitle id="places" label="よく使う項目" />
+        {places.filter((p) => p.kind !== "volume").map((p) => (
+          <SideItem key={p.path} label={p.name} title={p.path} dot={p.kind} on={activePath === p.path} drop={{ drop: "folder", path: p.path }} onClick={() => showFolder(p.path)} />
+        ))}
+      </div>
+    ),
+    searches: show("searches") && settings.savedSearches.length > 0 && (
+      <div className={`side-group${fold("searches")}`}>
+        <SideTitle id="searches" label="保存した検索" />
+        {settings.savedSearches.map((q) => {
+          const url = O.searchUrl({ ...q, title: q.name });
+          return (
+            <SideItem
+              key={q.name}
+              label={q.name}
+              title={q.query}
+              dot="search"
+              on={activePath.startsWith("folio://search") && activePath.includes(encodeURIComponent(q.name).replace(/%20/g, "+"))}
+              onClick={() => showFolder(url)}
+              onMenu={(e) => menu(e, [{ label: "保存した検索を削除", danger: true, run: () => O.removeSavedSearch(q.name) }])}
+            />
+          );
+        })}
+      </div>
+    ),
+    tags: show("tags") && settings.showTags && (
+      <div className={`side-group${fold("tags")}`}>
+        <SideTitle id="tags" label="タグ" />
+        {settings.tagDefs.map((t, i) => (
+          <button
+            key={t.name}
+            className={`side-item${activePath === O.tagUrl(t.name) ? " on" : ""}`}
+            title={`${t.name}（${keyOf(`tag-${i + 1}`) || "ドロップで付ける"}）`}
+            data-drop="tag"
+            data-index={i}
+            onClick={() => showFolder(O.tagUrl(t.name))}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              menu(e, [{ label: "タグを削除（ファイルからは外れません）", danger: true, run: () => st().updateSettings((x) => ({ tagDefs: x.tagDefs.filter((d) => d.name !== t.name) })) }]);
+            }}
+          >
+            <span className="tag-dot big" style={{ background: TAG_COLORS[t.color] }} />
+            <span className="side-label">{t.name}</span>
+          </button>
+        ))}
+      </div>
+    ),
+    workspaces: show("workspaces") && settings.workspaces.length > 0 && (
+      <div className={`side-group${fold("workspaces")}`}>
+        <SideTitle id="workspaces" label="ワークスペース" />
+        {settings.workspaces.map((w) => (
+          <SideItem
+            key={w.name}
+            label={w.name}
+            title="タブとペインの並びを切り替える"
+            dot="workspace"
+            onClick={() => O.openWorkspace(w.name)}
+            onMenu={(e) =>
+              menu(e, [
+                { label: "開く", run: () => O.openWorkspace(w.name) },
+                { label: "今の並びで上書き保存", run: () => st().updateSettings((x) => ({ workspaces: x.workspaces.map((y) => (y.name === w.name ? { ...y, session: sessionOfState(st()) } : y)) })) },
+                null,
+                { label: "ワークスペースを削除", danger: true, run: () => O.removeWorkspace(w.name) },
+              ])
+            }
+          />
+        ))}
+      </div>
+    ),
+    volumes: show("volumes") && (
+      <div className={`side-group${fold("volumes")}`}>
+        <SideTitle id="volumes" label="場所" />
+        {places.filter((p) => p.kind === "volume").map((p) => (
+          <SideItem
+            key={p.path}
+            label={p.name}
+            title={p.path}
+            dot={remoteRoots.has(mountRoot(p.path) ?? "") ? "network" : "volume"}
+            on={activePath === p.path}
+            drop={{ drop: "folder", path: p.path }}
+            onClick={() => showFolder(p.path)}
+            action={p.ejectable ? { label: "⏏", title: `${p.name} を取り出す`, run: () => void A.ejectVolume(p.path, p.name) } : undefined}
+            onMenu={
+              p.ejectable
+                ? (e) =>
+                    menu(e, [
+                      { label: "開く", run: () => showFolder(p.path) },
+                      null,
+                      { label: "取り出す", run: () => void A.ejectVolume(p.path, p.name) },
+                    ])
+                : undefined
+            }
+          />
+        ))}
+      </div>
+    ),
+    tree: show("tree") && (
+      <div className={`side-group${fold("tree")}`}>
+        <SideTitle id="tree" label="フォルダ" />
+        <FolderTree activePath={activePath} onOpen={showFolder} />
+      </div>
+    ),
+    network: show("network") && (
+      <div className={`side-group${fold("network")}`}>
+        <SideTitle id="network" label="ネットワーク">
+          <button className={`side-title-btn${scanning ? " spinning" : ""}`} title="LAN 内の NAS / サーバを探す" onClick={() => void rescan()}>↻</button>
+        </SideTitle>
+        {settings.servers.map((s) => (
+          <SideItem
+            key={s.url}
+            label={s.name}
+            title={s.url}
+            dot="server"
+            onClick={() => void A.connectTo(s.url)}
+            onMenu={(e) =>
+              menu(e, [
+                { label: "接続して開く", run: () => void A.connectTo(s.url) },
+                { label: "名前を変更…", run: () => A.renameServer(s.url) },
+                { label: "アドレスを編集して接続…", run: () => A.connectDialog(s.url) },
+                null,
+                { label: "ネットワークから削除", danger: true, run: () => A.removeServer(s.url) },
+              ])
+            }
+          />
+        ))}
+        {others.map((s) => (
+          <SideItem
+            key={s.url}
+            label={s.name}
+            title={`${s.url}（自動検出）`}
+            dot="server"
+            dim
+            onClick={() => void A.connectTo(s.url)}
+            onMenu={(e) =>
+              menu(e, [
+                { label: "接続して開く", run: () => void A.connectTo(s.url) },
+                { label: "ネットワークに保存", run: () => st().updateSettings((x) => ({ servers: [...x.servers, s] })) },
+              ])
+            }
+          />
+        ))}
+        <button className="side-item add" onClick={() => A.connectDialog()}>
+          <span className="side-plus">+</span>
+          <span className="side-label">サーバへ接続…</span>
+        </button>
+      </div>
+    ),
+  };
+
   return (
     <nav className="sidebar">
-      {show("fav") && (
-        <div className={`side-group${fold("fav")}`} data-drop="favs">
-          <SideTitle id="fav" label="お気に入り">
-            <button className="side-title-btn" title="フォルダを作成" onClick={() => A.newFavoriteGroup("")}>＋</button>
-          </SideTitle>
-          <FavTree activePath={activePath} onOpen={showFolder} />
-          {favs.length === 0 && (
-            <div className="side-hint">
-              フォルダをここへドラッグ、または <kbd>{keyOf("favorite")}</kbd> で追加
-            </div>
-          )}
-        </div>
-      )}
-
-      {show("places") && (
-        <div className={`side-group${fold("places")}`}>
-          <SideTitle id="places" label="よく使う項目" />
-          {places.filter((p) => p.kind !== "volume").map((p) => (
-            <SideItem key={p.path} label={p.name} title={p.path} dot={p.kind} on={activePath === p.path} drop={{ drop: "folder", path: p.path }} onClick={() => showFolder(p.path)} />
-          ))}
-        </div>
-      )}
-
-      {show("searches") && settings.savedSearches.length > 0 && (
-        <div className={`side-group${fold("searches")}`}>
-          <SideTitle id="searches" label="保存した検索" />
-          {settings.savedSearches.map((q) => {
-            const url = O.searchUrl({ ...q, title: q.name });
-            return (
-              <SideItem
-                key={q.name}
-                label={q.name}
-                title={q.query}
-                dot="search"
-                on={activePath.startsWith("folio://search") && activePath.includes(encodeURIComponent(q.name).replace(/%20/g, "+"))}
-                onClick={() => showFolder(url)}
-                onMenu={(e) => menu(e, [{ label: "保存した検索を削除", danger: true, run: () => O.removeSavedSearch(q.name) }])}
-              />
-            );
-          })}
-        </div>
-      )}
-
-      {show("tags") && settings.showTags && (
-        <div className={`side-group${fold("tags")}`}>
-          <SideTitle id="tags" label="タグ" />
-          {settings.tagDefs.map((t, i) => (
-            <button
-              key={t.name}
-              className={`side-item${activePath === O.tagUrl(t.name) ? " on" : ""}`}
-              title={`${t.name}（${keyOf(`tag-${i + 1}`) || "ドロップで付ける"}）`}
-              data-drop="tag"
-              data-index={i}
-              onClick={() => showFolder(O.tagUrl(t.name))}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                menu(e, [{ label: "タグを削除（ファイルからは外れません）", danger: true, run: () => st().updateSettings((x) => ({ tagDefs: x.tagDefs.filter((d) => d.name !== t.name) })) }]);
-              }}
-            >
-              <span className="tag-dot big" style={{ background: TAG_COLORS[t.color] }} />
-              <span className="side-label">{t.name}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {show("workspaces") && settings.workspaces.length > 0 && (
-        <div className={`side-group${fold("workspaces")}`}>
-          <SideTitle id="workspaces" label="ワークスペース" />
-          {settings.workspaces.map((w) => (
-            <SideItem
-              key={w.name}
-              label={w.name}
-              title="タブとペインの並びを切り替える"
-              dot="workspace"
-              onClick={() => O.openWorkspace(w.name)}
-              onMenu={(e) =>
-                menu(e, [
-                  { label: "開く", run: () => O.openWorkspace(w.name) },
-                  { label: "今の並びで上書き保存", run: () => st().updateSettings((x) => ({ workspaces: x.workspaces.map((y) => (y.name === w.name ? { ...y, session: sessionOfState(st()) } : y)) })) },
-                  null,
-                  { label: "ワークスペースを削除", danger: true, run: () => O.removeWorkspace(w.name) },
-                ])
-              }
-            />
-          ))}
-        </div>
-      )}
-
-      {show("volumes") && (
-        <div className={`side-group${fold("volumes")}`}>
-          <SideTitle id="volumes" label="場所" />
-          {places.filter((p) => p.kind === "volume").map((p) => (
-            <SideItem
-              key={p.path}
-              label={p.name}
-              title={p.path}
-              dot={remoteRoots.has(mountRoot(p.path) ?? "") ? "network" : "volume"}
-              on={activePath === p.path}
-              drop={{ drop: "folder", path: p.path }}
-              onClick={() => showFolder(p.path)}
-              action={p.ejectable ? { label: "⏏", title: `${p.name} を取り出す`, run: () => void A.ejectVolume(p.path, p.name) } : undefined}
-              onMenu={
-                p.ejectable
-                  ? (e) =>
-                      menu(e, [
-                        { label: "開く", run: () => showFolder(p.path) },
-                        null,
-                        { label: "取り出す", run: () => void A.ejectVolume(p.path, p.name) },
-                      ])
-                  : undefined
-              }
-            />
-          ))}
-        </div>
-      )}
-
-      {show("network") && (
-        <div className={`side-group${fold("network")}`}>
-          <SideTitle id="network" label="ネットワーク">
-            <button className={`side-title-btn${scanning ? " spinning" : ""}`} title="LAN 内の NAS / サーバを探す" onClick={() => void rescan()}>↻</button>
-          </SideTitle>
-          {settings.servers.map((s) => (
-            <SideItem
-              key={s.url}
-              label={s.name}
-              title={s.url}
-              dot="server"
-              onClick={() => void A.connectTo(s.url)}
-              onMenu={(e) =>
-                menu(e, [
-                  { label: "接続して開く", run: () => void A.connectTo(s.url) },
-                  { label: "アドレスを編集して接続…", run: () => A.connectDialog(s.url) },
-                  null,
-                  { label: "ネットワークから削除", danger: true, run: () => A.removeServer(s.url) },
-                ])
-              }
-            />
-          ))}
-          {others.map((s) => (
-            <SideItem
-              key={s.url}
-              label={s.name}
-              title={`${s.url}（自動検出）`}
-              dot="server"
-              dim
-              onClick={() => void A.connectTo(s.url)}
-              onMenu={(e) =>
-                menu(e, [
-                  { label: "接続して開く", run: () => void A.connectTo(s.url) },
-                  { label: "ネットワークに保存", run: () => st().updateSettings((x) => ({ servers: [...x.servers, s] })) },
-                ])
-              }
-            />
-          ))}
-          <button className="side-item add" onClick={() => A.connectDialog()}>
-            <span className="side-plus">+</span>
-            <span className="side-label">サーバへ接続…</span>
-          </button>
-        </div>
-      )}
+      {sidebarOrderOf(settings).map((id) => <Fragment key={id}>{groups[id]}</Fragment>)}
     </nav>
   );
 }
@@ -325,6 +331,9 @@ function sidebarMenu(e: React.MouseEvent, id: string) {
       x: e.clientX,
       y: e.clientY,
       items: [
+        { label: "上へ移動", disabled: sidebarOrderOf(st.settings)[0] === id, run: () => A.moveSidebarGroup(id, -1) },
+        { label: "下へ移動", disabled: sidebarOrderOf(st.settings).at(-1) === id, run: () => A.moveSidebarGroup(id, 1) },
+        null,
         { label: `「${SIDEBAR_GROUPS.find(([g]) => g === id)?.[1]}」を隠す`, run: () => A.hideSidebarGroup(id, true) },
         ...(hidden.length ? [null, ...SIDEBAR_GROUPS.filter(([g]) => hidden.includes(g)).map(([g, label]) => ({ label: `「${label}」を表示`, run: () => A.hideSidebarGroup(g, false) }))] : []),
         null,
@@ -671,6 +680,8 @@ export function DialogView() {
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (composing(e)) return;
+          // Handled here only: Esc mustn't also close the settings (or anything else) behind.
+          if (e.key === "Escape" || e.key === "Enter") e.stopPropagation();
           if (e.key === "Escape") close();
           if (e.key === "Enter") ok();
         }}

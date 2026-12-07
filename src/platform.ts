@@ -1,4 +1,5 @@
 export const isMac = navigator.userAgent.includes("Mac");
+export const isWindows = navigator.userAgent.includes("Windows");
 /** Cmd on macOS, Ctrl elsewhere. */
 export const mod = (e: { metaKey: boolean; ctrlKey: boolean }) => (isMac ? e.metaKey : e.ctrlKey);
 export const modLabel = isMac ? "⌘" : "Ctrl+";
