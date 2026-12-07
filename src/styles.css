@@ -505,8 +505,14 @@ kbd.big { font-size: 13px; padding: 3px 9px; }
 
 /* the focused pane is the one strong signal on screen */
 .pane { background: var(--panel); border-color: var(--line); }
-.pane.active { border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent); }
+/* one accent line along the top; the frame stays the same as the other panes */
+.pane.active { border-color: var(--line); box-shadow: 0 6px 24px -14px rgba(0,0,0,.35); }
 .pane::before { height: 2px; background: var(--accent); z-index: 2; }
+/* the tab in front: a short line at its bottom edge, apart from the pane's top line */
+.pane.active .tab.on::after { top: auto; bottom: 0; border-radius: 2px 2px 0 0; }
+/* the panes not in focus sink back a little */
+.pane:not(.active) { background: color-mix(in srgb, var(--panel) 40%, var(--bg)); }
+.pane:not(.active) .flist { opacity: .72; }
 .pane:not(.active) .tabbar, .pane:not(.active) .pathbar { opacity: .78; }
 .pane:not(.active) .row .name { color: var(--text-2); }
 .pane:not(.active) .row.cursor { background: rgba(255,255,255,.035); box-shadow: none; }
