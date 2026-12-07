@@ -168,9 +168,29 @@ export async function openEntry(entry = current().entry) {
 
 export function goParent() {
   const { s, tab } = current();
+  // Search results, tags, duplicates: go to the folder of the item under the cursor.
+  if (tab.path.startsWith("folio://")) return openLocation();
   const parent = tab.listing?.parent;
   if (!parent) return;
   void s.navigate(s.activePane, parent, { focus: tab.listing!.crumbs.at(-1)?.name });
+}
+
+/** The folder `p` is in: `C:\a\b.txt` → `C:\a`, `C:\a` → `C:\`, `/a` → `/`. */
+export function dirOf(p: string): string {
+  const t = p.replace(/(?<=[^\\/:])[\\/]+$/, "");
+  const i = Math.max(t.lastIndexOf("/"), t.lastIndexOf("\\"));
+  if (i < 0) return t;
+  const d = t.slice(0, i);
+  if (d === "") return "/";
+  return /^[A-Za-z]:$/.test(d) ? `${d}\\` : d;
+}
+
+/** Opens the folder the item is in, in this tab (from search results, tags and duplicates),
+ * with the item selected. Back returns to the list, on the same item. */
+export function openLocation(entry = current().entry) {
+  const s = S();
+  if (!entry || s.tab().path === "folio://trash") return;
+  void s.navigate(s.activePane, dirOf(entry.path), { focus: entry.name, here: true });
 }
 
 export function historyGo(delta: number) {

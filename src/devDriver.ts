@@ -24,6 +24,8 @@ interface Step {
   /** Put the cursor on the entry with this name. */
   cursor?: string;
   wait?: number;
+  /** Append the active tab's path and cursor item to devstate.json after this step. */
+  dump?: boolean;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -42,6 +44,13 @@ async function runStep(st: Step) {
   if (st.set) useStore.getState().set(st.set as never);
   if (st.run) COMMAND_BY_ID.get(st.run)?.run();
   await sleep(st.wait ?? 150);
+  if (st.dump) {
+    // Where the active tab is and what is under the cursor, for checks without screenshots.
+    const t = useStore.getState().tab();
+    const at = visibleEntries(t, useStore.getState().settings)[t.cursor]?.path ?? null;
+    const prev = JSON.parse((await api.loadJson("devstate").catch(() => null)) || "[]");
+    await api.saveJson("devstate", JSON.stringify([...prev, { path: t.path, cursor: at, history: t.history, histIndex: t.histIndex }]));
+  }
 }
 
 export async function startDevDriver() {

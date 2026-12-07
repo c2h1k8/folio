@@ -16,9 +16,10 @@ const S = () => useStore.getState();
 
 export const isVirtual = (path: string) => path.startsWith("folio://");
 
-export function searchUrl(q: { query: string; kind?: string; regex?: boolean; title?: string }) {
+export function searchUrl(q: { query: string; kind?: string; regex?: boolean; caseSensitive?: boolean; title?: string }) {
   const p = new URLSearchParams({ q: q.query, kind: q.kind ?? "all" });
   if (q.regex) p.set("regex", "1");
+  if (q.caseSensitive) p.set("case", "1");
   if (S().settings.migemo) p.set("migemo", "1");
   if (q.title) p.set("title", q.title);
   return `folio://search?${p}`;
@@ -26,7 +27,7 @@ export function searchUrl(q: { query: string; kind?: string; regex?: boolean; ti
 export const tagUrl = (name: string) => `folio://tag?${new URLSearchParams({ name })}`;
 
 /** Search results as a tab, where every file operation works (Everything style). */
-export function openSearchInPane(q: { query: string; kind?: string; regex?: boolean }) {
+export function openSearchInPane(q: { query: string; kind?: string; regex?: boolean; caseSensitive?: boolean }) {
   const s = S();
   s.set({ searchOpen: false });
   s.newTab(s.activePane, searchUrl(q));

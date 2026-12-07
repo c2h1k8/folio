@@ -128,6 +128,9 @@ export interface Tab {
   offline: boolean;
   /** Name under the cursor to restore once the listing loads (session restore). */
   restoreName?: string;
+  /** Location → path of the item that was under the cursor when the tab left it, so back /
+   * forward land on the same item (e.g. the same hit in a search result). */
+  leftAt?: Record<string, string>;
 }
 
 export interface Pane {

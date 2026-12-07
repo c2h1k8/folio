@@ -24,6 +24,7 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
     ...(entry
       ? [
           { label: "開く", keys: "enter", run: () => void A.openEntry() },
+          ...(here.startsWith("folio://") && !D.isTrash(here) ? [{ label: "ファイルの場所を開く", keys: "h", run: () => A.openLocation() }] : []),
           ...(entry.isDir ? [{ label: "新しいタブで開く", keys: "t", run: A.openInNewTab }] : []),
           { label: "反対側のペインで開く", keys: "o", run: A.openInOtherPane },
           { label: isMac ? "クイックルック" : "プレビュー", run: A.quickLook },
