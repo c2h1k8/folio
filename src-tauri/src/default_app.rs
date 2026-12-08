@@ -10,8 +10,13 @@ pub struct PendingOpens(pub Mutex<Vec<String>>);
 
 /// Hands paths to the UI (it opens folders in a new tab and reveals files).
 pub fn deliver(app: &AppHandle, paths: Vec<String>) {
+    let background = paths.iter().any(|p| p == "--background");
     let paths: Vec<String> = paths.into_iter().filter(|p| !p.is_empty() && !p.starts_with('-')).collect();
     if paths.is_empty() {
+        // Folio started again from the Start menu or a shortcut while resident: show the window.
+        if !background {
+            crate::resident::show_main_window(app);
+        }
         return;
     }
     crate::resident::show_main_window(app);

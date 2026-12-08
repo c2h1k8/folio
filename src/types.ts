@@ -170,6 +170,8 @@ export interface Settings {
   conflictPolicy: "ask" | "keepBoth" | "replace" | "skip" | "newer";
   pinnedOpensNewTab: boolean;
   autoUpdate: boolean;
+  /** Windows: plain right-click shows Explorer's menu (Shift + right-click shows Folio's). */
+  shellMenuFirst: boolean;
   theme: "dark" | "light" | "system";
   accent: string;
   fontSize: number;

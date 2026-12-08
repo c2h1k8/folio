@@ -5,7 +5,7 @@ import * as A from "../actions";
 import { api } from "../api";
 import { bindingsOf, chordOf, COMMAND_BY_ID, COMMANDS, formatBinding } from "../commands";
 import { commandFor } from "../keys";
-import { composing, isMac } from "../platform";
+import { composing, isMac, isWindows } from "../platform";
 import { gestureLabel } from "../gestures";
 import { COLUMNS } from "./FileList";
 import { clearVisits } from "../frecency";
@@ -207,7 +207,12 @@ function General() {
         <Toggle value={s.pinnedOpensNewTab} onChange={(v) => set({ pinnedOpensNewTab: v })} />
       </Row>
       <DefaultFiler />
-      <Row label="起動時に自動アップデート" desc="新しいバージョンがあれば自動でダウンロードしてインストールします">
+      {isWindows && (
+        <Row label="右クリックでエクスプローラのメニュー" desc="「VSCode で開く」など他のアプリが追加した項目も出ます。Shift + 右クリックで Folio のメニュー（オフのときは逆）">
+          <Toggle value={s.shellMenuFirst} onChange={(v) => set({ shellMenuFirst: v })} />
+        </Row>
+      )}
+      <Row label="起動時に自動アップデート" desc="新しいバージョンがあれば自動でダウンロードしてインストールします。確認できなかったときは「もう一度確認」ボタンを出します">
         <Toggle value={s.autoUpdate} onChange={(v) => set({ autoUpdate: v })} />
       </Row>
     </>
