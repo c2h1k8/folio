@@ -64,6 +64,7 @@ export const DEFAULT_SETTINGS: Settings = {
   conflictPolicy: "ask",
   pinnedOpensNewTab: true,
   autoUpdate: true,
+  shellMenuFirst: false,
   theme: "dark",
   accent: "#8ea2ff",
   fontSize: 13,

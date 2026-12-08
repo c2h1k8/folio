@@ -12,12 +12,25 @@ import { depthOf, formatDate, formatSize, visibleEntries } from "../view";
 import * as D from "../disktools";
 import { FileIcon, iconUrl, thumbUrl } from "./Icon";
 
+/** Paths Explorer's own menu can be shown for (real files, not views or zip contents). */
+function shellMenuPaths(entry: Entry | undefined): string[] | null {
+  if (!isWindows) return null;
+  const here = useStore.getState().tab().path;
+  const paths = entry ? A.selection() : [here];
+  return paths.length && paths.every((p) => !p.startsWith("folio://") && !/\.zip[\\/]/i.test(p)) ? paths : null;
+}
+
+function showShellMenu(paths: string[]) {
+  void api.showShellMenu(paths, true).catch((err) => useStore.getState().toast({ kind: "error", text: String(err) }));
+}
+
 /** Right-click menu for files (also used for empty space when `entry` is undefined). */
 export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
   const s = useStore.getState();
   const sel = A.selection();
   const many = sel.length > 1;
   const here = s.tab().path;
+  const shellPaths = shellMenuPaths(entry);
   return [
     ...(D.isTrash(here) && entry ? [{ label: many ? `${sel.length} 項目を元の場所に戻す` : "元の場所に戻す", keys: "p b", run: () => void D.restoreFromTrash() }, null] : []),
     ...(D.isDupes(here) ? [{ label: "複製をマーク（各グループの最も古いものを残す）", run: D.markDuplicateCopies }, null] : []),
@@ -33,6 +46,7 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
       : []),
     { label: isMac ? "Finder で表示" : "エクスプローラで表示", run: () => void A.reveal() },
     { label: "ターミナルで開く", run: () => void A.openTerminal() },
+    ...(shellPaths ? [{ label: "その他のオプション（エクスプローラのメニュー）", run: () => showShellMenu(shellPaths) }] : []),
     null,
     ...(entry
       ? [
@@ -124,13 +138,14 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
     e.preventDefault();
     focus();
     const st = useStore.getState();
-    // Windows, Shift + right-click: Explorer's own menu (with the entries other apps add).
-    if (e.shiftKey && isWindows) {
+    // Windows: Explorer's own menu (with the entries other apps add) on Shift + right-click,
+    // or on a plain right-click when chosen in settings.
+    if (isWindows && e.shiftKey !== st.settings.shellMenuFirst) {
       const clicked = i === null ? undefined : entries[i];
       const paths = clicked ? (marked.has(clicked.path) ? [...marked] : [clicked.path]) : [tab.path];
       if (clicked && !marked.has(clicked.path)) st.patchTab(tab.id, { cursor: i!, anchor: i!, marked: [] });
       if (paths.every((p) => !p.startsWith("folio://") && !/\.zip[\\/]/i.test(p))) {
-        void api.showShellMenu(paths, true).catch((err) => st.toast({ kind: "error", text: String(err) }));
+        showShellMenu(paths);
         return;
       }
     }

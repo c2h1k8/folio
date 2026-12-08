@@ -11,6 +11,7 @@ import c from "highlight.js/lib/languages/c";
 import cpp from "highlight.js/lib/languages/cpp";
 import csharp from "highlight.js/lib/languages/csharp";
 import css from "highlight.js/lib/languages/css";
+import diff from "highlight.js/lib/languages/diff";
 import dos from "highlight.js/lib/languages/dos";
 import go from "highlight.js/lib/languages/go";
 import ini from "highlight.js/lib/languages/ini";
@@ -32,7 +33,7 @@ import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import { marked } from "marked";
 
-const LANGS = { bash, c, cpp, csharp, css, dos, go, ini, java, javascript, json, kotlin, markdown, php, powershell, python, ruby, rust, sql, swift, typescript, vbnet, xml, yaml };
+const LANGS = { bash, c, cpp, csharp, css, diff, dos, go, ini, java, javascript, json, kotlin, markdown, php, powershell, python, ruby, rust, sql, swift, typescript, vbnet, xml, yaml };
 for (const [name, lang] of Object.entries(LANGS)) hljs.registerLanguage(name, lang);
 
 /** File extension → highlight.js language. */
@@ -40,6 +41,7 @@ const BY_EXT: Record<string, string> = {
   sh: "bash", bash: "bash", zsh: "bash", command: "bash",
   c: "c", h: "c", cc: "cpp", cpp: "cpp", cxx: "cpp", hpp: "cpp", hh: "cpp",
   cs: "csharp", css: "css", scss: "css", less: "css",
+  diff: "diff", patch: "diff", rej: "diff",
   bat: "dos", cmd: "dos", go: "go",
   ini: "ini", toml: "ini", cfg: "ini", conf: "ini", properties: "ini", env: "ini",
   java: "java", js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript",
