@@ -134,6 +134,7 @@ pub fn run() {
             persist::save_json,
             persist::config_dir,
             disktools::trash_restore_items,
+            disktools::trash_purge_items,
             photos::photo_dates,
             photos::move_to_paths,
             persist::write_text_file,
