@@ -86,7 +86,9 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
     { label: "新規ファイル", keys: "mod+alt+n", run: () => void A.newFile() },
     { label: entry?.isDir ? "お気に入りに追加" : "このフォルダをお気に入りに追加", run: () => A.addFavorite() },
     ...(entry
-      ? [null, { label: many ? `${sel.length} 項目をゴミ箱に入れる` : "ゴミ箱に入れる", keys: "mod+backspace", danger: true, run: () => void A.trash() }]
+      ? [null, D.isTrash(here)
+          ? { label: many ? `${sel.length} 項目を完全に削除` : "完全に削除", keys: "mod+backspace", danger: true, run: () => void A.trash() }
+          : { label: many ? `${sel.length} 項目をゴミ箱に入れる` : "ゴミ箱に入れる", keys: "mod+backspace", danger: true, run: () => void A.trash() }]
       : []),
   ];
 }

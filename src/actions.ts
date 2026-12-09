@@ -408,6 +408,7 @@ export async function trash(skipConfirm = false) {
   const { s, tab } = current();
   const paths = selection();
   if (!paths.length || zipReadOnly(paths)) return;
+  if (tab.path === "folio://trash") return purgeFromTrash(paths);
   if (s.settings.confirmTrash && !skipConfirm) {
     s.set({
       dialog: {
@@ -429,6 +430,29 @@ export async function trash(skipConfirm = false) {
     s.toast({ kind: "error", text: `ゴミ箱に移動できません: ${errText(e)}` });
   }
   refreshPath(tab.path);
+}
+
+/** Trash view: deletes for good. Can't be undone, so it always asks first. */
+function purgeFromTrash(paths: string[]) {
+  const { s, tab } = current();
+  s.set({
+    dialog: {
+      title: "完全に削除しますか？",
+      message: `${paths.length === 1 ? nameOf(paths[0]) : `${paths.length} 項目`}を完全に削除します。この操作は元に戻せません。`,
+      confirmLabel: "完全に削除",
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const n = await api.trashPurge(paths);
+          s.toast({ kind: "success", text: `${n} 項目を完全に削除しました` });
+          s.patchTab(tab.id, { marked: [] });
+        } catch (e) {
+          s.toast({ kind: "error", text: `削除できません: ${errText(e)}` });
+        }
+        await S().refresh(tab.id);
+      },
+    },
+  });
 }
 
 export function startRename() {

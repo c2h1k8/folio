@@ -208,6 +208,7 @@ export const api = {
   photoDates: (paths: string[]) => invoke<(string | null)[]>("photo_dates", { paths }),
   moveToPaths: (items: { from: string; to: string }[], number = false) => invoke<{ from: string; to: string }[]>("move_to_paths", { items, number }),
   trashRestore: (paths: string[]) => invoke<string[]>("trash_restore_items", { paths }),
+  trashPurge: (paths: string[]) => invoke<number>("trash_purge_items", { paths }),
   configDir: () => invoke<string>("config_dir"),
   watchDir: (id: string, path: string) => invoke<boolean>("watch_dir", { id, path }),
   unwatchDir: (id: string) => invoke<void>("unwatch_dir", { id }),

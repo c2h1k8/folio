@@ -198,6 +198,47 @@ pub fn trash_restore(_paths: &[String]) -> Result<Vec<String>, String> {
     Err("この OS では対応していません".into())
 }
 
+/// Deletes items in the trash for good. Returns how many were deleted.
+#[cfg(windows)]
+pub fn trash_purge(paths: &[String]) -> Result<usize, String> {
+    let all = trash::os_limited::list().map_err(|e| e.to_string())?;
+    let pick: Vec<_> = all.into_iter().filter(|t| paths.iter().any(|p| p.eq_ignore_ascii_case(&t.id.to_string_lossy()))).collect();
+    if pick.is_empty() {
+        return Err("ごみ箱に見つかりません".into());
+    }
+    let n = pick.len();
+    trash::os_limited::purge_all(pick).map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
+#[cfg(target_os = "macos")]
+pub fn trash_purge(paths: &[String]) -> Result<usize, String> {
+    let trash = dirs::home_dir().ok_or("ホームフォルダが見つかりません")?.join(".Trash");
+    let mut n = 0;
+    for p in paths {
+        let path = Path::new(p);
+        // Only ever delete what is directly inside the trash.
+        if path.parent() != Some(trash.as_path()) {
+            return Err(format!("ゴミ箱の中の項目ではありません: {p}"));
+        }
+        let meta = fs::symlink_metadata(path).map_err(|e| format!("{p}: {e}"))?;
+        if meta.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) }.map_err(|e| format!("{p}: {e}"))?;
+        n += 1;
+    }
+    forget_trashed(paths);
+    Ok(n)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn trash_purge(_paths: &[String]) -> Result<usize, String> {
+    Err("この OS では対応していません".into())
+}
+
+#[tauri::command]
+pub async fn trash_purge_items(paths: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || trash_purge(&paths)).await.map_err(|e| e.to_string())?
+}
+
 /// macOS: where items Folio put in the trash came from (trashed path → original path).
 /// Finder keeps its own "Put Back" record, but other apps can't read it.
 #[allow(dead_code)]
