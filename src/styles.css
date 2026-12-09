@@ -708,7 +708,9 @@ select.text-input { appearance: auto; }
 .palette-foot kbd { margin-right: 4px; }
 
 /* preview: text, code, Markdown, tables, folder contents */
-.preview-media.textual { display: block; max-height: 62vh; overflow: auto; }
+/* place-items: normal: Chromium (WebView2) applies justify-items to block children too, which
+   shrank the code to its longest line and centred it, cutting off the left side. */
+.preview-media.textual { display: block; place-items: normal; max-height: 62vh; overflow: auto; }
 .preview-media.textual .preview-text { max-height: none; }
 .preview-more { padding: 4px 10px 8px; font-size: 11px; color: var(--dim); }
 .preview-toggle { margin: 0 6px 6px; }

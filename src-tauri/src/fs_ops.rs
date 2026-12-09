@@ -601,7 +601,28 @@ fn virtual_listing(path: &str, search: &crate::search::SearchIndex, migemo: &cra
             for it in items {
                 let deleted = it.deleted;
                 let original = it.original.as_ref().map(|p| s(p));
-                if let Some(mut e) = entries_for([s(&it.path)]).pop() {
+                // The shell's id for a Recycle Bin item is not always a path we can stat:
+                // list it anyway, from what the bin reports, so it can still be restored.
+                let found = entries_for([s(&it.path)]).pop().or_else(|| {
+                    let name = it.name.clone()?;
+                    let is_dir = it.path.is_dir();
+                    Some(Entry {
+                        ext: if is_dir { String::new() } else { Path::new(&name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default() },
+                        hidden: false,
+                        name,
+                        path: s(&it.path),
+                        is_dir,
+                        is_symlink: false,
+                        size: 0,
+                        modified: 0,
+                        created: 0,
+                        dir: None,
+                        tags: Vec::new(),
+                        group: None,
+                        original: None,
+                    })
+                });
+                if let Some(mut e) = found {
                     // Show the original name and place (Windows keeps $R… names in the bin).
                     if let Some(o) = &it.original {
                         if let Some(n) = o.file_name() {

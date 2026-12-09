@@ -104,6 +104,8 @@ fn read_full(r: &mut impl Read, buf: &mut [u8]) -> Option<usize> {
 pub struct TrashEntry {
     pub path: PathBuf,
     pub original: Option<PathBuf>,
+    /// The name before deletion, when the OS reports it (Windows keeps `$R…` names in the bin).
+    pub name: Option<String>,
     /// Seconds since the epoch; 0 when unknown.
     pub deleted: i64,
 }
@@ -125,7 +127,7 @@ pub fn trash_list() -> Result<Vec<TrashEntry>, String> {
         .map(|e| {
             let path = e.path();
             let original = log.get(&path.to_string_lossy().into_owned()).map(PathBuf::from);
-            TrashEntry { path, original, deleted: 0 }
+            TrashEntry { path, original, name: None, deleted: 0 }
         })
         .collect())
 }
@@ -135,7 +137,12 @@ pub fn trash_list() -> Result<Vec<TrashEntry>, String> {
     Ok(trash::os_limited::list()
         .map_err(|e| e.to_string())?
         .into_iter()
-        .map(|t| TrashEntry { original: Some(t.original_path()), path: PathBuf::from(&t.id), deleted: t.time_deleted })
+        .map(|t| TrashEntry {
+            original: Some(t.original_path()),
+            name: Some(t.name.to_string_lossy().into_owned()),
+            path: PathBuf::from(&t.id),
+            deleted: t.time_deleted,
+        })
         .collect())
 }
 
