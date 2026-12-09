@@ -11,6 +11,7 @@ import * as O from "../organize";
 import { SIDEBAR_GROUPS, TAG_COLORS, sidebarOrderOf } from "../settings";
 import { FavTree } from "./FavTree";
 import { FolderTree } from "./FolderTree";
+import { TRASH_URL } from "../disktools";
 import { forgetVisit, frecent } from "../frecency";
 
 const LAYOUTS: { id: Layout; label: string }[] = [
@@ -168,6 +169,7 @@ export function Sidebar() {
         {places.filter((p) => p.kind !== "volume").map((p) => (
           <SideItem key={p.path} label={p.name} title={p.path} dot={p.kind} on={activePath === p.path} drop={{ drop: "folder", path: p.path }} onClick={() => showFolder(p.path)} />
         ))}
+        <SideItem label="ゴミ箱" title={`ゴミ箱の中を見る（${keyOf("go-trash")}）`} dot="trash" on={activePath === TRASH_URL} onClick={() => showFolder(TRASH_URL)} />
       </div>
     ),
     searches: show("searches") && settings.savedSearches.length > 0 && (
