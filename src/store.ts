@@ -551,7 +551,10 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
   try {
     const listing = await api.listDir(path);
     const st = useStore.getState();
-    const wasOffline = findTab(tabId)?.offline ?? false;
+    const before = findTab(tabId);
+    const wasOffline = before?.offline ?? false;
+    // "Reconnected" only when the folder that couldn't be read is back, not when going elsewhere.
+    const cameBack = wasOffline && !!before && samePath(before.path, listing.path);
     patchTab(tabId, (t) => {
       const pushHistory = !opts.initial && !opts.keep && opts.history !== false && listing.path !== t.path;
       const history = pushHistory ? [...t.history.slice(0, t.histIndex + 1), listing.path].slice(-100) : t.history;
@@ -604,10 +607,10 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
       return next;
     });
     if (opts.keep) afterReload?.(tabId);
-    if (wasOffline) toast({ kind: "success", text: `再接続しました: ${listing.path}` });
+    if (cameBack) toast({ kind: "success", text: `再接続しました: ${listing.path}` });
     if (!opts.keep && !opts.initial && st.settings.frecency) recordVisit(listing.path);
     // (Re)start watching: needed for a new folder and after a connection came back.
-    // (A server over SFTP can't be watched: it is read again after Folio changes it, or on ⌘R.)
+    // (A server over SFTP can't be watched: sftp.ts checks the shown folders every few seconds.)
     if ((!opts.keep || wasOffline) && !listing.path.startsWith("folio://") && !/^sftp:\/\//i.test(listing.path)) {
       const watched = await api.watchDir(tabId, listing.path);
       patchTab(tabId, { polled: !watched });

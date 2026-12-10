@@ -26,6 +26,8 @@ interface Step {
   wait?: number;
   /** Confirm the dialog on screen with this text in its field. */
   confirm?: string;
+  /** Run this code in the page (an async function body), e.g. to dispatch mouse events. */
+  js?: string;
   /** Cancel every running copy / move job. */
   cancelJobs?: boolean;
   /** Append the active tab's path and cursor item to devstate.json after this step. */
@@ -51,6 +53,13 @@ async function runStep(st: Step) {
     const d = useStore.getState().dialog;
     useStore.getState().set({ dialog: null });
     d?.onConfirm(st.confirm, d.checkbox?.checked ?? false);
+  }
+  if (st.js) {
+    try {
+      await new Function(`return (async () => { ${st.js} })()`)();
+    } catch (e) {
+      console.error("[devdrive] js", e);
+    }
   }
   if (st.cancelJobs) {
     const { useJobs } = await import("./jobs");
