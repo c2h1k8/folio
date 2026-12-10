@@ -1,11 +1,11 @@
 import { api, errText, type Choice, type JobDone } from "./api";
-import { formatBinding } from "./commands";
 import { runJob } from "./jobs";
 import { runInTerminal } from "./terminal";
-import { recordUndo } from "./undo";
+import { recordUndo, undoButton } from "./undo";
+import { isSftp, sftpTransfer } from "./sftp";
 import { isMac } from "./platform";
-import { mountRoot, onTabReloaded, paneCount, useStore, withSizes } from "./store";
-import type { Entry, Layout, SortKey } from "./types";
+import { mountRoot, onTabReloaded, paneCount, useStore, viewKey, withSizes } from "./store";
+import type { Entry, Layout, SortKey, Tab, ViewMode } from "./types";
 import { depthOf, visibleEntries } from "./view";
 import { sidebarOrderOf } from "./settings";
 
@@ -67,7 +67,7 @@ export async function toggleExpand(tabId: string, path: string, open?: boolean) 
 /** z a: open / close the folder under the cursor (on an item inside one, close that folder). */
 export function toggleExpandHere() {
   const { tab, entry } = current();
-  if (!entry || tab.view === "grid") return;
+  if (!entry || (tab.view && tab.view !== "list")) return;
   if (entry.isDir) return void toggleExpand(tab.id, entry.path);
   if (depthOf(entry) > 0) void toggleExpand(tab.id, entry.path.replace(/[\\/][^\\/]+$/, ""), false);
 }
@@ -160,6 +160,8 @@ export async function openEntry(entry = current().entry) {
   if (isZipFile(entry) && S().settings.zipBrowse && !/\.zip[\\/]/i.test(entry.path)) return S().navigate(S().activePane, entry.path);
   try {
     if (/\.zip[\\/]/i.test(entry.path)) return void (await api.zipOpen(entry.path));
+    // On a server: fetched into a temporary folder, then opened there.
+    if (isSftp(entry.path)) return void (await busy("ダウンロード", () => api.sftpOpen(entry.path)));
     await api.openPath(entry.path);
   } catch (e) {
     S().toast({ kind: "error", text: errText(e) });
@@ -207,7 +209,7 @@ export async function goToPath(input: string) {
   const s = S();
   let p = input.trim();
   if (!p) return;
-  if (/^(smb|afp|nfs|cifs):\/\//i.test(p)) return connectTo(p);
+  if (/^(smb|afp|nfs|cifs|webdavs?|davs?|sftp):\/\//i.test(p)) return connectTo(p);
   if (p === "~" || p.startsWith("~/") || p.startsWith("~\\")) p = s.home + p.slice(1);
   if (p.startsWith("file://")) p = decodeURIComponent(p.slice(7));
   await s.navigate(s.activePane, p);
@@ -247,8 +249,58 @@ export function cycleLayout() {
 }
 
 export function setSort(key: SortKey) {
+  const { tab } = current();
+  setTabSort(tab.id, { key, asc: tab.sort.key === key ? !tab.sort.asc : true });
+}
+
+/* ---------- sort and view, remembered per folder ---------- */
+
+/** Folders whose way of showing can be remembered (not searches, tags, zip contents…). */
+const rememberable = (t: Tab) => !t.path.startsWith("folio://") && !/\.zip([\\/]|$)/i.test(t.path);
+
+/** Stores the tab's sort and view as its folder's own (Settings → 一般). */
+function rememberView(tabId: string) {
+  const s = S();
+  const t = s.findTab(tabId);
+  if (!t || !s.settings.rememberFolderViews || !rememberable(t)) return;
+  const key = viewKey(t.path);
+  s.updateSettings((st) => {
+    // The most recent 500 folders.
+    const rest = Object.entries(st.folderViews).filter(([k]) => k !== key).slice(-499);
+    return { folderViews: Object.fromEntries([...rest, [key, { sort: t.sort, view: t.view ?? "list" }]]) };
+  });
+  // From here the tab keeps what it had for folders without settings of their own.
+  if (!t.inherit) s.patchTab(tabId, { inherit: { sort: t.sort, view: t.view ?? "list" } });
+}
+
+export function setTabSort(tabId: string, sort: Tab["sort"]) {
+  const s = S();
+  const t = s.findTab(tabId);
+  if (!t) return;
+  // Keep the cursor on the same item.
+  const at = visibleEntries(t, s.settings)[t.cursor]?.path;
+  s.patchTab(tabId, (cur) => {
+    const idx = visibleEntries({ ...cur, sort }, s.settings).findIndex((e) => e.path === at);
+    return { sort, ...(idx >= 0 ? { cursor: idx, anchor: idx } : {}) };
+  });
+  rememberView(tabId);
+}
+
+export function setTabView(tabId: string, view: ViewMode) {
+  const s = S();
+  if (view === "grid" && !s.settings.thumbnails) return s.toast({ kind: "info", text: "サムネイル表示は 設定 → 機能 でオフになっています" });
+  s.patchTab(tabId, { view: view === "list" ? undefined : view });
+  rememberView(tabId);
+}
+
+/** This folder goes back to the tab's own sort and view. */
+export function forgetFolderView() {
   const { s, tab } = current();
-  s.patchTab(tab.id, { sort: { key, asc: tab.sort.key === key ? !tab.sort.asc : true } });
+  const key = viewKey(tab.path);
+  if (!s.settings.folderViews[key]) return s.toast({ kind: "info", text: "このフォルダには記憶した表示がありません" });
+  s.updateSettings((st) => ({ folderViews: Object.fromEntries(Object.entries(st.folderViews).filter(([k]) => k !== key)) }));
+  if (tab.inherit) s.patchTab(tab.id, { sort: tab.inherit.sort, view: tab.inherit.view === "list" ? undefined : tab.inherit.view, inherit: undefined });
+  s.toast({ kind: "success", text: "このフォルダの表示の記憶を消しました" });
 }
 
 export function toggleHidden() {
@@ -297,7 +349,8 @@ export function refreshPath(path: string) {
   for (const p of s.panes) for (const t of p.tabs) if (t.path === path) void s.refresh(t.id);
 }
 
-const parentOf = (p: string) => p.replace(/[\\/][^\\/]+[\\/]?$/, "") || p.slice(0, 1);
+const parentOf = (p: string) =>
+  isSftp(p) ? p.replace(/\/[^/]+\/?$/, "").replace(/^(sftp:\/\/[^/]+)$/i, "$1/") : p.replace(/[\\/][^\\/]+[\\/]?$/, "") || p.slice(0, 1);
 
 /** Files last put on the OS clipboard by Folio, to tell them from files copied elsewhere. */
 let lastOsFiles: string[] = [];
@@ -307,7 +360,7 @@ export function copy(mode: "copy" | "cut" = "copy") {
   if (!paths.length) return;
   S().set({ clipboard: { mode, paths } });
   // Also on the OS clipboard, so Finder / Explorer, mail or chat can paste the files.
-  const real = paths.filter((p) => !p.startsWith("folio://") && !/\.zip[\\/]/i.test(p));
+  const real = paths.filter((p) => !p.startsWith("folio://") && !/\.zip[\\/]/i.test(p) && !isSftp(p));
   if (S().settings.osClipboard && real.length) {
     lastOsFiles = real;
     void api.clipWriteFiles(real).catch(() => {});
@@ -323,6 +376,20 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
   const s = S();
   const verb = move ? "移動" : "コピー";
   if (inZip(dest)) return void s.toast({ kind: "info", text: "zip の中には入れられません" });
+  // A server on either side: copied over SFTP (no job queue; the result is reported at the end).
+  if (isSftp(dest) || paths.some(isSftp)) {
+    try {
+      const out = (await sftpTransfer(paths, dest, move)) ?? [];
+      s.toast({ kind: "success", text: `${out.length} 項目を${verb}しました` });
+      return out;
+    } catch (e) {
+      s.toast({ kind: "error", text: `${verb}に失敗: ${errText(e)}` });
+    } finally {
+      refreshPath(dest);
+      if (move) new Set(paths.map(parentOf)).forEach(refreshPath);
+    }
+    return;
+  }
   // Out of a zip: extracted.
   if (paths.some((p) => /\.zip[\\/]/i.test(p))) {
     if (move) return void s.toast({ kind: "info", text: "zip の中の項目は移動できません（コピーで取り出せます）" });
@@ -340,21 +407,22 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
   }
   try {
     const d = await runJob(`${paths.length} 項目を${verb}`, () => api.jobTransfer(paths, dest, move, policy ?? s.settings.conflictPolicy));
-    if (d.cancelled) s.toast({ kind: "info", text: `${verb}を中止しました（済んだ分はそのままです）` });
-    else if (d.error) s.toast({ kind: "error", text: `${verb}に失敗: ${d.error}` });
-    else s.toast({ kind: "success", text: summary(d, verb) });
+    let op: ReturnType<typeof recordUndo> | undefined;
     if (d.moved.length) {
       if (move) {
         const back = d.moved.map(([from, to]) => ({ from: to, to: from }));
-        recordUndo("移動", async () => {
+        op = recordUndo("移動", async () => {
           const r = await runJob("移動を元に戻す", () => api.jobRestore(back));
           if (r.error) throw r.error;
         });
       } else {
         const created = d.created;
-        recordUndo("コピー", async () => void (await api.trashPaths(created)));
+        op = recordUndo("コピー", async () => void (await api.trashPaths(created)));
       }
     }
+    if (d.cancelled) s.toast({ kind: "info", text: `${verb}を中止しました（済んだ分はそのままです）` });
+    else if (d.error) s.toast({ kind: "error", text: `${verb}に失敗: ${d.error}` });
+    else s.toast({ kind: "success", text: summary(d, verb), action: op && undoButton(op) });
     return d.created;
   } catch (e) {
     s.toast({ kind: "error", text: `${verb}に失敗: ${errText(e)}` });
@@ -409,6 +477,7 @@ export async function trash(skipConfirm = false) {
   const paths = selection();
   if (!paths.length || zipReadOnly(paths)) return;
   if (tab.path === "folio://trash") return purgeFromTrash(paths);
+  if (paths.some(isSftp)) return removeFromServer(paths);
   if (s.settings.confirmTrash && !skipConfirm) {
     s.set({
       dialog: {
@@ -423,13 +492,36 @@ export async function trash(skipConfirm = false) {
   }
   try {
     const items = await api.trashPaths(paths);
-    recordUndo("ゴミ箱に入れる", () => api.untrash(items));
-    s.toast({ kind: "success", text: `${paths.length} 項目をゴミ箱に移動しました（${formatBinding("mod+z")} で元に戻す）` });
+    const op = recordUndo("ゴミ箱に入れる", () => api.untrash(items));
+    s.toast({ kind: "success", text: `${paths.length} 項目をゴミ箱に移動しました`, action: undoButton(op) });
     s.patchTab(tab.id, { marked: [] });
   } catch (e) {
     s.toast({ kind: "error", text: `ゴミ箱に移動できません: ${errText(e)}` });
   }
   refreshPath(tab.path);
+}
+
+/** A server has no trash: deletes for good, after asking. */
+function removeFromServer(paths: string[]) {
+  const { s, tab } = current();
+  s.set({
+    dialog: {
+      title: "サーバから削除しますか？",
+      message: `${paths.length === 1 ? nameOf(paths[0]) : `${paths.length} 項目`}をサーバから完全に削除します。サーバにはゴミ箱がないため、元に戻せません。`,
+      confirmLabel: "完全に削除",
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const n = await busy("削除", () => api.sftpRemove(paths));
+          s.toast({ kind: "success", text: `${n} 項目を削除しました` });
+          s.patchTab(tab.id, { marked: [] });
+        } catch (e) {
+          s.toast({ kind: "error", text: `削除できません: ${errText(e)}` });
+        }
+        await S().refresh(tab.id);
+      },
+    },
+  });
 }
 
 /** Trash view: deletes for good. Can't be undone, so it always asks first. */
@@ -469,14 +561,18 @@ async function focusName(tabId: string, name: string, renaming?: string) {
   S().patchTab(tabId, { cursor: idx, anchor: idx, ...(renaming ? { renaming } : {}) });
 }
 
-export async function commitRename(tabId: string, path: string, newName: string) {
+export async function commitRename(tabId: string, path: string, newName: string, report = true) {
   const s = S();
   s.patchTab(tabId, { renaming: null });
   if (!newName || newName === nameOf(path)) return;
   try {
-    const to = await api.renamePath(path, newName);
+    const remote = isSftp(path);
+    const to = remote ? await api.sftpRename(path, newName) : await api.renamePath(path, newName);
     const oldName = nameOf(path);
-    recordUndo("名前の変更", async () => void (await api.renameBatch([{ from: to, to: oldName }])));
+    const op = recordUndo("名前の変更", async () =>
+      void (remote ? await api.sftpRename(to, oldName) : await api.renameBatch([{ from: to, to: oldName }])),
+    );
+    if (report) s.toast({ kind: "success", text: `名前を「${newName}」に変更しました`, action: undoButton(op) });
     await focusName(tabId, newName);
   } catch (e) {
     s.toast({ kind: "error", text: errText(e) });
@@ -492,7 +588,7 @@ export async function renameAndStep(tabId: string, path: string, newName: string
   if (!t) return;
   const list = visibleEntries(t, S().settings);
   const next = list[list.findIndex((e) => e.path === path) + step];
-  await commitRename(tabId, path, newName);
+  await commitRename(tabId, path, newName, false);
   if (!next) return;
   const after = S().findTab(tabId);
   if (!after) return;
@@ -512,8 +608,9 @@ export async function newFolder() {
   if (!realFolder()) return;
   const name = freeName("新規フォルダ");
   try {
-    const path = await api.createDir(tab.path, name);
-    recordUndo("新規フォルダ", async () => void (await api.trashPaths([path])));
+    const remote = isSftp(tab.path);
+    const path = remote ? await api.sftpCreate(tab.path, name, true) : await api.createDir(tab.path, name);
+    recordUndo("新規フォルダ", async () => void (remote ? await api.sftpRemove([path]) : await api.trashPaths([path])));
     // Like Finder: the new folder is created and its name is ready to type over.
     await focusName(tab.id, name, path);
   } catch (e) {
@@ -526,8 +623,9 @@ export async function newFile() {
   if (!realFolder()) return;
   const name = freeName("新規ファイル", ".txt");
   try {
-    const path = await api.createFile(tab.path, name);
-    recordUndo("新規ファイル", async () => void (await api.trashPaths([path])));
+    const remote = isSftp(tab.path);
+    const path = remote ? await api.sftpCreate(tab.path, name, false) : await api.createFile(tab.path, name);
+    recordUndo("新規ファイル", async () => void (remote ? await api.sftpRemove([path]) : await api.trashPaths([path])));
     await focusName(tab.id, name, path);
   } catch (e) {
     s.toast({ kind: "error", text: errText(e) });
@@ -744,8 +842,8 @@ export function connectDialog(prefill = "") {
   S().set({
     dialog: {
       title: "サーバへ接続",
-      message: "NAS やファイルサーバのアドレスを入力してください。ログインが必要なときは OS の画面で入力でき、パスワードは" + (isMac ? "キーチェーン" : "資格情報マネージャー") + "に保存できます。",
-      input: { value: prefill, placeholder: isMac ? "smb://nas.local/share" : "\\\\NAS\\share", hint: "例: smb://192.168.1.10/share 、 \\\\NAS\\share 、 nas.local/share" },
+      message: "NAS やファイルサーバ（SMB・AFP・NFS・WebDAV・SFTP）のアドレスを入力してください。ログインが必要なときは OS の画面で入力でき、パスワードは" + (isMac ? "キーチェーン" : "資格情報マネージャー") + "に保存できます（SFTP は SSH の鍵を使い、パスワードは保存しません）。",
+      input: { value: prefill, placeholder: isMac ? "smb://nas.local/share" : "\\\\NAS\\share", hint: "例: smb://192.168.1.10/share 、 \\\\NAS\\share 、 sftp://user@server/home/user 、 WebDAV は https://cloud.example.com/remote.php/dav/files/me" },
       checkbox: { label: "サイドバーの「ネットワーク」に保存", checked: true },
       confirmLabel: "接続",
       onConfirm: (url, save) => void connectTo(url, save),
@@ -760,6 +858,8 @@ export async function connectTo(url: string, save = false) {
   if (save && !s.settings.servers.some((x) => x.url === target)) {
     s.updateSettings((st) => ({ servers: [...st.servers, { name: target.replace(/^\w+:\/\//, "").replace(/\\\\/g, ""), url: target }] }));
   }
+  // SFTP is spoken by Folio itself: nothing to mount, the folder is just opened.
+  if (isSftp(target)) return void (await s.navigate(s.activePane, target));
   const busy = s.toast({ kind: "info", text: `${target} に接続中…`, sticky: true });
   try {
     const path = await api.connectServer(target);
@@ -928,9 +1028,13 @@ export async function computeDirSizes() {
 }
 
 export function toggleGrid() {
-  const { s, tab } = current();
-  if (!s.settings.thumbnails) return s.toast({ kind: "info", text: "サムネイル表示は 設定 → 機能 でオフになっています" });
-  s.patchTab(tab.id, { view: tab.view === "grid" ? "list" : "grid" });
+  const { tab } = current();
+  setTabView(tab.id, tab.view === "grid" ? "list" : "grid");
+}
+
+export function toggleColumns() {
+  const { tab } = current();
+  setTabView(tab.id, tab.view === "columns" ? "list" : "columns");
 }
 
 /** Search results and tag views are not real folders: nothing can be created or pasted there. */

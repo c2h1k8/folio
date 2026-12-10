@@ -46,6 +46,11 @@ tar = "0.4"
 flate2 = "1"
 sevenz-rust2 = "0.27.0"
 kamadak-exif = "0.6"
+sha2 = "0.11"
+md-5 = "0.11"
+russh = { version = "0.66.1", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+russh-sftp = "4.0.0"
+tokio = { version = "1.54.1", features = ["fs", "io-util", "time", "sync", "net"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
@@ -75,3 +80,6 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }

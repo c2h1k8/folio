@@ -66,7 +66,7 @@ let expandedCache = new WeakMap<object, { key: string; top: Entry[]; result: Ent
 export function visibleEntries(tab: Tab, opts: ViewOpts): Entry[] {
   const top = topEntries(tab, opts);
   const open = tab.expanded;
-  if (!open || tab.view === "grid" || !Object.keys(open).length) return top;
+  if (!open || (tab.view && tab.view !== "list") || !Object.keys(open).length) return top;
   const key = `${opts.showHidden}|${opts.foldersFirst}|${tab.sort.key}|${tab.sort.asc}|${tab.filter}|${matcherVersion}`;
   const hit = expandedCache.get(open);
   if (hit && hit.key === key && hit.top === top) return hit.result;

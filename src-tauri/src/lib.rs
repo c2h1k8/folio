@@ -1,4 +1,6 @@
+mod appearance;
 mod archive;
+mod hashing;
 mod disktools;
 mod eject;
 mod photos;
@@ -19,6 +21,7 @@ mod network;
 mod persist;
 mod resident;
 mod search;
+mod sftp;
 mod tags;
 mod terminal;
 mod watcher;
@@ -58,6 +61,7 @@ pub fn run() {
         .manage(clipboard::ClipHistory::default())
         .manage(winmgmt::WinHotkeys::default())
         .manage(migemo::Migemo::default())
+        .manage(sftp::Sftp::default())
         .register_asynchronous_uri_scheme_protocol("icon", {
             let cache = icons::IconCache::default();
             move |ctx, request, responder| icons::handle(ctx.app_handle(), cache.clone(), request, responder)
@@ -84,6 +88,17 @@ pub fn run() {
         })
         .on_menu_event(|app, event| menu::forward(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
+            appearance::window_material,
+            hashing::file_hashes,
+            sftp::sftp_login,
+            sftp::sftp_rename,
+            sftp::sftp_create,
+            sftp::sftp_remove,
+            sftp::sftp_download,
+            sftp::sftp_upload,
+            sftp::sftp_move,
+            sftp::sftp_open,
+            sftp::sftp_preview,
             media::image_batch,
             media::pdf_merge,
             winmgmt::winmgmt_set_hotkeys,
@@ -125,6 +140,7 @@ pub fn run() {
             fs_ops::run_in_shell_window,
             fs_ops::quick_look,
             fs_ops::read_preview,
+            fs_ops::is_pdf,
             fs_ops::mount_source,
             fs_ops::dirs_of,
             network::discover_servers,

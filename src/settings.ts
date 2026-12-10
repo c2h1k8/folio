@@ -1,3 +1,4 @@
+import { api } from "./api";
 import type { Settings } from "./types";
 
 /** Mouse gestures: U / D / L / R strokes → command id. */
@@ -76,6 +77,14 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarHidden: [],
   sidebarOrder: [],
   showPreview: false,
+  translucent: true,
+  smoothCursor: true,
+  sizeBars: true,
+  statusHints: true,
+  rememberFolderViews: true,
+  folderViews: {},
+  springLoad: true,
+  recentCommands: [],
   keymap: {},
   favorites: [],
   favoriteGroups: [],
@@ -178,6 +187,18 @@ export function applyAppearance(s: Settings) {
   root.style.setProperty("--accent-soft", hexA(s.accent, 0.15));
   root.style.setProperty("--accent-glow", hexA(s.accent, 0.45));
   root.style.fontSize = `${s.fontSize}px`;
+}
+
+/**
+ * The OS material behind the main window (macOS vibrancy, Windows 11 Mica). The page only turns
+ * see-through (html.translucent) once the window really has it.
+ */
+export function applyMaterial(s: Settings) {
+  const dark = s.theme === "system" ? matchMedia("(prefers-color-scheme: dark)").matches : s.theme === "dark";
+  void api
+    .windowMaterial(dark, s.translucent)
+    .then((on) => document.documentElement.classList.toggle("translucent", on))
+    .catch(() => document.documentElement.classList.remove("translucent"));
 }
 
 function hexA(hex: string, a: number) {

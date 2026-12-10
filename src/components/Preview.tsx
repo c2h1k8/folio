@@ -2,6 +2,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { api, type Preview as PreviewData } from "../api";
 import { useStore } from "../store";
+import { isSftp } from "../sftp";
 import type { Entry } from "../types";
 import { formatDate, formatSize, visibleEntries } from "../view";
 import { FileIcon, kindOf } from "./Icon";
@@ -36,12 +37,25 @@ function PreviewBody({ entry, dateFormat }: { entry: Entry; dateFormat: "absolut
   const [failed, setFailed] = useState(false);
   const [dims, setDims] = useState<string | null>(null);
   const ext = entry.ext;
-  const media = IMAGE.has(ext) || VIDEO.has(ext) || AUDIO.has(ext) || ext === "pdf";
+  // A server file has no local copy to show: only text (read over SFTP) is previewed.
+  const media = !isSftp(entry.path) && (IMAGE.has(ext) || VIDEO.has(ext) || AUDIO.has(ext) || ext === "pdf");
+  // A .pdf is shown in a frame only when it really is one (null while checking): the file server
+  // falls back to HTML for contents it doesn't know, so a page named .pdf would run in Folio.
+  const [pdfOk, setPdfOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (ext !== "pdf") return;
+    let alive = true;
+    void api.isPdf(entry.path).then((ok) => alive && setPdfOk(ok), () => alive && setPdfOk(false));
+    return () => {
+      alive = false;
+    };
+  }, [entry.path, ext]);
 
   useEffect(() => {
     if (media) return;
     // Small delay so holding j/k doesn't read every file on the way.
-    const t = setTimeout(() => void api.readPreview(entry.path).then(setData).catch(() => setFailed(true)), 120);
+    const read = isSftp(entry.path) ? api.sftpPreview : api.readPreview;
+    const t = setTimeout(() => void read(entry.path).then(setData).catch(() => setFailed(true)), 120);
     return () => clearTimeout(t);
   }, [entry.path, media]);
 
@@ -60,7 +74,14 @@ function PreviewBody({ entry, dateFormat }: { entry: Entry; dateFormat: "absolut
     );
   else if (VIDEO.has(ext)) body = <video className="preview-img" src={src} controls muted />;
   else if (AUDIO.has(ext)) body = <audio src={src} controls />;
-  else if (ext === "pdf") body = <iframe className="preview-pdf" src={src} title={entry.name} />;
+  else if (ext === "pdf" && pdfOk) body = <iframe className="preview-pdf" src={src} title={entry.name} />;
+  else if (ext === "pdf")
+    body = (
+      <div className="preview-icon">
+        <FileIcon entry={entry} />
+        {pdfOk === false && <p className="preview-note">PDF として読めないファイルです</p>}
+      </div>
+    );
   else if (data?.kind === "text") body = <TextPreview entry={entry} text={data.text ?? ""} truncated={data.truncated} />;
   else if (data?.kind === "dir" && data.items?.length)
     body = (

@@ -9,6 +9,8 @@ import * as O from "./organize";
 import { terminalHere, toggleTerminal } from "./terminal";
 import * as D from "./disktools";
 import { previewRules } from "./rules";
+import * as P from "./power";
+import * as G from "./tabgroups";
 
 const S = () => useStore.getState();
 
@@ -58,6 +60,11 @@ export const COMMANDS: Command[] = [
   { id: "markall", category: "選択", title: "すべてマーク", keys: ["mod+a"], run: A.markAll },
   { id: "invert", category: "選択", title: "マークを反転", keys: ["v"], run: A.invertMarks },
   { id: "unmark", category: "選択", title: "マークを解除", keys: ["u"], run: A.clearMarks },
+  { id: "mark-pattern", category: "選択", title: "パターンに合う項目をマーク…（*.jpg など）", keys: ["+"], run: () => P.markByPattern(true) },
+  { id: "unmark-pattern", category: "選択", title: "パターンに合う項目のマークを外す…", keys: ["-"], run: () => P.markByPattern(false) },
+  { id: "mark-same-ext", category: "選択", title: "同じ種類（拡張子）のファイルをマーク", keys: [], run: P.markSameExt },
+  { id: "mark-today", category: "選択", title: "今日変更した項目をマーク", keys: [], run: P.markToday },
+  { id: "mark-files", category: "選択", title: "ファイルだけをマーク（フォルダを除く）", keys: [], run: P.markFiles },
 
   { id: "copy", category: "ファイル操作", title: "コピー", keys: ["y y", "mod+c"], run: () => A.copy("copy") },
   { id: "cut", category: "ファイル操作", title: "切り取り", keys: ["d d", "mod+x"], run: () => A.copy("cut") },
@@ -69,6 +76,9 @@ export const COMMANDS: Command[] = [
   { id: "compare-mark", category: "ペイン", title: "比較で違うものをマーク", keys: ["c m"], run: () => O.markDifferences() },
   { id: "compare-clear", category: "ペイン", title: "比較の表示を消す", keys: ["c x"], run: () => O.clearCompare() },
   { id: "view-grid", category: "表示", title: "一覧 / サムネイル表示を切り替え", keys: ["v"], run: () => A.toggleGrid() },
+  { id: "view-columns", category: "表示", title: "一覧 / カラム表示を切り替え", keys: ["g v"], run: () => A.toggleColumns() },
+  { id: "view-list", category: "表示", title: "表示: 一覧", keys: [], run: () => A.setTabView(A.current().tab.id, "list") },
+  { id: "folder-view-forget", category: "表示", title: "このフォルダの並び順・表示の記憶を消す", keys: [], run: A.forgetFolderView },
   { id: "workspace-save", category: "ワークスペース", title: "ワークスペースとして保存…", keys: ["w s"], run: () => O.saveWorkspace() },
   { id: "workspace-open", category: "ワークスペース", title: "ワークスペースを開く…", keys: ["w o"], run: () => S().set({ paletteOpen: true, paletteMode: "all" }) },
   ...[0, 1, 2, 3, 4, 5, 6].map((n) => ({
@@ -88,6 +98,7 @@ export const COMMANDS: Command[] = [
   { id: "terminal-cd", category: "表示", title: "ターミナルをこのフォルダへ移動", keys: ["shift+t"], run: () => terminalHere() },
   { id: "undo", category: "ファイル操作", title: "元に戻す", keys: ["mod+z", "u"], run: () => void undoLast() },
   { id: "batch-rename", category: "ファイル操作", title: "一括リネーム…", keys: ["mod+shift+r", "shift+r"], run: () => A.openBatchRename() },
+  { id: "hash", category: "ファイル操作", title: "ハッシュ値（SHA-256 / MD5）を計算・照合", keys: ["c h"], run: P.showHashes },
   { id: "dir-size", category: "ファイル操作", title: "フォルダのサイズを計算", keys: ["c s"], run: () => void A.computeDirSizes() },
   { id: "usage", category: "容量・整理", title: "容量の内訳（大きい順に棒で表示）", keys: ["c u"], run: () => void D.showUsage() },
   { id: "dupes", category: "容量・整理", title: "重複ファイルを探す（このフォルダ以下）", keys: ["c d"], run: D.findDuplicates },
@@ -116,6 +127,9 @@ export const COMMANDS: Command[] = [
   { id: "prevtab", category: "タブ", title: "前のタブ", keys: [`${CTRL}+shift+tab`, "g shift+t", "mod+shift+["], run: () => A.nextTab(-1) },
   { id: "opentab", category: "タブ", title: "フォルダを新しいタブで開く", keys: ["t"], run: A.openInNewTab },
   { id: "pin", category: "タブ", title: "タブをピン留め / 解除", keys: ["g p"], run: A.togglePin },
+  { id: "tab-group-new", category: "タブ", title: "タブを新しいグループに入れる…", keys: ["g n"], run: () => G.newGroupFromActive() },
+  { id: "tab-group-fold", category: "タブ", title: "タブのグループをたたむ / 開く", keys: [], run: () => G.toggleActiveGroup() },
+  { id: "tab-group-leave", category: "タブ", title: "タブをグループから外す", keys: [], run: () => G.ungroupActive() },
   { id: "closeothers", category: "タブ", title: "ほかのタブを閉じる", keys: [], run: () => S().closeOtherTabs(S().activePane, S().panes[S().activePane].active) },
 
   { id: "nextpane", category: "ペイン", title: "次のペインへ", keys: ["tab"], run: () => A.nextPane(1) },
@@ -202,7 +216,8 @@ export function formatBinding(binding: string): string {
     .split(" ")
     .map((chord) => {
       const parts = chord.split("+").filter(Boolean);
-      const key = chord.endsWith("++") ? "+" : parts.pop()!;
+      // "+" alone (mark by pattern) or as the key after modifiers ("mod++").
+      const key = chord === "+" || chord.endsWith("++") ? "+" : parts.pop()!;
       const label = KEY_LABEL[key] ?? (key.length === 1 ? key.toUpperCase() : key.toUpperCase());
       const isShiftLetter = parts.length === 1 && parts[0] === "shift" && /^[a-z]$/.test(key);
       if (isShiftLetter) return key.toUpperCase(); // "shift+g" reads better as "G"

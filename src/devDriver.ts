@@ -24,6 +24,8 @@ interface Step {
   /** Put the cursor on the entry with this name. */
   cursor?: string;
   wait?: number;
+  /** Confirm the dialog on screen with this text in its field. */
+  confirm?: string;
   /** Append the active tab's path and cursor item to devstate.json after this step. */
   dump?: boolean;
 }
@@ -43,6 +45,11 @@ async function runStep(st: Step) {
   }
   if (st.set) useStore.getState().set(st.set as never);
   if (st.run) COMMAND_BY_ID.get(st.run)?.run();
+  if (st.confirm !== undefined) {
+    const d = useStore.getState().dialog;
+    useStore.getState().set({ dialog: null });
+    d?.onConfirm(st.confirm, d.checkbox?.checked ?? false);
+  }
   await sleep(st.wait ?? 150);
   if (st.dump) {
     // Where the active tab is and what is under the cursor, for checks without screenshots.
