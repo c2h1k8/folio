@@ -190,6 +190,12 @@ function General() {
       <Row label="隠しファイルを表示">
         <Toggle value={s.showHidden} onChange={(v) => set({ showHidden: v })} />
       </Row>
+      <Row label="フォルダごとに並び順と表示を記憶" desc="並べ替えや一覧 / カラム / サムネイルの切り替えをしたフォルダは、次に開いたときも同じ表示になります">
+        <Toggle value={s.rememberFolderViews} onChange={(v) => set({ rememberFolderViews: v })} />
+      </Row>
+      <Row label="ドラッグ中にフォルダの上で止めると開く" desc="ファイルをドラッグしたままフォルダやタブの上で少し待つと開くので、そのまま奥のフォルダへ入れられます">
+        <Toggle value={s.springLoad} onChange={(v) => set({ springLoad: v })} />
+      </Row>
       <Row label="フォルダを先頭に表示">
         <Toggle value={s.foldersFirst} onChange={(v) => set({ foldersFirst: v })} />
       </Row>
@@ -286,6 +292,18 @@ function Appearance() {
       </Row>
       <Row label="日付の表示">
         <Segments value={s.dateFormat} options={[["absolute", "2026/12/06 10:30"], ["relative", "3日前"]]} onChange={(v) => set({ dateFormat: v })} />
+      </Row>
+      <Row label="ウインドウを半透明にする" desc={`タイトルバー・サイドバー・ペインのすき間に${isMac ? " macOS のすりガラス" : " Windows 11 の Mica"}を使います（Windows 10 では使えません）`}>
+        <Toggle value={s.translucent} onChange={(v) => set({ translucent: v })} />
+      </Row>
+      <Row label="カーソルを滑らかに動かす" desc="行から行へカーソルが滑るように動きます（OS の「視差効果を減らす」がオンのときは動きません）">
+        <Toggle value={s.smoothCursor} onChange={(v) => set({ smoothCursor: v })} />
+      </Row>
+      <Row label="サイズを棒でも表示" desc="サイズの下に、このフォルダでいちばん大きい項目と比べた長さの線を引きます">
+        <Toggle value={s.sizeBars} onChange={(v) => set({ sizeBars: v })} />
+      </Row>
+      <Row label="ステータスバーにキーのヒントを表示" desc="オフにすると、カーソルの位置の項目の情報だけを表示します">
+        <Toggle value={s.statusHints} onChange={(v) => set({ statusHints: v })} />
       </Row>
       <Row label="サイドバー">
         <Toggle value={s.showSidebar} onChange={(v) => set({ showSidebar: v })} />

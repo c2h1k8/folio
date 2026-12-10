@@ -419,6 +419,78 @@ fn start(app: AppHandle, jobs: &Jobs, is_move: bool, policy: Choice, pairs: Vec<
     id
 }
 
+/* ---------- jobs run elsewhere (SFTP) ---------- */
+
+/// A job whose work is done by other code (copies to / from a server): it shows in the same
+/// job list, with progress, pause and cancel.
+pub struct Outside {
+    app: AppHandle,
+    pub id: u64,
+    ctl: Arc<Ctl>,
+    started: Instant,
+    last_emit: Instant,
+    pub total_bytes: u64,
+    pub total_files: u64,
+    pub done_bytes: u64,
+    pub done_files: u64,
+    pub current: String,
+    pub moved: Vec<(String, String)>,
+}
+
+impl Outside {
+    pub fn new(app: AppHandle, jobs: &Jobs) -> Self {
+        let id = jobs.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let ctl = Arc::new(Ctl::default());
+        jobs.map.lock().unwrap().insert(id, ctl.clone());
+        let _ = app.emit(
+            "job-progress",
+            Progress { id, total_bytes: 0, done_bytes: 0, total_files: 0, done_files: 0, current: String::new(), bytes_per_sec: 0, paused: false, scanning: true },
+        );
+        Outside { app, id, ctl, started: Instant::now(), last_emit: Instant::now() - Duration::from_secs(1), total_bytes: 0, total_files: 0, done_bytes: 0, done_files: 0, current: String::new(), moved: Vec::new() }
+    }
+
+    /// Waits while paused; false once cancelled.
+    pub async fn go_on(&mut self) -> bool {
+        while self.ctl.pause.load(Ordering::Relaxed) && !self.ctl.cancel.load(Ordering::Relaxed) {
+            self.emit(true);
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        !self.ctl.cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn emit(&mut self, force: bool) {
+        if !force && self.last_emit.elapsed() < Duration::from_millis(120) {
+            return;
+        }
+        self.last_emit = Instant::now();
+        let secs = self.started.elapsed().as_secs_f64().max(0.001);
+        let _ = self.app.emit(
+            "job-progress",
+            Progress {
+                id: self.id,
+                total_bytes: self.total_bytes,
+                done_bytes: self.done_bytes,
+                total_files: self.total_files,
+                done_files: self.done_files,
+                current: self.current.clone(),
+                bytes_per_sec: (self.done_bytes as f64 / secs) as u64,
+                paused: self.ctl.pause.load(Ordering::Relaxed),
+                scanning: false,
+            },
+        );
+    }
+
+    /// Reports the end (an error, or cancelled) and forgets the job.
+    pub fn finish(mut self, cancelled: bool, error: Option<String>) {
+        self.emit(true);
+        let created = self.moved.iter().map(|(_, to)| to.clone()).collect();
+        let done = Done { id: self.id, moved: std::mem::take(&mut self.moved), created, skipped: 0, replaced: 0, cancelled, error };
+        let _ = self.app.emit("job-done", done);
+        use tauri::Manager;
+        self.app.state::<Jobs>().map.lock().unwrap().remove(&self.id);
+    }
+}
+
 /// Copies or moves `sources` into the folder `dest`.
 #[tauri::command]
 pub fn job_transfer(app: AppHandle, jobs: State<Jobs>, sources: Vec<String>, dest: String, is_move: bool, policy: Choice) -> Result<u64, String> {

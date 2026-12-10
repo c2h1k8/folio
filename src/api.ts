@@ -123,7 +123,16 @@ export interface SysAction {
   confirm: boolean;
 }
 
+export interface FileHash {
+  path: string;
+  size: number;
+  sha256: string;
+  md5: string;
+}
+
 export const api = {
+  windowMaterial: (dark: boolean, on: boolean) => invoke<boolean>("window_material", { dark, on }),
+  fileHashes: (paths: string[]) => invoke<FileHash[]>("file_hashes", { paths }),
   clipHistory: () => invoke<ClipItem[]>("clip_history"),
   clipSetEnabled: (on: boolean) => invoke<void>("clip_set_enabled", { on }),
   clipRemove: (text: string | null) => invoke<void>("clip_remove", { text }),
@@ -193,6 +202,16 @@ export const api = {
     invoke<void>("run_in_shell_window", { command, cwd, kind, keepOpen }),
   quickLook: (path: string) => invoke<void>("quick_look", { path }),
   readPreview: (path: string) => invoke<Preview>("read_preview", { path }),
+  isPdf: (path: string) => invoke<boolean>("is_pdf", { path }),
+  sftpLogin: (url: string, password: string) => invoke<void>("sftp_login", { url, password }),
+  sftpRename: (path: string, newName: string) => invoke<string>("sftp_rename", { path, newName }),
+  sftpCreate: (parent: string, name: string, dir: boolean) => invoke<string>("sftp_create", { parent, name, dir }),
+  sftpRemove: (paths: string[]) => invoke<number>("sftp_remove", { paths }),
+  sftpJob: (sources: string[], dest: string, isMove: boolean) => invoke<number>("sftp_job", { sources, dest, isMove }),
+  sftpFetch: (path: string, max: number) => invoke<string>("sftp_fetch", { path, max }),
+  sftpStamp: (url: string) => invoke<string>("sftp_stamp", { url }),
+  sftpOpen: (path: string) => invoke<void>("sftp_open", { path }),
+  sftpPreview: (path: string) => invoke<Preview>("sftp_preview", { path }),
   dirsOf: (paths: string[]) => invoke<string[]>("dirs_of", { paths }),
   takePendingOpens: () => invoke<string[]>("take_pending_opens"),
   isDefaultFiler: () => invoke<boolean>("is_default_filer"),

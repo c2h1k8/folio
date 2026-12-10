@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
 import { beginDrag, dragJustEnded } from "../dnd";
@@ -6,13 +6,16 @@ import { composing } from "../platform";
 import { useStore } from "../store";
 import type { Pane as PaneT, Tab } from "../types";
 import { formatSize, visibleEntries } from "../view";
+import * as G from "../tabgroups";
+import { childOnPath, crumbMenu } from "../power";
+import type { MenuItemDef, ViewMode } from "../types";
 import { FileList } from "./FileList";
 
 export function Pane({ pane, index }: { pane: PaneT; index: number }) {
   const active = useStore((s) => s.activePane === index);
   const tab = pane.tabs[pane.active];
   return (
-    <section className={`pane${active ? " active" : ""}`} onMouseDown={() => useStore.getState().setActivePane(index)}>
+    <section className={`pane${active ? " active" : ""}`} data-pane-index={index} onMouseDown={() => useStore.getState().setActivePane(index)}>
       <TabBar pane={pane} index={index} />
       <PathBar tab={tab} paneIdx={index} />
       {tab.offline && <OfflineBanner tab={tab} />}
@@ -55,6 +58,12 @@ function TabBar({ pane, index }: { pane: PaneT; index: number }) {
           { label: "タブを複製", run: () => s().newTab(index, t.path, undefined, true) },
           { label: "お気に入りに追加", run: () => A.addFavorite(t.path) },
           null,
+          { label: "新しいグループに入れる…", keys: "g n", run: () => G.newGroup(index, i) },
+          ...pane.groups
+            .filter((g) => g.id !== t.group)
+            .map((g): MenuItemDef => ({ label: `グループ「${g.name}」に入れる`, color: G.GROUP_COLORS[g.color], run: () => G.addToGroup(index, i, g.id) })),
+          ...(t.group ? [{ label: "グループから外す", run: () => G.ungroup(index, i) }] : []),
+          null,
           { label: "タブを閉じる", keys: "mod+w", disabled: t.pinned, run: () => s().closeTab(index, i) },
           { label: "ほかのタブを閉じる", disabled: pane.tabs.length < 2, run: () => s().closeOtherTabs(index, i) },
           { label: "閉じたタブを開き直す", keys: "mod+shift+t", disabled: !s().closedTabs.length, run: () => s().reopenTab() },
@@ -65,9 +74,11 @@ function TabBar({ pane, index }: { pane: PaneT; index: number }) {
   return (
     <div className="tabbar" data-drop="tabbar" data-pane={index}>
       {pane.tabs.map((t, i) => (
-        <div
-          key={t.id}
-          className={`tab${i === pane.active ? " on" : ""}${t.pinned ? " pinned" : ""}${t.offline ? " offline" : ""}`}
+        <Fragment key={t.id}>
+        {t.group && t.group !== pane.tabs[i - 1]?.group && <GroupChip pane={pane} index={index} groupId={t.group} />}
+        {G.shownInBar(pane, i) && <div
+          className={`tab${i === pane.active ? " on" : ""}${t.pinned ? " pinned" : ""}${t.offline ? " offline" : ""}${t.group ? " grouped" : ""}`}
+          style={groupStyle(pane, t.group)}
           title={t.path}
           data-drop="tab"
           data-pane={index}
@@ -86,9 +97,86 @@ function TabBar({ pane, index }: { pane: PaneT; index: number }) {
           {!t.pinned && (
             <button className="tab-x" onClick={(e) => { e.stopPropagation(); s().closeTab(index, i); }} aria-label="タブを閉じる">×</button>
           )}
-        </div>
+        </div>}
+        </Fragment>
       ))}
       <button className="tab-add" onClick={() => s().newTab(index)} aria-label="新しいタブ">+</button>
+    </div>
+  );
+}
+
+/** The group's colour for its tabs (a line under each). */
+function groupStyle(pane: PaneT, id: string | undefined): React.CSSProperties | undefined {
+  const g = id ? pane.groups.find((x) => x.id === id) : undefined;
+  return g ? ({ "--group": G.GROUP_COLORS[g.color] } as React.CSSProperties) : undefined;
+}
+
+/** The label in front of a tab group: click folds it, right-click for its menu. */
+function GroupChip({ pane, index, groupId }: { pane: PaneT; index: number; groupId: string }) {
+  const g = pane.groups.find((x) => x.id === groupId);
+  if (!g) return null;
+  const count = pane.tabs.filter((t) => t.group === g.id).length;
+  const menu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    useStore.getState().set({
+      menu: {
+        x: e.clientX,
+        y: e.clientY,
+        items: [
+          { label: g.collapsed ? "開く" : "たたむ", run: () => G.toggleGroup(index, g.id) },
+          { label: "名前を変更…", run: () => G.renameGroup(index, g.id) },
+          null,
+          ...G.GROUP_COLORS.map((c, ci): MenuItemDef => ({ label: `${ci === g.color ? "✓ " : ""}${G.GROUP_COLOR_NAMES[ci]}`, color: c, run: () => G.patchGroup(index, g.id, { color: ci }) })),
+          null,
+          { label: "グループを解除（タブは残す）", run: () => G.dissolveGroup(index, g.id) },
+          { label: "グループのタブをすべて閉じる", danger: true, run: () => G.closeGroup(index, g.id) },
+        ],
+      },
+    });
+  };
+  return (
+    <button
+      className={`tab-group${g.collapsed ? " collapsed" : ""}`}
+      style={{ "--group": G.GROUP_COLORS[g.color] } as React.CSSProperties}
+      title={`${g.name}（${count} タブ）— クリックで${g.collapsed ? "開く" : "たたむ"}`}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={() => G.toggleGroup(index, g.id)}
+      onContextMenu={menu}
+    >
+      {g.name}
+      {g.collapsed && <span className="tab-group-n">{count}</span>}
+    </button>
+  );
+}
+
+const VIEWS: { id: ViewMode; label: string; cmd: string }[] = [
+  { id: "list", label: "一覧", cmd: "view-list" },
+  { id: "columns", label: "カラム", cmd: "view-columns" },
+  { id: "grid", label: "サムネイル", cmd: "view-grid" },
+];
+
+function ViewIcon({ view }: { view: ViewMode }) {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden>
+      {view === "list" && <path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />}
+      {view === "columns" && <path d="M1.8 2.8h12.4v10.4H1.8zM6 2.8v10.4M10 2.8v10.4" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />}
+      {view === "grid" && <path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />}
+    </svg>
+  );
+}
+
+/** List / columns / thumbnails, at the end of the path bar. */
+function ViewSwitch({ tab }: { tab: Tab }) {
+  const thumbs = useStore((s) => s.settings.thumbnails);
+  const cur = tab.view ?? "list";
+  return (
+    <div className="view-switch" onDoubleClick={(e) => e.stopPropagation()}>
+      {VIEWS.filter((v) => v.id !== "grid" || thumbs).map((v) => (
+        <button key={v.id} className={cur === v.id ? "on" : ""} title={`${v.label}表示`} onClick={() => A.setTabView(tab.id, v.id)}>
+          <ViewIcon view={v.id} />
+        </button>
+      ))}
     </div>
   );
 }
@@ -132,12 +220,27 @@ function PathBar({ tab, paneIdx }: { tab: Tab; paneIdx: number }) {
               <button className={`crumb${i === all.length - 1 ? " last" : ""}`} onClick={() => s().navigate(paneIdx, c.path)}>
                 {c.name}
               </button>
-              {i < all.length - 1 && <span className="crumb-sep">›</span>}
+              {i < all.length - 1 && (
+                <button
+                  className="crumb-sep"
+                  title={`${c.name} の中のフォルダ`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    s().setActivePane(paneIdx);
+                    void crumbMenu(e, paneIdx, c.path, childOnPath(c.path, tab.path) ?? all[i + 1]?.path);
+                  }}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                >
+                  ›
+                </button>
+              )}
             </span>
           ))}
         </div>
       )}
       {tab.polled && !tab.offline && <span className="badge" title="変更通知が使えない場所のため、数秒ごとに自動更新します（ネットワーク共有など）">NET</span>}
+      {!tab.editingPath && !tab.path.startsWith("folio://") && <ViewSwitch tab={tab} />}
+      {tab.loading && tab.listing && <span className="path-loading" aria-hidden />}
     </div>
   );
 }

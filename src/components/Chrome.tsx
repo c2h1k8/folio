@@ -3,6 +3,7 @@ import * as A from "../actions";
 import { api } from "../api";
 import { dragJustEnded } from "../dnd";
 import { COMMANDS, bindingsOf, formatBinding } from "../commands";
+import { formatDate, formatSize, visibleEntries } from "../view";
 import { composing, isMac } from "../platform";
 import { mountRoot, paneCount, sessionOfState, useStore } from "../store";
 import type { Layout, MenuItemDef } from "../types";
@@ -372,10 +373,33 @@ export function DragGhost() {
   );
 }
 
+/** The item under the cursor of the active pane: what it is, how big, when it changed. */
+function CursorInfo() {
+  const info = useStore((s) => {
+    if (!s.ready) return "";
+    const t = s.tab();
+    const e = visibleEntries(t, s.settings)[t.cursor];
+    if (!e) return "";
+    const size = e.isDir ? (t.dirSizes?.[e.path] !== undefined ? formatSize(e.size) : "フォルダ") : formatSize(e.size);
+    return `${e.name}\u0000${size}\u0000${e.modified ? formatDate(e.modified) : ""}${e.isSymlink ? "\u0000エイリアス" : ""}`;
+  });
+  if (!info) return null;
+  const [name, ...rest] = info.split("\u0000");
+  return (
+    <span className="cursor-info">
+      <span className="cursor-name">{name}</span>
+      {rest.filter(Boolean).map((r, i) => (
+        <span key={i} className="cursor-meta">{r}</span>
+      ))}
+    </span>
+  );
+}
+
 export function StatusBar() {
   const pending = useStore((s) => s.pendingKeys);
   const clipboard = useStore((s) => s.clipboard);
   const showHidden = useStore((s) => s.settings.showHidden);
+  const showHints = useStore((s) => s.settings.statusHints);
   useStore((s) => s.settings.keymap); // re-render hints when shortcuts change
   const hint = (id: string, label: string) => {
     const k = keyOf(id);
@@ -385,13 +409,14 @@ export function StatusBar() {
     <footer className="statusbar">
       {pending && <span className="mode pending">{formatBinding(pending)}</span>}
       {pending && <NextKeys pending={pending} />}
+      {!pending && <CursorInfo />}
       {clipboard && (
         <span className="clip">
           {clipboard.mode === "copy" ? "コピー" : "切り取り"}: {clipboard.paths.length} 項目 — <kbd>{keyOf("paste")}</kbd> で貼り付け
         </span>
       )}
       {showHidden && <span className="clip">隠しファイル表示中</span>}
-      <span className="hints">
+      {showHints && <span className="hints">
         {hint("down", "移動")}
         {hint("open", "開く")}
         {hint("mark", "マーク")}
@@ -399,7 +424,7 @@ export function StatusBar() {
         {hint("nextpane", "ペイン")}
         {hint("palette", "コマンド")}
         {hint("shortcuts", "キー一覧")}
-      </span>
+      </span>}
     </footer>
   );
 }
@@ -461,7 +486,7 @@ function fuzzy(q: string, text: string): number | null {
   return score;
 }
 
-const looksLikePath = (q: string) => /^(~|\/|[a-zA-Z]:[\\/]|\\\\|file:\/\/|smb:\/\/|afp:\/\/|nfs:\/\/)/i.test(q);
+const looksLikePath = (q: string) => /^(~|\/|[a-zA-Z]:[\\/]|\\\\|file:\/\/|smb:\/\/|afp:\/\/|nfs:\/\/|webdavs?:\/\/|davs?:\/\/|sftp:\/\/)/i.test(q);
 
 interface PaletteItem {
   id: string;
@@ -471,6 +496,8 @@ interface PaletteItem {
   run: () => void;
   /** Jump list: remove the folder from the history (Shift+Delete). */
   onForget?: () => void;
+  /** Heading it is listed under while nothing is typed. */
+  group?: string;
 }
 
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
@@ -513,22 +540,29 @@ export function Palette() {
         .map((x) => x.c);
     }
     const all: PaletteItem[] = [
-      ...COMMANDS.map((c) => ({ id: c.id, title: c.title, sub: c.category, keys: keyOf(c.id), run: c.run })),
-      ...s.settings.favorites.map((f) => ({ id: `fav:${f.path}`, title: `お気に入り: ${f.group ? `${f.group.replace(/\//g, " › ")} › ` : ""}${f.name}`, sub: f.path, run: () => showFolder(f.path) })),
-      ...s.places.map((p) => ({ id: `place:${p.path}`, title: `移動: ${p.name}`, sub: p.path, run: () => showFolder(p.path) })),
-      ...s.settings.servers.map((v) => ({ id: `srv:${v.url}`, title: `接続: ${v.name}`, sub: v.url, run: () => void A.connectTo(v.url) })),
-      ...s.settings.workspaces.map((w) => ({ id: `ws:${w.name}`, title: `ワークスペース: ${w.name}`, sub: "タブとペインの並びを切り替える", run: () => O.openWorkspace(w.name) })),
-      ...s.settings.savedSearches.map((q) => ({ id: `ss:${q.name}`, title: `保存した検索: ${q.name}`, sub: q.query, run: () => s.newTab(s.activePane, O.searchUrl({ ...q, title: q.name })) })),
-      ...s.settings.tagDefs.map((t) => ({ id: `tag:${t.name}`, title: `タグ: ${t.name}`, sub: "このタグの付いた項目を表示", run: () => s.newTab(s.activePane, O.tagUrl(t.name)) })),
-      ...(s.settings.frecency ? jumpItems().slice(0, 40).map((j) => ({ ...j, title: `よく行く: ${j.title}`, onForget: undefined })) : []),
+      ...COMMANDS.map((c) => ({ id: c.id, title: c.title, sub: c.category, keys: keyOf(c.id), run: c.run, group: c.category })),
+      ...s.settings.favorites.map((f) => ({ id: `fav:${f.path}`, title: `お気に入り: ${f.group ? `${f.group.replace(/\//g, " › ")} › ` : ""}${f.name}`, sub: f.path, run: () => showFolder(f.path), group: "お気に入り" })),
+      ...s.places.map((p) => ({ id: `place:${p.path}`, title: `移動: ${p.name}`, sub: p.path, run: () => showFolder(p.path), group: "場所" })),
+      ...s.settings.servers.map((v) => ({ id: `srv:${v.url}`, title: `接続: ${v.name}`, sub: v.url, run: () => void A.connectTo(v.url), group: "ネットワーク" })),
+      ...s.settings.workspaces.map((w) => ({ id: `ws:${w.name}`, title: `ワークスペース: ${w.name}`, sub: "タブとペインの並びを切り替える", run: () => O.openWorkspace(w.name), group: "ワークスペース" })),
+      ...s.settings.savedSearches.map((q) => ({ id: `ss:${q.name}`, title: `保存した検索: ${q.name}`, sub: q.query, run: () => s.newTab(s.activePane, O.searchUrl({ ...q, title: q.name })), group: "保存した検索" })),
+      ...s.settings.tagDefs.map((t) => ({ id: `tag:${t.name}`, title: `タグ: ${t.name}`, sub: "このタグの付いた項目を表示", run: () => s.newTab(s.activePane, O.tagUrl(t.name)), group: "タグ" })),
+      ...(s.settings.frecency ? jumpItems().slice(0, 40).map((j) => ({ ...j, title: `よく行く: ${j.title}`, onForget: undefined, group: "よく行くフォルダ" })) : []),
     ];
-    const scored = q
-      ? all
-          .map((c) => ({ c, score: fuzzy(q, `${c.title} ${c.sub ?? ""} ${c.id}`) }))
-          .filter((x) => x.score !== null)
-          .sort((a, b) => a.score! - b.score!)
-          .map((x) => x.c)
-      : all;
+    if (!q) {
+      // Nothing typed: what was used lately first, then everything by kind.
+      const byId = new Map(all.map((c) => [c.id, c]));
+      const recent = s.settings.recentCommands.map((id) => byId.get(id)).filter((c): c is PaletteItem => !!c).slice(0, 6);
+      const seen = new Set(recent.map((c) => c.id));
+      const order = [...new Set(all.map((c) => c.group))];
+      const rest = all.filter((c) => !seen.has(c.id)).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
+      return [...recent.map((c) => ({ ...c, group: "最近使った項目" })), ...rest];
+    }
+    const scored = all
+      .map((c) => ({ c: { ...c, group: undefined }, score: fuzzy(q, `${c.title} ${c.sub ?? ""} ${c.id}`) }))
+      .filter((x) => x.score !== null)
+      .sort((a, b) => a.score! - b.score!)
+      .map((x) => x.c);
     if (looksLikePath(q.trim())) {
       return [{ id: "goto-input", title: `移動: ${q.trim()}`, keys: "Enter", run: () => void A.goToPath(q) }, ...scored];
     }
@@ -541,7 +575,7 @@ export function Palette() {
   }, [open, mode]);
   useEffect(() => setSel(0), [q]);
   useEffect(() => {
-    listRef.current?.children[sel]?.scrollIntoView({ block: "nearest" });
+    listRef.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: "nearest" });
   }, [sel]);
 
   if (!open) return null;
@@ -549,7 +583,12 @@ export function Palette() {
   const run = (i: number) => {
     const item = items[i];
     close();
-    item?.run();
+    if (!item) return;
+    // Remembered for the top of the list next time (not the jump list: it has its own order).
+    if (mode === "all" && item.id !== "goto-input") {
+      useStore.getState().updateSettings((st) => ({ recentCommands: [item.id, ...st.recentCommands.filter((x) => x !== item.id)].slice(0, 12) }));
+    }
+    item.run();
   };
 
   return (
@@ -579,13 +618,16 @@ export function Palette() {
         />
         <div className="palette-list" ref={listRef}>
           {items.map((c, i) => (
-            <div key={c.id} className={`palette-item${i === sel ? " on" : ""}`} onMouseMove={() => setSel(i)} onClick={() => run(i)}>
-              <span className="palette-title">
-                {c.title}
-                {c.sub && <span className="palette-sub">{c.sub}</span>}
-              </span>
-              {c.keys && <kbd>{c.keys}</kbd>}
-            </div>
+            <Fragment key={`${c.group ?? ""}:${c.id}`}>
+              {c.group && c.group !== items[i - 1]?.group && <div className="palette-group">{c.group}</div>}
+              <div data-i={i} className={`palette-item${i === sel ? " on" : ""}`} onMouseMove={() => setSel(i)} onClick={() => run(i)}>
+                <span className="palette-title">
+                  {c.title}
+                  {c.sub && c.sub !== c.group && <span className="palette-sub">{c.sub}</span>}
+                </span>
+                {c.keys && <kbd>{c.keys}</kbd>}
+              </div>
+            </Fragment>
           ))}
           {items.length === 0 && (
             <div className="palette-empty">
@@ -692,7 +734,7 @@ export function DialogView() {
         {dialog.message && <p>{dialog.message}</p>}
         {dialog.input && (
           <>
-            <input ref={inputRef} className="text-input" value={value} placeholder={dialog.input.placeholder} spellCheck={false} onChange={(e) => setValue(e.target.value)} />
+            <input ref={inputRef} className="text-input" type={dialog.password ? "password" : "text"} value={value} placeholder={dialog.input.placeholder} spellCheck={false} onChange={(e) => setValue(e.target.value)} />
             {dialog.input.hint && <div className="dialog-hint">{dialog.input.hint}</div>}
           </>
         )}

@@ -7,10 +7,12 @@ import { api } from "../api";
 import { composing, isMac, isWindows, mod } from "../platform";
 import { ROW_HEIGHT, TAG_COLORS } from "../settings";
 import { useStore } from "../store";
+import { isSftp } from "../sftp";
 import type { ColumnKey, Entry, MenuItemDef, Settings, SortKey, Tab } from "../types";
 import { depthOf, formatDate, formatSize, visibleEntries } from "../view";
 import * as D from "../disktools";
-import { FileIcon, iconUrl, thumbUrl } from "./Icon";
+import { FileIcon, iconUrl, thumbUrl, useThumbSource } from "./Icon";
+import { ColumnsView } from "./Columns";
 
 /** Paths Explorer's own menu can be shown for (real files, not views or zip contents). */
 function shellMenuPaths(entry: Entry | undefined): string[] | null {
@@ -166,6 +168,13 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
     });
   };
 
+  if (tab.view === "columns" && tab.listing && !tab.path.startsWith("folio://"))
+    return (
+      <div className={`flist${tab.offline ? " stale" : ""}`} onMouseDown={focus}>
+        <ColumnsView paneIdx={paneIdx} tab={tab} entries={entries} active={active} marked={marked} onRowClick={onRowClick} onContext={onContext} onRowMouseDown={onRowMouseDown} />
+      </div>
+    );
+
   if (tab.view === "grid" && settings.thumbnails && tab.listing)
     return (
       <div className={`flist${tab.offline ? " stale" : ""}`} onMouseDown={focus}>
@@ -176,12 +185,20 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
   // "Space used" view: bars relative to the biggest item.
   const usageMax = tab.usage ? Math.max(0, ...entries.map((e) => e.size)) : 0;
   const usageTotal = tab.usage ? entries.reduce((n, e) => n + e.size, 0) : 0;
+  // Size bars: relative to the biggest item shown (folders only once their size is known).
+  const sized = (e: Entry) => !e.isDir || tab.dirSizes?.[e.path] !== undefined;
+  const sizeMax = settings.sizeBars && !tab.usage ? Math.max(0, ...entries.map((e) => (sized(e) ? e.size : 0))) : 0;
   const dateMode = layout.short ? "short" : settings.dateFormat;
   const cell = (key: ColumnKey, entry: Entry) => {
     switch (key) {
       case "modified": return <span key={key} className="c-mod">{formatDate(entry.modified, dateMode)}</span>;
       case "created": return <span key={key} className="c-mod">{formatDate(entry.created, dateMode)}</span>;
-      case "size": return <span key={key} className="c-size">{entry.isDir ? (tab.dirSizes?.[entry.path] !== undefined ? formatSize(entry.size) : "—") : formatSize(entry.size)}</span>;
+      case "size": return (
+        <span key={key} className="c-size">
+          {entry.isDir ? (tab.dirSizes?.[entry.path] !== undefined ? formatSize(entry.size) : "—") : formatSize(entry.size)}
+          {sizeMax > 0 && sized(entry) && entry.size > 0 && <span className="size-bar" style={{ width: `${Math.max(4, Math.sqrt(entry.size / sizeMax) * 100)}%` }} />}
+        </span>
+      );
       case "ext": return <span key={key} className="c-ext">{entry.isDir ? "フォルダ" : entry.ext.toUpperCase() || "—"}</span>;
     }
   };
@@ -197,11 +214,19 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
         onContextMenu={(e) => onContext(e, null)}
       >
         {!tab.listing ? (
-          tab.loading ? <div className="flist-empty"><span className="spin" /> 読み込み中…</div> : null
+          tab.loading ? <Skeleton row={row} /> : null
         ) : entries.length === 0 ? (
           <EmptyState tab={tab} canPaste={!!clipboard} />
         ) : (
-          <div style={{ height: virt.getTotalSize(), position: "relative" }}>
+          <div style={{ height: virt.getTotalSize(), position: "relative" }} className={settings.smoothCursor ? "glide-on" : undefined}>
+            {settings.smoothCursor && entries.length > 0 && (
+              <div
+                key={tab.path}
+                className={`row-glide${active ? " focused" : ""}${marked.has(entries[tab.cursor]?.path) ? " on-marked" : ""}`}
+                style={{ transform: `translateY(${tab.cursor * row}px)`, height: row }}
+                aria-hidden
+              />
+            )}
             {virt.getVirtualItems().map((v) => {
               const entry = entries[v.index];
               const isCursor = v.index === tab.cursor;
@@ -265,6 +290,22 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Grey rows while a folder is read for the first time (a slow NAS), instead of a spinner. */
+function Skeleton({ row }: { row: number }) {
+  const widths = [62, 48, 71, 39, 55, 66, 44, 58, 35, 50];
+  return (
+    <div className="skeleton" aria-label="読み込み中">
+      {widths.map((w, i) => (
+        <div key={i} className="skeleton-row" style={{ height: row, animationDelay: `${i * 60}ms` }}>
+          <span className="skeleton-icon" />
+          <span className="skeleton-bar" style={{ width: `${w}%` }} />
+          <span className="skeleton-bar short" />
+        </div>
+      ))}
     </div>
   );
 }
@@ -378,10 +419,13 @@ function GridView(props: {
   );
 }
 
+const PICTURE_EXT = /^(png|jpe?g|gif|webp|heic|heif|bmp|tiff?)$/i;
+
 function Thumb({ entry }: { entry: Entry }) {
   const [failed, setFailed] = useState(false);
-  const local = !entry.path.startsWith("\\\\");
-  const src = entry.isDir ? iconUrl(entry, 128) : failed || !local ? iconUrl(entry, 128) : thumbUrl(entry.path, 256);
+  // Server files: only pictures are fetched for a thumbnail (others would mean downloading them).
+  const source = useThumbSource(entry, !entry.isDir && !entry.path.startsWith("\\\\") && (!isSftp(entry.path) || PICTURE_EXT.test(entry.ext)));
+  const src = failed || !source ? iconUrl(entry, 128) : thumbUrl(source, 256);
   return (
     <span className="cell-thumb">
       <img src={src} draggable={false} loading="lazy" decoding="async" onError={() => setFailed(true)} />
@@ -450,7 +494,7 @@ function ColumnHeader({ tab, cols }: { tab: Tab; cols: typeof COLUMNS }) {
     <button
       key={key}
       className={`${cls}${tab.sort.key === key ? " sorted" : ""}`}
-      onClick={() => useStore.getState().patchTab(tab.id, { sort: { key, asc: tab.sort.key === key ? !tab.sort.asc : true } })}
+      onClick={() => A.setTabSort(tab.id, { key, asc: tab.sort.key === key ? !tab.sort.asc : true })}
     >
       {label}
       {tab.sort.key === key && <span className="arrow">{tab.sort.asc ? "↑" : "↓"}</span>}
@@ -472,7 +516,7 @@ function ColumnHeader({ tab, cols }: { tab: Tab; cols: typeof COLUMNS }) {
   );
 }
 
-function RenameInput({ tabId, entry }: { tabId: string; entry: Entry }) {
+export function RenameInput({ tabId, entry }: { tabId: string; entry: Entry }) {
   const ref = useRef<HTMLInputElement>(null);
   const done = useRef(false);
   useEffect(() => {

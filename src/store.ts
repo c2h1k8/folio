@@ -3,7 +3,7 @@ import { api, errText } from "./api";
 import { toAccelerator } from "./platform";
 import { loadVisits, recordVisit } from "./frecency";
 import { applyAppearance, DEFAULT_SETTINGS, mergeSettings } from "./settings";
-import type { Dialog, Layout, Listing, MenuItemDef, Pane, Place, RulePlanItem, Server, Settings, SortKey, Tab, Toast } from "./types";
+import type { Dialog, FolderView, Layout, Listing, MenuItemDef, Pane, Place, RulePlanItem, Server, Settings, SortKey, Tab, TabGroup, Toast, ViewMode } from "./types";
 import { visibleEntries } from "./view";
 
 const PANE_COUNT = 4;
@@ -19,18 +19,23 @@ interface SavedTab {
   sort?: { key: SortKey; asc: boolean };
   pinned?: boolean;
   cursorName?: string;
+  group?: string;
+  view?: ViewMode;
+  inherit?: FolderView;
 }
 interface SavedSession {
   layout: Layout;
   activePane: number;
-  panes: { active: number; tabs: SavedTab[] }[];
+  panes: { active: number; tabs: SavedTab[]; groups?: TabGroup[] }[];
 }
 
 function panesFrom(saved: SavedSession | null, home: string): Pane[] {
   return Array.from({ length: PANE_COUNT }, (_, i) => {
     const sp = saved?.panes?.[i];
     const tabs = sp?.tabs?.length ? sp.tabs.map((t) => makeTab(t.path, t)) : [makeTab(home)];
-    return { id: uid(), tabs, active: Math.max(0, Math.min(sp?.active ?? 0, tabs.length - 1)) };
+    const groups = (sp?.groups ?? []).filter((g) => tabs.some((t) => t.group === g.id));
+    for (const t of tabs) if (t.group && !groups.some((g) => g.id === t.group)) t.group = undefined;
+    return { id: uid(), tabs, groups, active: Math.max(0, Math.min(sp?.active ?? 0, tabs.length - 1)) };
   });
 }
 
@@ -53,6 +58,9 @@ function makeTab(path: string, saved?: Partial<SavedTab>): Tab {
     editingPath: false,
     polled: false,
     pinned: saved?.pinned ?? false,
+    group: saved?.group,
+    view: saved?.view === "list" ? undefined : saved?.view,
+    inherit: saved?.inherit,
     offline: false,
     restoreName: saved?.cursorName,
   };
@@ -104,6 +112,8 @@ interface State {
   photoOrganize: string[] | null;
   /** Rules dry run waiting for confirmation. */
   rulesPlan: RulePlanItem[] | null;
+  /** Checksum dialog: the files. */
+  hashes: string[] | null;
   drag: { x: number; y: number; label: string; copy: boolean; ok: boolean } | null;
 
   init(): Promise<void>;
@@ -141,6 +151,18 @@ const normPath = (p: string) => {
   return winPaths ? t.toLowerCase() : t;
 };
 export const samePath = (a: string, b: string) => normPath(a) === normPath(b);
+/** Key of a folder in settings.folderViews. */
+export const viewKey = normPath;
+
+/** Tab groups that still have tabs (a group goes away with its last tab). */
+export function pruneGroups(p: Pane): Pane {
+  const groups = p.groups.filter((g) => p.tabs.some((t) => t.group === g.id));
+  return groups.length === p.groups.length ? p : { ...p, groups };
+}
+
+/** A server wants a password before this folder can be read (SFTP): ask, then call `retry`. */
+let authNeeded: ((url: string, retry: () => void) => void) | null = null;
+export const onAuthNeeded = (f: typeof authNeeded) => void (authNeeded = f);
 
 /** Run after a tab reloads its folder (actions.ts reads folders opened in place again). */
 let afterReload: ((tabId: string) => void) | null = null;
@@ -175,6 +197,7 @@ export const useStore = create<State>((set, get) => ({
   imageBatch: null,
   photoOrganize: null,
   rulesPlan: null,
+  hashes: null,
   drag: null,
 
   set: (p) => set(p),
@@ -320,7 +343,7 @@ export const useStore = create<State>((set, get) => ({
       tabIdx < pane.active ? pane.active - 1 : tabIdx === pane.active ? Math.min(tabIdx, tabs.length - 1) : pane.active;
     set({
       closedTabs: [...s.closedTabs.slice(-29), closing.path],
-      panes: s.panes.map((p, i) => (i === paneIdx ? { ...p, tabs, active } : p)),
+      panes: s.panes.map((p, i) => (i === paneIdx ? pruneGroups({ ...p, tabs, active }) : p)),
     });
   },
 
@@ -330,7 +353,7 @@ export const useStore = create<State>((set, get) => ({
     const keep = pane.tabs.filter((t, i) => i === tabIdx || t.pinned);
     pane.tabs.filter((t) => !keep.includes(t)).forEach((t) => void api.unwatchDir(t.id));
     set({
-      panes: s.panes.map((p, i) => (i === paneIdx ? { ...p, tabs: keep, active: keep.indexOf(pane.tabs[tabIdx]) } : p)),
+      panes: s.panes.map((p, i) => (i === paneIdx ? pruneGroups({ ...p, tabs: keep, active: keep.indexOf(pane.tabs[tabIdx]) }) : p)),
     });
   },
 
@@ -349,7 +372,14 @@ export const useStore = create<State>((set, get) => ({
     let idx = toIdx;
     if (fromPane === toPane && fromIdx < toIdx) idx--;
     idx = Math.max(0, Math.min(idx, panes[toPane].tabs.length));
-    panes[toPane].tabs.splice(idx, 0, tab);
+    // Groups are per pane and their tabs sit together: a tab dropped between two tabs of a group
+    // joins it; one dropped away from its own group leaves it.
+    const left = panes[toPane].tabs[idx - 1]?.group;
+    const right = panes[toPane].tabs[idx]?.group;
+    const group = left && left === right ? left : fromPane === toPane && tab.group && (left === tab.group || right === tab.group) ? tab.group : undefined;
+    panes[toPane].tabs.splice(idx, 0, group === tab.group ? tab : { ...tab, group });
+    panes[fromPane] = pruneGroups(panes[fromPane]);
+    panes[toPane] = pruneGroups(panes[toPane]);
     if (fromPane !== toPane) {
       const keep = panes[fromPane].tabs.findIndex((t) => t.id === srcActiveId);
       panes[fromPane].active = keep >= 0 ? keep : Math.min(fromIdx, panes[fromPane].tabs.length - 1);
@@ -396,7 +426,8 @@ export const useStore = create<State>((set, get) => ({
   toast(t) {
     const id = ++toastSeq;
     set((s) => ({ toasts: [...s.toasts.slice(-4), { ...t, id }] }));
-    if (!t.sticky) setTimeout(() => get().dismissToast(id), t.kind === "error" ? 6000 : 3200);
+    // A toast with a button (元に戻す…) stays long enough to reach it.
+    if (!t.sticky) setTimeout(() => get().dismissToast(id), t.kind === "error" || t.action ? 6500 : 3200);
     return id;
   },
 
@@ -495,6 +526,20 @@ async function learnRemote(path: string) {
   if (url && st.settings.remotes[root] !== url) st.updateSettings((s) => ({ remotes: { ...s.remotes, [root]: url } }));
 }
 
+/**
+ * Sort and view for a tab arriving at `path`: the folder's remembered ones (the tab's own are
+ * kept aside), or the tab's own back when it leaves such folders. Undefined: nothing changes.
+ */
+function folderViewFor(path: string, settings: Settings): ((t: Tab) => Partial<Tab>) | undefined {
+  if (path.startsWith("folio://")) return undefined;
+  const fv = settings.rememberFolderViews ? settings.folderViews[viewKey(path)] : undefined;
+  return (t: Tab) => {
+    if (fv) return { inherit: t.inherit ?? { sort: t.sort, view: t.view ?? "list" }, sort: fv.sort, view: fv.view === "list" ? undefined : fv.view };
+    if (t.inherit) return { inherit: undefined, sort: t.inherit.sort, view: t.inherit.view === "list" ? undefined : t.inherit.view };
+    return {};
+  };
+}
+
 async function loadInto(tabId: string, path: string, opts: NavOpts) {
   requested.add(tabId);
   const { patchTab, findTab, toast } = useStore.getState();
@@ -506,7 +551,10 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
   try {
     const listing = await api.listDir(path);
     const st = useStore.getState();
-    const wasOffline = findTab(tabId)?.offline ?? false;
+    const before = findTab(tabId);
+    const wasOffline = before?.offline ?? false;
+    // "Reconnected" only when the folder that couldn't be read is back, not when going elsewhere.
+    const cameBack = wasOffline && !!before && samePath(before.path, listing.path);
     patchTab(tabId, (t) => {
       const pushHistory = !opts.initial && !opts.keep && opts.history !== false && listing.path !== t.path;
       const history = pushHistory ? [...t.history.slice(0, t.histIndex + 1), listing.path].slice(-100) : t.history;
@@ -518,8 +566,11 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
         leftAt = Object.fromEntries(Object.entries(t.leftAt ?? {}).filter(([k]) => keep.has(k)));
         leftAt[t.path] = leaving;
       }
+      const moved = listing.path !== t.path && !opts.keep;
+      const views = moved ? folderViewFor(listing.path, st.settings)?.(t) : undefined;
       const next: Tab = {
         ...t,
+        ...(views ?? {}),
         path: listing.path,
         listing: t.dirSizes && listing.path === t.path ? withSizes(listing, t.dirSizes) : listing,
         dirSizes: listing.path === t.path ? t.dirSizes : undefined,
@@ -556,16 +607,22 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
       return next;
     });
     if (opts.keep) afterReload?.(tabId);
-    if (wasOffline) toast({ kind: "success", text: `再接続しました: ${listing.path}` });
+    if (cameBack) toast({ kind: "success", text: `再接続しました: ${listing.path}` });
     if (!opts.keep && !opts.initial && st.settings.frecency) recordVisit(listing.path);
     // (Re)start watching: needed for a new folder and after a connection came back.
-    if ((!opts.keep || wasOffline) && !listing.path.startsWith("folio://")) {
+    // (A server over SFTP can't be watched: sftp.ts checks the shown folders every few seconds.)
+    if ((!opts.keep || wasOffline) && !listing.path.startsWith("folio://") && !/^sftp:\/\//i.test(listing.path)) {
       const watched = await api.watchDir(tabId, listing.path);
       patchTab(tabId, { polled: !watched });
     }
     void learnRemote(listing.path);
   } catch (e) {
     const t = findTab(tabId);
+    if (errText(e).startsWith("SFTP_AUTH|") && authNeeded) {
+      patchTab(tabId, { loading: false });
+      authNeeded(path, () => void loadInto(tabId, path, opts));
+      return;
+    }
     if (opts.keep || opts.initial) {
       // The folder this tab shows can't be read right now (NAS offline, drive unplugged…).
       // Keep the tab on it with the last listing; it recovers on reload / reconnect.
@@ -618,7 +675,11 @@ function sessionOf(s: State): SavedSession {
         sort: t.sort,
         pinned: t.pinned,
         cursorName: t.listing ? visibleEntries(t, s.settings)[t.cursor]?.name : t.restoreName,
+        group: t.group,
+        view: t.view,
+        inherit: t.inherit,
       })),
+      groups: p.groups,
     })),
   };
 }

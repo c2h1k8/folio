@@ -8,7 +8,7 @@ use std::time::UNIX_EPOCH;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
-    name: String,
+    pub(crate) name: String,
     path: String,
     is_dir: bool,
     is_symlink: bool,
@@ -41,10 +41,10 @@ pub struct Crumb {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listing {
-    path: String,
+    pub(crate) path: String,
     parent: Option<String>,
     crumbs: Vec<Crumb>,
-    entries: Vec<Entry>,
+    pub(crate) entries: Vec<Entry>,
 }
 
 #[derive(Serialize)]
@@ -54,6 +54,31 @@ pub struct Place {
     kind: String,
     /// A volume Folio can eject or disconnect (never the startup disk or an internal drive).
     ejectable: bool,
+}
+
+/// An item of a folder that is not on this computer (SFTP).
+pub fn remote_entry(name: String, path: String, is_dir: bool, is_symlink: bool, size: u64, modified: u64) -> Entry {
+    let ext = if is_dir { String::new() } else { Path::new(&name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default() };
+    Entry {
+        hidden: name.starts_with('.'),
+        ext,
+        name,
+        path,
+        is_dir,
+        is_symlink,
+        size,
+        modified,
+        created: 0,
+        dir: None,
+        tags: Vec::new(),
+        group: None,
+        original: None,
+    }
+}
+
+/// A listing of a folder that is not on this computer: crumbs are (name, path) from the top.
+pub fn remote_listing(path: String, parent: Option<String>, crumbs: Vec<(String, String)>, entries: Vec<Entry>) -> Listing {
+    Listing { path, parent, crumbs: crumbs.into_iter().map(|(name, path)| Crumb { name, path }).collect(), entries }
 }
 
 fn s(p: &Path) -> String {
@@ -176,8 +201,12 @@ fn zip_listing(path: &Path, zip: &Path, inner: &str) -> Result<Listing, String> 
 pub async fn list_dir(
     search: tauri::State<'_, crate::search::SearchIndex>,
     migemo: tauri::State<'_, crate::migemo::Migemo>,
+    sftp: tauri::State<'_, crate::sftp::Sftp>,
     path: String,
 ) -> Result<Listing, String> {
+    if path.starts_with("sftp://") {
+        return crate::sftp::list(&sftp, &path).await;
+    }
     if path.starts_with("folio://") {
         let (search, migemo) = (search.inner().clone(), migemo.inner().clone());
         return tauri::async_runtime::spawn_blocking(move || virtual_listing(&path, &search, &migemo)).await.map_err(|e| e.to_string())?;
@@ -753,7 +782,7 @@ pub fn quick_look(path: String) -> Result<(), String> {
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
     kind: String,
-    text: Option<String>,
+    pub(crate) text: Option<String>,
     count: Option<usize>,
     truncated: bool,
     /// Folders: the first items (folders first, then by name).
@@ -771,15 +800,48 @@ pub struct PreviewItem {
 /// The first items of a folder for the preview, and how many there are.
 fn folder_preview(p: &Path) -> (Option<usize>, Vec<PreviewItem>) {
     let Ok(rd) = fs::read_dir(p) else { return (None, Vec::new()) };
-    let mut all: Vec<PreviewItem> = rd
-        .flatten()
-        .map(|e| PreviewItem { name: e.file_name().to_string_lossy().into_owned(), is_dir: e.file_type().map(|t| t.is_dir()).unwrap_or(false) })
-        .filter(|i| !i.name.starts_with('.'))
-        .collect();
+    folder_items(rd.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.file_type().map(|t| t.is_dir()).unwrap_or(false))))
+}
+
+fn folder_items(items: impl Iterator<Item = (String, bool)>) -> (Option<usize>, Vec<PreviewItem>) {
+    let mut all: Vec<PreviewItem> = items.map(|(name, is_dir)| PreviewItem { name, is_dir }).filter(|i| !i.name.starts_with('.')).collect();
     let count = all.len();
     all.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     all.truncate(40);
     (Some(count), all)
+}
+
+/// Whether a file really is a PDF: "%PDF-" within its first 1024 bytes (where readers look for
+/// it). The preview shows a .pdf in a frame only then: the webview's file server guesses the type
+/// from the contents and falls back to HTML, so a page named .pdf would otherwise run in Folio.
+#[tauri::command]
+pub async fn is_pdf(path: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || pdf_header(Path::new(&path))).await.unwrap_or(false)
+}
+
+fn pdf_header(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = Vec::with_capacity(1024);
+    let Ok(f) = fs::File::open(path) else { return false };
+    if f.take(1024).read_to_end(&mut head).is_err() {
+        return false;
+    }
+    head.windows(5).any(|w| w == b"%PDF-")
+}
+
+#[cfg(test)]
+mod pdf_tests {
+    #[test]
+    fn tells_pdf_from_other_contents() {
+        let dir = std::env::temp_dir();
+        let pdf = dir.join("folio-test-real.pdf");
+        let fake = dir.join("folio-test-fake.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7\n%...").unwrap();
+        std::fs::write(&fake, b"<html><script>alert(1)</script></html>").unwrap();
+        assert!(super::pdf_header(&pdf));
+        assert!(!super::pdf_header(&fake));
+        assert!(!super::pdf_header(&dir.join("folio-test-missing.pdf")));
+    }
 }
 
 /// Content for the preview pane: the start of text files, or the item count of folders.
@@ -792,28 +854,39 @@ pub async fn read_preview(path: String) -> Result<Preview, String> {
             let (count, items) = folder_preview(&p);
             return Ok(Preview { kind: "dir".into(), text: None, count, truncated: false, items });
         }
-        const LIMIT: usize = 128 * 1024;
         use std::io::Read;
-        let mut buf = Vec::with_capacity(LIMIT.min(meta.len() as usize));
+        let mut buf = Vec::with_capacity(PREVIEW_LIMIT.min(meta.len() as usize));
         fs::File::open(&p)
-            .and_then(|f| f.take(LIMIT as u64).read_to_end(&mut buf))
+            .and_then(|f| f.take(PREVIEW_LIMIT as u64).read_to_end(&mut buf))
             .map_err(|e| e.to_string())?;
-        // Text if valid UTF-8 (allowing a char cut at the limit) and free of NUL bytes.
-        let text = match std::str::from_utf8(&buf) {
-            Ok(t) => Some(t.to_string()),
-            Err(e) if buf.len() == LIMIT && e.valid_up_to() + 4 > buf.len() => {
-                Some(String::from_utf8_lossy(&buf[..e.valid_up_to()]).into_owned())
-            }
-            Err(_) => None,
-        }
-        .filter(|t| !t.contains('\0'));
-        Ok(match text {
-            Some(t) => Preview { kind: "text".into(), text: Some(t), count: None, truncated: meta.len() as usize > LIMIT, items: Vec::new() },
-            None => Preview { kind: "binary".into(), text: None, count: None, truncated: false, items: Vec::new() },
-        })
+        Ok(file_preview(&buf, meta.len()))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// How much of a file the preview reads.
+pub const PREVIEW_LIMIT: usize = 128 * 1024;
+
+/// The preview of a file from its first bytes (at most PREVIEW_LIMIT) and its full size.
+pub fn file_preview(buf: &[u8], len: u64) -> Preview {
+    // Text if valid UTF-8 (allowing a char cut at the limit) and free of NUL bytes.
+    let text = match std::str::from_utf8(buf) {
+        Ok(t) => Some(t.to_string()),
+        Err(e) if buf.len() == PREVIEW_LIMIT && e.valid_up_to() + 4 > buf.len() => Some(String::from_utf8_lossy(&buf[..e.valid_up_to()]).into_owned()),
+        Err(_) => None,
+    }
+    .filter(|t| !t.contains('\0'));
+    match text {
+        Some(t) => Preview { kind: "text".into(), text: Some(t), count: None, truncated: len as usize > PREVIEW_LIMIT, items: Vec::new() },
+        None => Preview { kind: "binary".into(), text: None, count: None, truncated: false, items: Vec::new() },
+    }
+}
+
+/// The preview of a folder from (name, is folder) of what is in it.
+pub fn dir_preview(items: impl Iterator<Item = (String, bool)>) -> Preview {
+    let (count, items) = folder_items(items);
+    Preview { kind: "dir".into(), text: None, count, truncated: false, items }
 }
 
 /// The server URL behind a network path, so a dropped connection can be re-established.

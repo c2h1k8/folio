@@ -1,3 +1,4 @@
+import { watchServers } from "./sftp";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect } from "react";
@@ -20,7 +21,8 @@ import { FolderPicker } from "./components/FolderPicker";
 import { ImageBatch } from "./components/ImageBatch";
 import { PhotoOrganize, RulesConfirm } from "./components/Organize";
 import { startAutoRules } from "./rules";
-import { applyAppearance } from "./settings";
+import { applyAppearance, applyMaterial } from "./settings";
+import { HashView } from "./components/HashView";
 import { flushAll, onFolderChanged, paneCount, setWindowShown, useStore, windowShown } from "./store";
 import { autoUpdate } from "./updater";
 
@@ -33,6 +35,11 @@ export default function App() {
   const migemo = useStore((s) => s.settings.migemo);
   const terminalOn = useStore((s) => s.settings.terminal);
   const clipOn = useStore((s) => s.settings.launcher.enabled && s.settings.launcher.clipboard);
+  const theme = useStore((s) => s.settings.theme);
+  const translucent = useStore((s) => s.settings.translucent);
+  useEffect(() => {
+    if (ready) applyMaterial(useStore.getState().settings);
+  }, [ready, theme, translucent]);
   useEffect(() => void api.clipSetEnabled(clipOn), [clipOn]);
   useEffect(() => setupMigemo(), [migemo]);
   useEffect(() => startAutoRules(), []);
@@ -44,6 +51,7 @@ export default function App() {
       .then(() => {
         autoUpdate();
         void openExternal();
+        watchServers();
         if (import.meta.env.DEV) void import("./devDriver").then((d) => d.startDevDriver());
       });
     window.addEventListener("keydown", onKeyDown);
@@ -76,7 +84,10 @@ export default function App() {
       window.setInterval(() => windowShown() && void useStore.getState().reloadPlaces(), 5000),
     ];
     const media = matchMedia("(prefers-color-scheme: dark)");
-    const onScheme = () => applyAppearance(useStore.getState().settings);
+    const onScheme = () => {
+      applyAppearance(useStore.getState().settings);
+      applyMaterial(useStore.getState().settings);
+    };
     media.addEventListener("change", onScheme);
     const onHide = () => {
       if (document.hidden) void flushAll();
@@ -117,6 +128,7 @@ export default function App() {
       <RulesConfirm />
       <ContextMenu />
       <BatchRename />
+      <HashView />
       <JobsPanel />
       <ConflictDialog />
       <Toasts />

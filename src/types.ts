@@ -95,6 +95,23 @@ export type SortKey = "name" | "ext" | "size" | "modified" | "created";
 /** Optional columns of the file list (the name is always shown). */
 export type ColumnKey = "modified" | "created" | "size" | "ext";
 
+export type ViewMode = "list" | "grid" | "columns";
+
+/** A named, coloured set of tabs in one pane (folds to a chip in the tab bar). */
+export interface TabGroup {
+  id: string;
+  name: string;
+  /** Index into GROUP_COLORS. */
+  color: number;
+  collapsed: boolean;
+}
+
+/** How a folder is shown, remembered per folder. */
+export interface FolderView {
+  sort: { key: SortKey; asc: boolean };
+  view: ViewMode;
+}
+
 export interface Tab {
   id: string;
   path: string;
@@ -119,11 +136,16 @@ export interface Tab {
   dirSizes?: Record<string, number>;
   /** Result of comparing with the other pane (name → state). */
   compare?: Record<string, CompareState>;
-  view?: "list" | "grid";
+  view?: ViewMode;
   /** Folders opened in place in the list (▸): path → its entries (null while loading). */
   expanded?: Record<string, Entry[] | null>;
   git?: import("./api").GitInfo | null;
   pinned: boolean;
+  /** Id of the tab group it belongs to (in its pane). */
+  group?: string;
+  /** Sort and view the tab had before it entered a folder with remembered settings; they come
+   * back when it leaves for a folder without them. */
+  inherit?: FolderView;
   /** The folder could not be read (e.g. the NAS went offline). The last listing stays visible. */
   offline: boolean;
   /** Name under the cursor to restore once the listing loads (session restore). */
@@ -137,6 +159,7 @@ export interface Pane {
   id: string;
   tabs: Tab[];
   active: number;
+  groups: TabGroup[];
 }
 
 export type Layout = "single" | "cols" | "rows" | "quad";
@@ -187,6 +210,22 @@ export interface Settings {
   /** Order of the sidebar groups (ids); empty = the default order. */
   sidebarOrder: string[];
   showPreview: boolean;
+  /** The title bar, sidebar and gaps show the OS material (macOS vibrancy, Windows 11 Mica). */
+  translucent: boolean;
+  /** The cursor slides from row to row instead of jumping. */
+  smoothCursor: boolean;
+  /** A thin bar under each size, relative to the biggest item in the folder. */
+  sizeBars: boolean;
+  /** Key hints at the right of the status bar. */
+  statusHints: boolean;
+  /** Remember sort and view per folder. */
+  rememberFolderViews: boolean;
+  /** Folder (normalized path) → its sort and view. */
+  folderViews: Record<string, FolderView>;
+  /** Dragging files over a folder for a moment opens it. */
+  springLoad: boolean;
+  /** Command ids run from the palette, newest first. */
+  recentCommands: string[];
   /** Command id → key bindings that replace the defaults. */
   keymap: Record<string, string[]>;
   favorites: Favorite[];
@@ -248,6 +287,8 @@ export interface Dialog {
   checkbox?: { label: string; checked: boolean };
   confirmLabel: string;
   danger?: boolean;
+  /** The field hides what is typed. */
+  password?: boolean;
   onConfirm: (value: string, checked: boolean) => void;
 }
 

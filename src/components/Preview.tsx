@@ -2,6 +2,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { api, type Preview as PreviewData } from "../api";
 import { useStore } from "../store";
+import { isSftp, localCopy } from "../sftp";
 import type { Entry } from "../types";
 import { formatDate, formatSize, visibleEntries } from "../view";
 import { FileIcon, kindOf } from "./Icon";
@@ -31,23 +32,66 @@ export function PreviewPanel() {
   );
 }
 
+/** The largest server file fetched for the preview. */
+const REMOTE_MAX = 50 * 1024 * 1024;
+
 function PreviewBody({ entry, dateFormat }: { entry: Entry; dateFormat: "absolute" | "relative" }) {
   const [data, setData] = useState<PreviewData | null>(null);
   const [failed, setFailed] = useState(false);
   const [dims, setDims] = useState<string | null>(null);
   const ext = entry.ext;
-  const media = IMAGE.has(ext) || VIDEO.has(ext) || AUDIO.has(ext) || ext === "pdf";
+  const mediaKind = IMAGE.has(ext) || VIDEO.has(ext) || AUDIO.has(ext) || ext === "pdf";
+  // A server file is shown from a local copy (fetched once, up to REMOTE_MAX).
+  const remote = isSftp(entry.path);
+  const [local, setLocal] = useState<string | null>(remote ? null : entry.path);
+  const [tooBig, setTooBig] = useState(false);
+  useEffect(() => {
+    if (!remote || !mediaKind) return;
+    let alive = true;
+    const t = setTimeout(
+      () =>
+        void localCopy(entry.path, entry.size, entry.modified, REMOTE_MAX).then(
+          (p) => alive && setLocal(p),
+          (e) => alive && (String(e).includes("TOO_BIG") ? setTooBig(true) : setFailed(true)),
+        ),
+      200,
+    );
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [entry.path, remote, mediaKind, entry.size, entry.modified]);
+  const media = mediaKind && local !== null;
+  // A .pdf is shown in a frame only when it really is one (null while checking): the file server
+  // falls back to HTML for contents it doesn't know, so a page named .pdf would run in Folio.
+  const [pdfOk, setPdfOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (ext !== "pdf" || !local) return;
+    let alive = true;
+    void api.isPdf(local).then((ok) => alive && setPdfOk(ok), () => alive && setPdfOk(false));
+    return () => {
+      alive = false;
+    };
+  }, [local, ext]);
 
   useEffect(() => {
-    if (media) return;
+    if (mediaKind) return;
     // Small delay so holding j/k doesn't read every file on the way.
-    const t = setTimeout(() => void api.readPreview(entry.path).then(setData).catch(() => setFailed(true)), 120);
+    const read = isSftp(entry.path) ? api.sftpPreview : api.readPreview;
+    const t = setTimeout(() => void read(entry.path).then(setData).catch(() => setFailed(true)), 120);
     return () => clearTimeout(t);
-  }, [entry.path, media]);
+  }, [entry.path, mediaKind]);
 
-  const src = media ? convertFileSrc(entry.path) : "";
+  const src = media && local ? convertFileSrc(local) : "";
   let body: React.ReactNode;
-  if (IMAGE.has(ext) && !failed)
+  if (mediaKind && !local)
+    body = (
+      <div className="preview-icon">
+        <FileIcon entry={entry} />
+        <p className="preview-note">{tooBig ? "大きいファイルはサーバから読み込みません（開くと確認できます）" : failed ? "サーバから読み込めませんでした" : "サーバから読み込み中…"}</p>
+      </div>
+    );
+  else if (IMAGE.has(ext) && !failed)
     body = (
       <img
         className="preview-img"
@@ -60,7 +104,14 @@ function PreviewBody({ entry, dateFormat }: { entry: Entry; dateFormat: "absolut
     );
   else if (VIDEO.has(ext)) body = <video className="preview-img" src={src} controls muted />;
   else if (AUDIO.has(ext)) body = <audio src={src} controls />;
-  else if (ext === "pdf") body = <iframe className="preview-pdf" src={src} title={entry.name} />;
+  else if (ext === "pdf" && pdfOk) body = <iframe className="preview-pdf" src={src} title={entry.name} />;
+  else if (ext === "pdf")
+    body = (
+      <div className="preview-icon">
+        <FileIcon entry={entry} />
+        {pdfOk === false && <p className="preview-note">PDF として読めないファイルです</p>}
+      </div>
+    );
   else if (data?.kind === "text") body = <TextPreview entry={entry} text={data.text ?? ""} truncated={data.truncated} />;
   else if (data?.kind === "dir" && data.items?.length)
     body = (

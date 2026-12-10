@@ -72,6 +72,45 @@ function hover(el: HTMLElement | null) {
   el?.classList.add("drop-hover");
 }
 
+/* Spring-loaded folders: hold dragged files over a folder (or a tab) and it opens, so they can be
+   dropped deeper without letting go. */
+let springEl: HTMLElement | null = null;
+let springTimer: number | undefined;
+const SPRING_MS = 750;
+
+function spring(t: Target | null) {
+  const el = t && S().settings.springLoad && springable(t) ? t.el : null;
+  if (el === springEl) return;
+  clearTimeout(springTimer);
+  springEl?.classList.remove("spring");
+  springEl = el;
+  if (!el || !t) return;
+  el.classList.add("spring");
+  springTimer = window.setTimeout(() => {
+    el.classList.remove("spring");
+    springEl = null;
+    springOpen(t);
+  }, SPRING_MS);
+}
+
+/** A folder other than the one already open under the mouse, or a tab not in front. */
+function springable(t: Target) {
+  if (t.drop === "tab") {
+    const pane = S().panes[t.pane!];
+    return !!pane && pane.active !== t.index;
+  }
+  return t.drop === "folder" && !!t.path && !t.el.matches(".flist-scroll, .col-main");
+}
+
+function springOpen(t: Target) {
+  const s = S();
+  if (t.drop === "tab") return s.activateTab(t.pane!, t.index!);
+  const pane = t.el.closest<HTMLElement>("[data-pane-index]")?.dataset.paneIndex;
+  const pi = pane !== undefined ? Number(pane) : s.activePane;
+  s.setActivePane(pi);
+  void s.navigate(pi, t.path!);
+}
+
 const wantsCopy = (e: { altKey: boolean; ctrlKey: boolean }) => e.altKey || (!isMac && e.ctrlKey);
 
 /** Call from onMouseDown; the drag starts once the mouse has moved a few pixels. */
@@ -98,6 +137,7 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
     const t = targetAt(ev.clientX, ev.clientY);
     const ok = accepts(p, t);
     hover(ok ? t!.el : null);
+    spring(ok && p.kind === "files" ? t : null);
     S().set({ drag: { x: ev.clientX, y: ev.clientY, label: labelOf(p), copy: wantsCopy(ev), ok } });
   };
   const up = (ev: MouseEvent) => {
@@ -114,6 +154,7 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
     window.removeEventListener("mouseup", up, true);
     document.body.classList.remove("dragging");
     hover(null);
+    spring(null);
     S().set({ drag: null });
   };
   window.addEventListener("mousemove", move);
@@ -190,13 +231,20 @@ async function addFolders(paths: string[], at?: number, group?: string) {
 export function listenExternalDrops() {
   return getCurrentWebview().onDragDropEvent((event) => {
     const ev = event.payload;
-    if (ev.type === "leave") return hover(null);
+    if (ev.type === "leave") {
+      spring(null);
+      return hover(null);
+    }
     const x = ev.position.x / devicePixelRatio;
     const y = ev.position.y / devicePixelRatio;
     const t = targetAt(x, y);
     const ok = accepts("external", t);
-    if (ev.type === "over" || ev.type === "enter") return hover(ok ? t!.el : null);
+    if (ev.type === "over" || ev.type === "enter") {
+      spring(ok ? t : null);
+      return hover(ok ? t!.el : null);
+    }
     hover(null);
+    spring(null);
     if (ev.type === "drop" && ok) {
       if (t!.drop === "favgroup") void addFolders(ev.paths, undefined, t!.group);
       else if (t!.drop === "fav" || t!.drop === "favs") void addFolders(ev.paths, t!.index);
