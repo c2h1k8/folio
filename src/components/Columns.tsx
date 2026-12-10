@@ -12,8 +12,7 @@ import { ROW_HEIGHT } from "../settings";
 import { useStore } from "../store";
 import type { Entry, Listing, Tab } from "../types";
 import { formatDate, formatSize, visibleEntries } from "../view";
-import { FileIcon, iconUrl, thumbUrl } from "./Icon";
-import { isSftp } from "../sftp";
+import { FileIcon, iconUrl, thumbUrl, useThumbSource } from "./Icon";
 import { RenameInput, TagDots } from "./FileList";
 
 interface Props {
@@ -188,11 +187,12 @@ function FileCard({ entry }: { entry: Entry }) {
   const thumbs = useStore((s) => s.settings.thumbnails);
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [entry.path]);
-  const picture = thumbs && !failed && PICTURE.test(entry.ext) && !isSftp(entry.path) && !entry.path.startsWith("\\\\");
+  const source = useThumbSource(entry, thumbs && PICTURE.test(entry.ext) && !entry.path.startsWith("\\\\"));
+  const picture = !failed && !!source;
   return (
     <div className="file-card">
       <div className="file-card-pic">
-        <img src={picture ? thumbUrl(entry.path, 512) : iconUrl(entry, 128)} className={picture ? "photo" : "icon"} draggable={false} onError={() => setFailed(true)} />
+        <img src={picture && source ? thumbUrl(source, 512) : iconUrl(entry, 128)} className={picture ? "photo" : "icon"} draggable={false} onError={() => setFailed(true)} />
       </div>
       <div className="file-card-name">{entry.name}</div>
       <dl className="file-card-meta">

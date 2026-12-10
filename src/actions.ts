@@ -2,7 +2,7 @@ import { api, errText, type Choice, type JobDone } from "./api";
 import { runJob } from "./jobs";
 import { runInTerminal } from "./terminal";
 import { recordUndo, undoButton } from "./undo";
-import { isSftp, sftpTransfer } from "./sftp";
+import { isSftp, removeCreated, sftpTransfer } from "./sftp";
 import { isMac } from "./platform";
 import { mountRoot, onTabReloaded, paneCount, useStore, viewKey, withSizes } from "./store";
 import type { Entry, Layout, SortKey, Tab, ViewMode } from "./types";
@@ -379,9 +379,14 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
   // A server on either side: copied over SFTP (no job queue; the result is reported at the end).
   if (isSftp(dest) || paths.some(isSftp)) {
     try {
-      const out = (await sftpTransfer(paths, dest, move)) ?? [];
-      s.toast({ kind: "success", text: `${out.length} 項目を${verb}しました` });
-      return out;
+      const d = await sftpTransfer(paths, dest, move);
+      // A copy can be taken back (what it made is removed); a move to / from a server can't.
+      const created = d.created;
+      const op = !move && created.length ? recordUndo("コピー", () => removeCreated(created)) : undefined;
+      if (d.cancelled) s.toast({ kind: "info", text: `${verb}を中止しました（済んだ分はそのままです）` });
+      else if (d.error) s.toast({ kind: "error", text: `${verb}に失敗: ${d.error}` });
+      else s.toast({ kind: "success", text: `${created.length} 項目を${verb}しました`, action: op && undoButton(op) });
+      return created;
     } catch (e) {
       s.toast({ kind: "error", text: `${verb}に失敗: ${errText(e)}` });
     } finally {

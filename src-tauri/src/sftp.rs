@@ -14,7 +14,7 @@ use russh::keys::{PrivateKeyWithHashAlg, PublicKey, load_secret_key};
 use russh::keys::PublicKeyOrCertificate;
 use russh_sftp::client::SftpSession;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -418,128 +418,352 @@ async fn remove_tree(sftp: &SftpSession, path: &str) -> Result<(), String> {
 
 /* ---------- copying ---------- */
 
-/// A name not taken in the local folder: "a.txt", "a 2.txt", …
-fn free_local(dir: &Path, name: &str) -> PathBuf {
-    let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (&name[..i], &name[i..]),
-        _ => (name, ""),
-    };
-    let mut p = dir.join(name);
-    let mut n = 2;
-    while p.exists() {
-        p = dir.join(format!("{stem} {n}{ext}"));
-        n += 1;
-    }
-    p
+/// One end of a copy: a path on this computer or on a server.
+#[derive(Clone)]
+enum Loc {
+    Local(PathBuf),
+    Remote(Arc<Conn>, Target),
 }
 
-async fn free_remote(sftp: &SftpSession, dir: &str, name: &str) -> String {
-    let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (&name[..i], &name[i..]),
-        _ => (name, ""),
-    };
-    let mut p = join(dir, name);
-    let mut n = 2;
-    while sftp.try_exists(&p).await.unwrap_or(false) {
-        p = join(dir, &format!("{stem} {n}{ext}"));
-        n += 1;
-    }
-    p
-}
+type Reader = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
+type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
 
-async fn download_tree(sftp: &SftpSession, remote: &str, local: &Path) -> Result<(), String> {
-    let meta = sftp.metadata(remote).await.map_err(err)?;
-    if meta.is_dir() {
-        tokio::fs::create_dir_all(local).await.map_err(err)?;
-        for e in sftp.read_dir(remote).await.map_err(err)? {
-            let name = e.file_name().to_string();
-            if name == "." || name == ".." {
-                continue;
+impl Loc {
+    async fn of(state: &Sftp, p: &str) -> Result<Loc, String> {
+        if p.starts_with("sftp://") || p.starts_with("SFTP://") {
+            let t = parse(p)?;
+            Ok(Loc::Remote(state.conn(&t).await?, t))
+        } else {
+            Ok(Loc::Local(PathBuf::from(p)))
+        }
+    }
+    /// The address shown to the page (a local path or an sftp:// URL).
+    fn id(&self) -> String {
+        match self {
+            Loc::Local(p) => p.to_string_lossy().into_owned(),
+            Loc::Remote(_, t) => t.url(&t.path),
+        }
+    }
+    fn name(&self) -> String {
+        match self {
+            Loc::Local(p) => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            Loc::Remote(_, t) => name_of(&t.path),
+        }
+    }
+    fn child(&self, name: &str) -> Loc {
+        match self {
+            Loc::Local(p) => Loc::Local(p.join(name)),
+            Loc::Remote(c, t) => Loc::Remote(c.clone(), Target { path: join(&t.path, name), ..t.clone() }),
+        }
+    }
+    fn server(&self) -> Option<String> {
+        match self {
+            Loc::Local(_) => None,
+            Loc::Remote(_, t) => Some(t.key()),
+        }
+    }
+    /// (is a folder, size)
+    async fn stat(&self) -> Result<(bool, u64), String> {
+        match self {
+            Loc::Local(p) => tokio::fs::metadata(p).await.map(|m| (m.is_dir(), m.len())).map_err(|e| format!("{}: {e}", p.display())),
+            Loc::Remote(c, t) => c.sftp.metadata(&t.path).await.map(|m| (m.is_dir(), m.size.unwrap_or(0))).map_err(|e| format!("{}: {e}", t.path)),
+        }
+    }
+    async fn exists(&self) -> bool {
+        match self {
+            Loc::Local(p) => tokio::fs::symlink_metadata(p).await.is_ok(),
+            Loc::Remote(c, t) => c.sftp.try_exists(&t.path).await.unwrap_or(false),
+        }
+    }
+    async fn children(&self) -> Result<Vec<String>, String> {
+        match self {
+            Loc::Local(p) => {
+                let mut rd = tokio::fs::read_dir(p).await.map_err(err)?;
+                let mut out = Vec::new();
+                while let Some(e) = rd.next_entry().await.map_err(err)? {
+                    out.push(e.file_name().to_string_lossy().into_owned());
+                }
+                Ok(out)
             }
-            Box::pin(download_tree(sftp, &join(remote, &name), &local.join(&name))).await?;
+            Loc::Remote(c, t) => Ok(c.sftp.read_dir(&t.path).await.map_err(err)?.map(|e| e.file_name().to_string()).filter(|n| n != "." && n != "..").collect()),
+        }
+    }
+    async fn mkdir(&self) -> Result<(), String> {
+        match self {
+            Loc::Local(p) => tokio::fs::create_dir_all(p).await.map_err(err),
+            Loc::Remote(c, t) => c.sftp.create_dir(&t.path).await.map_err(err),
+        }
+    }
+    async fn reader(&self) -> Result<Reader, String> {
+        match self {
+            Loc::Local(p) => Ok(Box::new(tokio::fs::File::open(p).await.map_err(err)?)),
+            Loc::Remote(c, t) => Ok(Box::new(c.sftp.open(&t.path).await.map_err(err)?)),
+        }
+    }
+    async fn writer(&self) -> Result<Writer, String> {
+        match self {
+            Loc::Local(p) => Ok(Box::new(tokio::fs::File::create(p).await.map_err(err)?)),
+            Loc::Remote(c, t) => Ok(Box::new(c.sftp.create(&t.path).await.map_err(err)?)),
+        }
+    }
+    /// A file left half-written by a cancelled copy.
+    async fn remove_file(&self) {
+        match self {
+            Loc::Local(p) => drop(tokio::fs::remove_file(p).await),
+            Loc::Remote(c, t) => drop(c.sftp.remove_file(&t.path).await),
+        }
+    }
+    /// Where `name` can go in this folder without replacing anything: "a.txt", "a 2.txt", …
+    async fn free(&self, name: &str) -> Loc {
+        let (stem, ext) = match name.rfind('.') {
+            Some(i) if i > 0 => (&name[..i], &name[i..]),
+            _ => (name, ""),
+        };
+        let mut at = self.child(name);
+        let mut n = 2;
+        while at.exists().await {
+            at = self.child(&format!("{stem} {n}{ext}"));
+            n += 1;
+        }
+        at
+    }
+}
+
+enum Halt {
+    Cancelled,
+    Fail(String),
+}
+impl From<String> for Halt {
+    fn from(e: String) -> Self {
+        Halt::Fail(e)
+    }
+}
+
+/// Counts and reports a copy (to the job list when there is one), and stops it when cancelled.
+struct Meter {
+    job: Option<crate::jobs::Outside>,
+}
+
+impl Meter {
+    async fn go_on(&mut self) -> Result<(), Halt> {
+        if let Some(j) = &mut self.job {
+            if !j.go_on().await {
+                return Err(Halt::Cancelled);
+            }
         }
         Ok(())
-    } else {
-        let mut from = sftp.open(remote).await.map_err(err)?;
-        let mut to = tokio::fs::File::create(local).await.map_err(err)?;
-        tokio::io::copy(&mut from, &mut to).await.map_err(err)?;
-        Ok(())
     }
-}
-
-async fn upload_tree(sftp: &SftpSession, local: &Path, remote: &str) -> Result<(), String> {
-    if local.is_dir() {
-        sftp.create_dir(remote).await.map_err(err)?;
-        let mut rd = tokio::fs::read_dir(local).await.map_err(err)?;
-        while let Some(e) = rd.next_entry().await.map_err(err)? {
-            let name = e.file_name().to_string_lossy().into_owned();
-            Box::pin(upload_tree(sftp, &e.path(), &join(remote, &name))).await?;
+    fn total(&mut self, bytes: u64, files: u64) {
+        if let Some(j) = &mut self.job {
+            j.total_bytes += bytes;
+            j.total_files += files;
         }
-        Ok(())
-    } else {
-        let mut from = tokio::fs::File::open(local).await.map_err(err)?;
-        let mut to = sftp.create(remote).await.map_err(err)?;
-        tokio::io::copy(&mut from, &mut to).await.map_err(err)?;
-        use tokio::io::AsyncWriteExt;
-        to.shutdown().await.map_err(err)?;
-        Ok(())
+    }
+    fn file(&mut self, name: &str) {
+        if let Some(j) = &mut self.job {
+            j.current = name.to_string();
+            j.emit(false);
+        }
+    }
+    fn bytes(&mut self, n: u64) {
+        if let Some(j) = &mut self.job {
+            j.done_bytes += n;
+            j.emit(false);
+        }
+    }
+    fn file_done(&mut self) {
+        if let Some(j) = &mut self.job {
+            j.done_files += 1;
+        }
     }
 }
 
-/// Copies server items into a local folder (a taken name gets " 2"). Returns the new local paths.
-pub async fn download(state: &Sftp, paths: Vec<String>, dest: String) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
-    for p in paths {
-        let t = parse(&p)?;
-        let c = state.conn(&t).await?;
-        let to = free_local(Path::new(&dest), &name_of(&t.path));
-        download_tree(&c.sftp, &t.path, &to).await?;
-        out.push(to.to_string_lossy().into_owned());
+/// (bytes, files) under `at`.
+async fn tally(at: &Loc) -> (u64, u64) {
+    match at.stat().await {
+        Ok((true, _)) => {
+            let mut sum = (0, 0);
+            for n in at.children().await.unwrap_or_default() {
+                let (b, f) = Box::pin(tally(&at.child(&n))).await;
+                sum = (sum.0 + b, sum.1 + f);
+            }
+            sum
+        }
+        Ok((false, size)) => (size, 1),
+        Err(_) => (0, 0),
     }
-    Ok(out)
 }
 
-/// Copies local items into a server folder (a taken name gets " 2"). Returns the new addresses.
-pub async fn upload(state: &Sftp, paths: Vec<String>, dest: String) -> Result<Vec<String>, String> {
-    let t = parse(&dest)?;
+async fn copy_tree(from: &Loc, to: &Loc, m: &mut Meter) -> Result<(), Halt> {
+    m.go_on().await?;
+    let (is_dir, _) = from.stat().await?;
+    if is_dir {
+        to.mkdir().await?;
+        for n in from.children().await? {
+            Box::pin(copy_tree(&from.child(&n), &to.child(&n), m)).await?;
+        }
+        return Ok(());
+    }
+    m.file(&from.name());
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut r = from.reader().await?;
+    let mut w = to.writer().await?;
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        if let Err(h) = m.go_on().await {
+            drop(w);
+            to.remove_file().await;
+            return Err(h);
+        }
+        let n = r.read(&mut buf).await.map_err(|e| format!("{}: {e}", from.id()))?;
+        if n == 0 {
+            break;
+        }
+        w.write_all(&buf[..n]).await.map_err(|e| format!("{}: {e}", to.id()))?;
+        m.bytes(n as u64);
+    }
+    w.shutdown().await.map_err(|e| format!("{}: {e}", to.id()))?;
+    m.file_done();
+    Ok(())
+}
+
+/// Copies or moves `sources` into the folder `dest`, where at least one side is a server.
+/// A taken name gets " 2". Moving deletes server originals; local originals are left for the
+/// page to put in the trash (so they can be taken back). Returns (source, new place) per item.
+async fn transfer(state: &Sftp, sources: &[String], dest: &str, is_move: bool, m: &mut Meter) -> Result<Vec<(String, String)>, Halt> {
+    let dest = Loc::of(state, dest).await?;
+    if !dest.stat().await?.0 {
+        return Err(Halt::Fail(format!("コピー先がフォルダではありません: {}", dest.id())));
+    }
+    let mut froms = Vec::new();
+    for s in sources {
+        froms.push(Loc::of(state, s).await?);
+    }
+    for f in &froms {
+        let (b, n) = tally(f).await;
+        m.total(b, n);
+    }
+    let mut done = Vec::new();
+    for from in froms {
+        let to = dest.free(&from.name()).await;
+        let same_server = from.server().is_some() && from.server() == dest.server();
+        if is_move && same_server {
+            // Within one server a move is a rename: nothing goes over the network.
+            if let (Loc::Remote(c, f), Loc::Remote(_, t)) = (&from, &to) {
+                if t.path.starts_with(&format!("{}/", f.path)) {
+                    return Err(Halt::Fail(format!("フォルダをそれ自身の中に入れることはできません: {}", from.id())));
+                }
+                c.sftp.rename(&f.path, &t.path).await.map_err(err)?;
+                let (b, n) = tally(&to).await;
+                m.bytes(b);
+                for _ in 0..n {
+                    m.file_done();
+                }
+            }
+        } else {
+            if let (Loc::Remote(_, f), Loc::Remote(_, t)) = (&from, &to) {
+                if same_server && t.path.starts_with(&format!("{}/", f.path)) {
+                    return Err(Halt::Fail(format!("フォルダをそれ自身の中に入れることはできません: {}", from.id())));
+                }
+            }
+            copy_tree(&from, &to, m).await?;
+            if is_move {
+                if let Loc::Remote(c, f) = &from {
+                    remove_tree(&c.sftp, &f.path).await?;
+                }
+            }
+        }
+        done.push((from.id(), to.id()));
+        if let Some(j) = &mut m.job {
+            j.moved = done.clone();
+        }
+    }
+    Ok(done)
+}
+
+/// Starts a copy / move with a server on either side as a job (progress, pause, cancel).
+pub fn start_job(app: tauri::AppHandle, state: Sftp, jobs: &crate::jobs::Jobs, sources: Vec<String>, dest: String, is_move: bool) -> u64 {
+    let job = crate::jobs::Outside::new(app, jobs);
+    let id = job.id;
+    tauri::async_runtime::spawn(async move {
+        let mut m = Meter { job: Some(job) };
+        let r = transfer(&state, &sources, &dest, is_move, &mut m).await;
+        let job = m.job.take().unwrap();
+        match r {
+            Ok(_) => job.finish(false, None),
+            Err(Halt::Cancelled) => job.finish(true, None),
+            Err(Halt::Fail(e)) => job.finish(false, Some(e)),
+        }
+    });
+    id
+}
+
+/* ---------- local copies (open, preview, thumbnails) ---------- */
+
+/// A local copy of a server file, kept in the temporary folder while it is unchanged on the
+/// server (same size and time). Refused above `max` bytes.
+pub async fn fetch(state: &Sftp, path: &str, max: u64) -> Result<PathBuf, String> {
+    let t = parse(path)?;
     let c = state.conn(&t).await?;
-    let mut out = Vec::new();
-    for p in paths {
-        let local = PathBuf::from(&p);
-        let name = local.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or("名前のない項目は送れません")?;
-        let to = free_remote(&c.sftp, &t.path, &name).await;
-        upload_tree(&c.sftp, &local, &to).await?;
-        out.push(t.url(&to));
+    let meta = c.sftp.metadata(&t.path).await.map_err(err)?;
+    if meta.is_dir() {
+        return Err("フォルダです".into());
     }
-    Ok(out)
-}
-
-/// Moves items within one server (a plain rename on the server).
-pub async fn move_items(state: &Sftp, paths: Vec<String>, dest: String) -> Result<Vec<(String, String)>, String> {
-    let d = parse(&dest)?;
-    let c = state.conn(&d).await?;
-    let mut moved = Vec::new();
-    for p in paths {
-        let t = parse(&p)?;
-        if t.key() != d.key() {
-            return Err("別のサーバへの移動はできません（コピーしてから削除してください）".into());
+    let size = meta.size.unwrap_or(0);
+    if size > max {
+        return Err(format!("TOO_BIG|{size}"));
+    }
+    use sha2::Digest;
+    let key = sha2::Sha256::digest(format!("{}|{}|{}", t.url(&t.path), size, meta.mtime.unwrap_or(0)).as_bytes());
+    let dir = std::env::temp_dir().join("folio-sftp").join(key.iter().take(8).map(|b| format!("{b:02x}")).collect::<String>());
+    let local = dir.join(name_of(&t.path));
+    if tokio::fs::metadata(&local).await.map(|m| m.len() == size).unwrap_or(false) {
+        return Ok(local);
+    }
+    tokio::fs::create_dir_all(&dir).await.map_err(err)?;
+    // Written under another name first, so a half-done copy is never taken for the file.
+    let part = dir.join(format!(".{}.part", name_of(&t.path)));
+    let r = copy_tree(&Loc::Remote(c, t), &Loc::Local(part.clone()), &mut Meter { job: None }).await;
+    match r {
+        Ok(()) => {
+            tokio::fs::rename(&part, &local).await.map_err(err)?;
+            Ok(local)
         }
-        let to = free_remote(&c.sftp, &d.path, &name_of(&t.path)).await;
-        c.sftp.rename(&t.path, &to).await.map_err(err)?;
-        moved.push((p, d.url(&to)));
+        Err(Halt::Fail(e)) => Err(e),
+        Err(Halt::Cancelled) => Err("中止しました".into()),
     }
-    Ok(moved)
 }
 
 /// Opens a server file with its app: it is downloaded to a temporary folder first.
 pub async fn open(state: &Sftp, path: String) -> Result<(), String> {
-    let t = parse(&path)?;
-    let c = state.conn(&t).await?;
-    let dir = std::env::temp_dir().join("folio-sftp").join(t.host.replace(':', "_"));
-    tokio::fs::create_dir_all(&dir).await.map_err(err)?;
-    let local = dir.join(name_of(&t.path));
-    download_tree(&c.sftp, &t.path, &local).await?;
+    let local = fetch(state, &path, u64::MAX).await?;
     tauri_plugin_opener::open_path(local.to_string_lossy().into_owned(), None::<&str>).map_err(err)
+}
+
+/// A fingerprint of a folder's contents (names, sizes, times), to notice changes on the server.
+pub async fn stamp(state: &Sftp, url: &str) -> Result<String, String> {
+    let t = parse(url)?;
+    state
+        .with(&t, |c| {
+            let path = t.path.clone();
+            async move {
+                let dir = if path.is_empty() { c.sftp.canonicalize(".").await.map_err(err)? } else { path };
+                let mut items: Vec<String> = c
+                    .sftp
+                    .read_dir(&dir)
+                    .await
+                    .map_err(err)?
+                    .map(|e| {
+                        let m = e.metadata();
+                        format!("{}\u{1}{}\u{1}{}", e.file_name(), m.size.unwrap_or(0), m.mtime.unwrap_or(0))
+                    })
+                    .collect();
+                items.sort();
+                use sha2::Digest;
+                Ok(sha2::Sha256::digest(items.join("\u{2}").as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect())
+            }
+        })
+        .await
 }
 
 /* ---------- commands ---------- */
@@ -569,19 +793,21 @@ pub async fn sftp_remove(state: tauri::State<'_, Sftp>, paths: Vec<String>) -> R
     remove(&state, paths).await
 }
 
+/// Copy / move with a server on either side, as a job. Returns the job id.
 #[tauri::command]
-pub async fn sftp_download(state: tauri::State<'_, Sftp>, paths: Vec<String>, dest: String) -> Result<Vec<String>, String> {
-    download(&state, paths, dest).await
+pub fn sftp_job(app: tauri::AppHandle, state: tauri::State<'_, Sftp>, jobs: tauri::State<'_, crate::jobs::Jobs>, sources: Vec<String>, dest: String, is_move: bool) -> u64 {
+    start_job(app, state.inner().clone(), &jobs, sources, dest, is_move)
+}
+
+/// A local copy of a server file for the preview / thumbnails (at most `max` bytes).
+#[tauri::command]
+pub async fn sftp_fetch(state: tauri::State<'_, Sftp>, path: String, max: u64) -> Result<String, String> {
+    fetch(&state, &path, max).await.map(|p| p.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
-pub async fn sftp_upload(state: tauri::State<'_, Sftp>, paths: Vec<String>, dest: String) -> Result<Vec<String>, String> {
-    upload(&state, paths, dest).await
-}
-
-#[tauri::command]
-pub async fn sftp_move(state: tauri::State<'_, Sftp>, paths: Vec<String>, dest: String) -> Result<Vec<(String, String)>, String> {
-    move_items(&state, paths, dest).await
+pub async fn sftp_stamp(state: tauri::State<'_, Sftp>, url: String) -> Result<String, String> {
+    stamp(&state, &url).await
 }
 
 #[tauri::command]
@@ -627,15 +853,36 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("folio-sftp-test-{}", std::process::id()));
         std::fs::create_dir_all(tmp.join("up/sub")).unwrap();
         std::fs::write(tmp.join("up/sub/x.txt"), "hello").unwrap();
-        let up = upload(&st, vec![tmp.join("up").to_string_lossy().into()], renamed.clone()).await.unwrap();
-        let up2 = upload(&st, vec![tmp.join("up").to_string_lossy().into()], renamed.clone()).await.unwrap();
+        let mut m = Meter { job: None };
+        let tx = |srcs: Vec<String>, dest: String, mv: bool| {
+            let st = st.clone();
+            async move { transfer(&st, &srcs, &dest, mv, &mut Meter { job: None }).await.map(|v| v.into_iter().map(|(_, to)| to).collect::<Vec<_>>()).map_err(|e| match e { Halt::Fail(e) => e, Halt::Cancelled => "cancelled".into() }) }
+        };
+        let _ = &mut m;
+        let local_up = tmp.join("up").to_string_lossy().into_owned();
+        let up = tx(vec![local_up.clone()], renamed.clone(), false).await.unwrap();
+        let up2 = tx(vec![local_up.clone()], renamed.clone(), false).await.unwrap();
         assert!(up2[0].ends_with("/up 2"), "{up2:?}");
         std::fs::create_dir_all(tmp.join("down")).unwrap();
-        let down = download(&st, up.clone(), tmp.join("down").to_string_lossy().into()).await.unwrap();
+        let down = tx(up.clone(), tmp.join("down").to_string_lossy().into(), false).await.unwrap();
         assert_eq!(std::fs::read_to_string(std::path::Path::new(&down[0]).join("sub/x.txt")).unwrap(), "hello");
-        let moved = move_items(&st, up2.clone(), format!("{base}/docs")).await.unwrap();
-        assert!(moved[0].1.ends_with("/docs/up 2"));
-        assert_eq!(remove(&st, vec![renamed, moved[0].1.clone()]).await.unwrap(), 2);
+        // Copy within the server (streamed through Folio).
+        let copied = tx(vec![format!("{base}/docs/メモ.txt")], renamed.clone(), false).await.unwrap();
+        assert!(copied[0].ends_with("/改名/メモ.txt"));
+        assert_eq!(preview(&st, copied[0].clone()).await.unwrap().text.as_deref(), Some("こんにちは SFTP\nline2\n"));
+        // Into itself: refused.
+        assert!(tx(vec![renamed.clone()], up[0].clone(), true).await.is_err());
+        let s1 = stamp(&st, &format!("{base}/docs")).await.unwrap();
+        let moved = tx(up2.clone(), format!("{base}/docs"), true).await.unwrap();
+        assert!(moved[0].ends_with("/docs/up 2"));
+        assert_ne!(s1, stamp(&st, &format!("{base}/docs")).await.unwrap());
+        // Server → this computer, moved: the server copy goes away.
+        let back = tx(moved.clone(), tmp.join("down").to_string_lossy().into(), true).await.unwrap();
+        assert!(std::path::Path::new(&back[0]).join("sub/x.txt").exists());
+        let f = fetch(&st, &format!("{base}/docs/メモ.txt"), 1 << 20).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "こんにちは SFTP\nline2\n");
+        assert!(fetch(&st, &format!("{base}/docs/メモ.txt"), 3).await.unwrap_err().starts_with("TOO_BIG|"));
+        assert_eq!(remove(&st, vec![renamed]).await.unwrap(), 1);
         let after: Vec<_> = list(&st, &format!("{base}/docs")).await.unwrap().entries.into_iter().map(|e| e.name).collect();
         assert_eq!(after, vec!["メモ.txt".to_string()]);
         let _ = std::fs::remove_dir_all(tmp);

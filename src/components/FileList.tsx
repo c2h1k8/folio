@@ -11,7 +11,7 @@ import { isSftp } from "../sftp";
 import type { ColumnKey, Entry, MenuItemDef, Settings, SortKey, Tab } from "../types";
 import { depthOf, formatDate, formatSize, visibleEntries } from "../view";
 import * as D from "../disktools";
-import { FileIcon, iconUrl, thumbUrl } from "./Icon";
+import { FileIcon, iconUrl, thumbUrl, useThumbSource } from "./Icon";
 import { ColumnsView } from "./Columns";
 
 /** Paths Explorer's own menu can be shown for (real files, not views or zip contents). */
@@ -419,10 +419,13 @@ function GridView(props: {
   );
 }
 
+const PICTURE_EXT = /^(png|jpe?g|gif|webp|heic|heif|bmp|tiff?)$/i;
+
 function Thumb({ entry }: { entry: Entry }) {
   const [failed, setFailed] = useState(false);
-  const local = !entry.path.startsWith("\\\\") && !isSftp(entry.path);
-  const src = entry.isDir ? iconUrl(entry, 128) : failed || !local ? iconUrl(entry, 128) : thumbUrl(entry.path, 256);
+  // Server files: only pictures are fetched for a thumbnail (others would mean downloading them).
+  const source = useThumbSource(entry, !entry.isDir && !entry.path.startsWith("\\\\") && (!isSftp(entry.path) || PICTURE_EXT.test(entry.ext)));
+  const src = failed || !source ? iconUrl(entry, 128) : thumbUrl(source, 256);
   return (
     <span className="cell-thumb">
       <img src={src} draggable={false} loading="lazy" decoding="async" onError={() => setFailed(true)} />

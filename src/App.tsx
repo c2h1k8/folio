@@ -1,3 +1,4 @@
+import { watchServers } from "./sftp";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect } from "react";
@@ -50,6 +51,7 @@ export default function App() {
       .then(() => {
         autoUpdate();
         void openExternal();
+        watchServers();
         if (import.meta.env.DEV) void import("./devDriver").then((d) => d.startDevDriver());
       });
     window.addEventListener("keydown", onKeyDown);

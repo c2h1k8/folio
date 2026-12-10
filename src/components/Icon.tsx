@@ -1,5 +1,6 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { isSftp, localCopy } from "../sftp";
 import { isMac } from "../platform";
 import { useStore } from "../store";
 import type { Entry } from "../types";
@@ -25,6 +26,32 @@ export function iconUrl(e: Entry, px = PX): string {
 export function thumbUrl(path: string, px = 256): string {
   iconBase ??= convertFileSrc("", "icon");
   return `${iconBase}${px}/t/${encodeURIComponent(path)}`;
+}
+
+/** Pictures on a server are fetched for thumbnails only up to this size. */
+const REMOTE_THUMB_MAX = 20 * 1024 * 1024;
+
+/**
+ * The file to make a thumbnail from: the item itself, or for a server file a local copy
+ * (null until fetched, or when it is too big or can't be read).
+ */
+export function useThumbSource(entry: Entry, wanted: boolean): string | null {
+  const remote = isSftp(entry.path);
+  const [local, setLocal] = useState<string | null>(null);
+  useEffect(() => {
+    setLocal(null);
+    if (!remote || !wanted) return;
+    let alive = true;
+    localCopy(entry.path, entry.size, entry.modified, REMOTE_THUMB_MAX).then(
+      (p) => alive && setLocal(p),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [entry.path, entry.size, entry.modified, remote, wanted]);
+  if (!wanted) return null;
+  return remote ? local : entry.path;
 }
 
 const KINDS: Record<string, string[]> = {

@@ -26,6 +26,8 @@ interface Step {
   wait?: number;
   /** Confirm the dialog on screen with this text in its field. */
   confirm?: string;
+  /** Cancel every running copy / move job. */
+  cancelJobs?: boolean;
   /** Append the active tab's path and cursor item to devstate.json after this step. */
   dump?: boolean;
 }
@@ -49,6 +51,10 @@ async function runStep(st: Step) {
     const d = useStore.getState().dialog;
     useStore.getState().set({ dialog: null });
     d?.onConfirm(st.confirm, d.checkbox?.checked ?? false);
+  }
+  if (st.cancelJobs) {
+    const { useJobs } = await import("./jobs");
+    for (const id of Object.keys(useJobs.getState().jobs)) await api.jobControl(Number(id), "cancel");
   }
   await sleep(st.wait ?? 150);
   if (st.dump) {
