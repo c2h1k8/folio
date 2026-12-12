@@ -993,3 +993,19 @@ button.crumb-sep:hover { color: var(--text); background: var(--panel-2); }
   .columns-view .col-parent { display: none; }
 }
 .preview-icon .preview-note { margin: 40px 0 0; font-size: 11.5px; color: var(--dim); text-align: center; }
+
+/* large preview (⌘Y / Ctrl+Y) */
+.preview.preview-modal { position: relative; width: 90vw; height: 90vh; padding: 14px 16px 16px; gap: 12px; overflow: hidden; background: var(--glass); border-color: var(--line-2); box-shadow: 0 30px 80px -20px rgba(0,0,0,.6); animation: pop .14s ease-out; }
+.preview-modal .preview-head { display: flex; flex-direction: column; gap: 3px; padding-right: 32px; }
+.preview-modal .preview-name { font-size: 14px; }
+.preview-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.preview-close { position: absolute; top: 10px; right: 12px; width: 26px; height: 26px; border: 0; border-radius: 6px; background: none; color: var(--dim); font-size: 18px; line-height: 1; cursor: pointer; }
+.preview-close:hover { background: var(--panel-2); color: var(--text); }
+.preview-modal .preview-media { flex: 1; min-height: 0; max-height: none; }
+.preview-modal .preview-media.textual { max-height: none; }
+.preview-modal .preview-media:not(.textual) { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.preview-modal .preview-img { max-height: 100%; }
+.preview-modal .preview-pdf { height: 100%; }
+.preview-modal .preview-text { max-height: none; font-size: 12.5px; }
+.preview-modal .preview-md { font-size: 14px; max-width: 860px; margin: 0 auto; padding: 16px 24px; }
+.preview-modal .preview-table :is(th, td) { max-width: 360px; font-size: 12px; }

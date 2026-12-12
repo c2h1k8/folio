@@ -116,6 +116,8 @@ export const COMMANDS: Command[] = [
   { id: "copypath", category: "ファイル操作", title: "パスをコピー", keys: ["y p"], run: () => void A.copyPath() },
   { id: "copyname", category: "ファイル操作", title: "名前をコピー", keys: ["y n"], run: () => void A.copyName() },
   { id: "quicklook", category: "ファイル操作", title: isMac ? "クイックルック" : "プレビュー", keys: ["mod+y"], run: A.quickLook },
+  // macOS: ⌘Y is the system Quick Look, so Folio's own preview is here (and in the context menu).
+  ...(isMac ? [{ id: "preview-modal", category: "ファイル操作", title: "プレビュー（Folio）", keys: [], run: A.togglePreviewModal }] : []),
   { id: "reveal", category: "ファイル操作", title: isMac ? "Finder で表示" : "エクスプローラで表示", keys: [], run: () => void A.reveal() },
   { id: "terminal", category: "ファイル操作", title: "ターミナルで開く", keys: ["mod+alt+t"], run: () => void A.openTerminal() },
   { id: "favorite", category: "ファイル操作", title: "お気に入りに追加", keys: ["b"], run: () => A.addFavorite() },

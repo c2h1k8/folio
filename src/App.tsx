@@ -7,7 +7,7 @@ import { openExternal } from "./actions";
 import { api } from "./api";
 import { listenExternalDrops } from "./dnd";
 import { Pane } from "./components/Pane";
-import { PreviewPanel } from "./components/Preview";
+import { PreviewModal, PreviewPanel } from "./components/Preview";
 import { KeySheet } from "./components/KeySheet";
 import { ConflictDialog, JobsPanel } from "./components/Jobs";
 import { BatchRename } from "./components/BatchRename";
@@ -129,6 +129,7 @@ export default function App() {
       <ContextMenu />
       <BatchRename />
       <HashView />
+      <PreviewModal />
       <JobsPanel />
       <ConflictDialog />
       <Toasts />

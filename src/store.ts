@@ -114,6 +114,8 @@ interface State {
   rulesPlan: RulePlanItem[] | null;
   /** Checksum dialog: the files. */
   hashes: string[] | null;
+  /** Large preview of the item under the cursor (follows the cursor while open). */
+  previewModal: boolean;
   drag: { x: number; y: number; label: string; copy: boolean; ok: boolean } | null;
 
   init(): Promise<void>;
@@ -198,6 +200,7 @@ export const useStore = create<State>((set, get) => ({
   photoOrganize: null,
   rulesPlan: null,
   hashes: null,
+  previewModal: false,
   drag: null,
 
   set: (p) => set(p),
