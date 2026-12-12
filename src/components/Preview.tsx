@@ -32,10 +32,31 @@ export function PreviewPanel() {
   );
 }
 
+/** The large preview (⌘Y / Ctrl+Y): the item under the cursor, following it as it moves. */
+export function PreviewModal() {
+  const open = useStore((s) => s.previewModal);
+  const entry = useStore((s) => {
+    if (!s.ready || !s.previewModal) return undefined;
+    const t = s.tab();
+    return visibleEntries(t, s.settings)[t.cursor];
+  });
+  const dateFormat = useStore((s) => s.settings.dateFormat);
+  if (!open || !entry) return null;
+  const close = () => useStore.getState().set({ previewModal: false });
+  return (
+    <div className="overlay center" onMouseDown={close}>
+      <div className="preview preview-modal" onMouseDown={(e) => e.stopPropagation()}>
+        <button className="preview-close" onClick={close} title="閉じる（Esc）">×</button>
+        <PreviewBody key={entry.path} entry={entry} dateFormat={dateFormat} large />
+      </div>
+    </div>
+  );
+}
+
 /** The largest server file fetched for the preview. */
 const REMOTE_MAX = 50 * 1024 * 1024;
 
-function PreviewBody({ entry, dateFormat }: { entry: Entry; dateFormat: "absolute" | "relative" }) {
+function PreviewBody({ entry, dateFormat, large = false }: { entry: Entry; dateFormat: "absolute" | "relative"; large?: boolean }) {
   const [data, setData] = useState<PreviewData | null>(null);
   const [failed, setFailed] = useState(false);
   const [dims, setDims] = useState<string | null>(null);
@@ -102,7 +123,7 @@ function PreviewBody({ entry, dateFormat }: { entry: Entry; dateFormat: "absolut
         onLoad={(e) => e.currentTarget.naturalWidth && setDims(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)}
       />
     );
-  else if (VIDEO.has(ext)) body = <video className="preview-img" src={src} controls muted />;
+  else if (VIDEO.has(ext)) body = <video className="preview-img" src={src} controls muted={!large} />;
   else if (AUDIO.has(ext)) body = <audio src={src} controls />;
   else if (ext === "pdf" && pdfOk) body = <iframe className="preview-pdf" src={src} title={entry.name} />;
   else if (ext === "pdf")
@@ -138,6 +159,21 @@ function PreviewBody({ entry, dateFormat }: { entry: Entry; dateFormat: "absolut
     ["場所", entry.path],
   ];
   const textual = data?.kind === "text" || (data?.kind === "dir" && !!data.items?.length);
+  if (large)
+    // Name and details on top, the contents below in the rest of the window.
+    return (
+      <>
+        <header className="preview-head">
+          <div className="preview-name">{entry.name}</div>
+          <div className="preview-facts">
+            {rows.filter(([k]) => k !== "場所" && k !== "種類").map(([k, v]) => (
+              <span key={k}>{v}</span>
+            ))}
+          </div>
+        </header>
+        <div className={`preview-media k-${kindOf(entry)}${textual ? " textual" : ""}`}>{body}</div>
+      </>
+    );
   return (
     <>
       <div className={`preview-media k-${kindOf(entry)}${textual ? " textual" : ""}`}>{body}</div>

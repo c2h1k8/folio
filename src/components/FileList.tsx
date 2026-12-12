@@ -42,7 +42,8 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
           ...(here.startsWith("folio://") && !D.isTrash(here) ? [{ label: "ファイルの場所を開く", keys: "h", run: () => A.openLocation() }] : []),
           ...(entry.isDir ? [{ label: "新しいタブで開く", keys: "t", run: A.openInNewTab }] : []),
           { label: "反対側のペインで開く", keys: "o", run: A.openInOtherPane },
-          { label: isMac ? "クイックルック" : "プレビュー", run: A.quickLook },
+          { label: isMac ? "クイックルック" : "プレビュー", keys: "mod+y", run: A.quickLook },
+          ...(isMac ? [{ label: "プレビュー（Folio）", run: A.togglePreviewModal }] : []),
           null,
         ]
       : []),
@@ -549,6 +550,21 @@ export function RenameInput({ tabId, entry }: { tabId: string; entry: Entry }) {
         if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
           e.preventDefault();
           finish(true, e.key === "ArrowUp" ? -1 : 1);
+        }
+        // Home / End: to the start / end of the name (WebKit on macOS only scrolls the field). ⇧ selects.
+        if ((e.key === "Home" || e.key === "End") && !e.altKey && !e.metaKey && !e.ctrlKey) {
+          e.preventDefault();
+          const el = e.currentTarget;
+          const len = el.value.length;
+          const start = el.selectionStart ?? 0;
+          const end = el.selectionEnd ?? 0;
+          if (!e.shiftKey) el.setSelectionRange(e.key === "Home" ? 0 : len, e.key === "Home" ? 0 : len);
+          else {
+            // Keep the end the caret is not on, and stretch the selection to the start / end.
+            const anchor = el.selectionDirection === "backward" ? end : start;
+            if (e.key === "Home") el.setSelectionRange(0, anchor, "backward");
+            else el.setSelectionRange(anchor, len, "forward");
+          }
         }
       }}
       onBlur={() => finish(true)}

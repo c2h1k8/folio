@@ -658,12 +658,19 @@ export const openTerminal = () => {
   return tryRun(() => api.openTerminal(entry?.isDir ? entry.path : tab.path));
 };
 
-/** macOS: the system Quick Look. Elsewhere: toggles the preview panel. */
+/** macOS: the system Quick Look (server files, which it can't open, get Folio's preview). Elsewhere: Folio's preview. */
 export function quickLook() {
   const { entry } = current();
   if (!entry) return;
-  if (isMac) void tryRun(() => api.quickLook(entry.path));
-  else togglePreview();
+  if (isMac && !isSftp(entry.path)) void tryRun(() => api.quickLook(entry.path));
+  else togglePreviewModal();
+}
+
+/** The large preview: opens on the item under the cursor, or closes. */
+export function togglePreviewModal() {
+  const s = S();
+  if (!s.previewModal && !current().entry) return;
+  s.set({ previewModal: !s.previewModal });
 }
 
 export function togglePreview() {

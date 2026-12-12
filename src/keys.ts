@@ -49,6 +49,11 @@ export function onKeyDown(e: KeyboardEvent) {
   if (s.paletteOpen || s.settingsOpen || s.dialog || s.folderPicker || s.imageBatch || s.hashes || s.searchOpen || s.batchRename || useJobs.getState().conflicts.length) return;
   if ((e.target as HTMLElement).closest("input, textarea, select")) return;
   if (s.menu) s.set({ menu: null });
+  if (s.previewModal && e.key === "Escape") {
+    e.preventDefault();
+    s.set({ previewModal: false });
+    return;
+  }
 
   // Thumbnail grid: ← → move between items (in the list they go to the parent / into a folder).
   const t = s.tab();
@@ -67,7 +72,8 @@ export function onKeyDown(e: KeyboardEvent) {
     const id = table.get(key);
     if (id) {
       setPending([]);
-      runCommand(id);
+      if (S().previewModal) runInPreview(id);
+      else runCommand(id);
       return true;
     }
     if (prefixes.has(key)) {
@@ -89,9 +95,26 @@ export function onKeyDown(e: KeyboardEvent) {
   }
 }
 
+/** Commands that keep the large preview open: it follows the cursor, as Quick Look does. */
+const IN_PREVIEW = new Set(["down", "up", "extend-down", "extend-up", "top", "bottom", "pagedown", "pageup", "mark"]);
+
+/** While the large preview is open, only cursor moves, open and close do anything. */
+function runInPreview(id: string) {
+  if (IN_PREVIEW.has(id)) return runCommand(id);
+  if (id === "quicklook" || id === "preview-modal") return S().set({ previewModal: false });
+  if (id === "open") {
+    S().set({ previewModal: false });
+    runCommand(id);
+  }
+}
+
 /** Menu bar items (macOS) run the same commands as their shortcuts. */
 export function onMenu(id: string) {
   const s = S();
   if (s.settingsOpen && id !== "settings") s.set({ settingsOpen: null });
+  if (s.previewModal) {
+    s.set({ previewModal: false });
+    if (id === "quicklook" || id === "preview-modal") return;
+  }
   runCommand(id);
 }
