@@ -4,7 +4,7 @@ import { runInTerminal } from "./terminal";
 import { recordUndo, undoButton } from "./undo";
 import { isSftp, removeCreated, sftpTransfer } from "./sftp";
 import { isMac } from "./platform";
-import { mountRoot, onTabReloaded, paneCount, useStore, viewKey, withSizes } from "./store";
+import { mountRoot, onTabReloaded, remoteUrl, paneCount, useStore, viewKey, withSizes } from "./store";
 import type { Entry, Layout, SortKey, Tab, ViewMode } from "./types";
 import { depthOf, visibleEntries } from "./view";
 import { sidebarOrderOf } from "./settings";
@@ -938,8 +938,7 @@ export async function reconnect(tabId: string) {
   const s = S();
   const tab = s.findTab(tabId);
   if (!tab) return;
-  const root = mountRoot(tab.path);
-  const url = root ? s.settings.remotes[root] ?? (root.startsWith("\\\\") ? root : undefined) : undefined;
+  const url = remoteUrl(tab.path, s.settings.remotes);
   if (!url) {
     // Not a known network share (e.g. a USB drive): just try again.
     await s.refresh(tabId);
