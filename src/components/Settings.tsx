@@ -715,7 +715,7 @@ function LauncherSettingsView() {
     <>
       <h2>ランチャー</h2>
       <p className="set-note">
-        クイック検索のショートカット（{formatBinding(s.quickHotkey)}）で開くランチャーです。アプリ・ファイル・ブックマーク・計算・Web 検索・クリップボード履歴などを一か所から使えます。Tab で選んだ項目の操作の一覧、{isMac ? "⌘" : "Ctrl+"}F でファイル検索に切り替えます。
+        クイック検索のショートカット（{s.quickHotkey ? formatBinding(s.quickHotkey) : "未設定"}）で開くランチャーです。アプリ・ファイル・ブックマーク・計算・Web 検索・クリップボード履歴などを一か所から使えます。Tab で選んだ項目の操作の一覧、{isMac ? "⌘" : "Ctrl+"}F でファイル検索に切り替えます。
       </p>
       <Row label="ランチャーを使う" desc="オフにするとクイック検索はファイル検索だけになります">
         <Toggle value={L.enabled} onChange={(v) => setL({ enabled: v })} />
