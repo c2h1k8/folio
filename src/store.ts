@@ -77,6 +77,8 @@ interface NavOpts {
   initial?: boolean;
   /** Stay in this tab even when the folder is open in another one, so Back comes here again. */
   here?: boolean;
+  /** Already tried to reconnect the share this folder is on: don't try again. */
+  reconnected?: boolean;
 }
 
 interface State {
@@ -518,6 +520,41 @@ export function mountRoot(path: string): string | null {
   return unc ? unc[0] : null;
 }
 
+/**
+ * The server address to reconnect the share `path` is on: the one learnt when it was opened,
+ * or on Windows the UNC share itself. Undefined for local folders and unknown mounts.
+ */
+export function remoteUrl(path: string, remotes: Record<string, string>): string | undefined {
+  const root = mountRoot(path);
+  if (!root) return undefined;
+  return remotes[root] ?? (root.startsWith("\\\\") ? root : undefined);
+}
+
+/**
+ * A folder on a network share couldn't be opened: if the share itself is gone, connect it again
+ * (the OS asks for a login when needed). Returns the folder to retry, or null when not worth it.
+ */
+async function reconnectFor(path: string): Promise<string | null> {
+  const root = mountRoot(path);
+  const url = remoteUrl(path, useStore.getState().settings.remotes);
+  if (!root || !url) return null;
+  // The share is still mounted (the folder is missing, or access is denied): reconnecting won't
+  // help. (Only checked for /Volumes/…, which answers at once; on Windows reading an unreachable
+  // \\server\share waits for a timeout, while connecting one already connected returns at once.)
+  if (root.startsWith("/") && (await api.listDir(root).then(() => true, () => false))) return null;
+  const { toast, dismissToast, reloadPlaces } = useStore.getState();
+  const busy = toast({ kind: "info", text: `${url} に再接続中…`, sticky: true });
+  try {
+    const mounted = await api.connectServer(url);
+    // macOS may mount it under another name this time (e.g. /Volumes/share-1).
+    const now = mounted ? mountRoot(mounted) : null;
+    return now && now !== root ? now + path.slice(root.length) : path;
+  } finally {
+    dismissToast(busy);
+    void reloadPlaces();
+  }
+}
+
 const asked = new Set<string>();
 /** Remember which server a mounted share comes from, so it can be reconnected later. */
 async function learnRemote(path: string) {
@@ -633,6 +670,21 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
       patchTab(tabId, { loading: false, offline: true, error: errText(e) });
       void api.unwatchDir(tabId);
     } else {
+      // A favorite / tag / path on a share that is disconnected: connect it again and retry once.
+      if (!opts.reconnected) {
+        let retry: string | null = null;
+        try {
+          retry = await reconnectFor(path);
+        } catch (re) {
+          patchTab(tabId, { loading: false });
+          toast({ kind: "error", text: errText(re) });
+          return;
+        }
+        if (retry) {
+          inflight.delete(tabId);
+          return void (await loadInto(tabId, retry, { ...opts, reconnected: true }));
+        }
+      }
       // Going to a new folder failed: stay where we are.
       patchTab(tabId, { loading: false });
       toast({ kind: "error", text: errText(e) });
