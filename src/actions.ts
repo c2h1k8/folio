@@ -361,10 +361,8 @@ export function copy(mode: "copy" | "cut" = "copy") {
   S().set({ clipboard: { mode, paths } });
   // Also on the OS clipboard, so Finder / Explorer, mail or chat can paste the files.
   const real = paths.filter((p) => !p.startsWith("folio://") && !/\.zip[\\/]/i.test(p) && !isSftp(p));
-  if (S().settings.osClipboard && real.length) {
-    lastOsFiles = real;
-    void api.clipWriteFiles(real).catch(() => {});
-  }
+  lastOsFiles = S().settings.osClipboard ? real : [];
+  if (lastOsFiles.length) void api.clipWriteFiles(real).catch(() => {});
   S().toast({ kind: "info", text: `${paths.length} 項目を${mode === "copy" ? "コピー" : "切り取り"}` });
 }
 
@@ -448,6 +446,13 @@ export async function paste() {
     s.set({ clipboard: null });
     await transfer(os, tab.path, false);
     return;
+  }
+  // Something else was copied since (text or an image from another app, a clipboard manager…):
+  // Folio's own copy is no longer what's on the clipboard, so don't paste the old files.
+  if (s.clipboard && s.settings.osClipboard && lastOsFiles.length && os.join("\n") !== lastOsFiles.join("\n")) {
+    lastOsFiles = [];
+    s.set({ clipboard: null });
+    return void s.toast({ kind: "info", text: "クリップボードにファイルがありません" });
   }
   if (!s.clipboard) return;
   const { mode, paths } = s.clipboard;
