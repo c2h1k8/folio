@@ -216,6 +216,7 @@ const KEY_LABEL: Record<string, string> = {
 export function formatBinding(binding: string): string {
   return binding
     .split(" ")
+    .filter(Boolean) // "" (no shortcut set) has no chord to show
     .map((chord) => {
       const parts = chord.split("+").filter(Boolean);
       // "+" alone (mark by pattern) or as the key after modifiers ("mod++").
