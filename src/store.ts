@@ -118,7 +118,11 @@ interface State {
   hashes: string[] | null;
   /** Large preview of the item under the cursor (follows the cursor while open). */
   previewModal: boolean;
-  drag: { x: number; y: number; label: string; copy: boolean; ok: boolean } | null;
+  drag: { x: number; y: number; label: string; copy: boolean; ok: boolean; inBar?: boolean } | null;
+  /** A tab being dragged over the tab bars: where it would land (the bars show it there already). */
+  tabDrag: { from: { pane: number; index: number }; tab: Tab; to: { pane: number; index: number; group: string | null } | null } | null;
+  /** The tab group whose name-and-colour bubble is open. */
+  groupEditor: { pane: number; group: string } | null;
 
   init(): Promise<void>;
   /** Replace all panes and tabs with a saved arrangement (workspaces). */
@@ -138,7 +142,8 @@ interface State {
   closeTab(paneIdx: number, tabIdx: number): void;
   closeOtherTabs(paneIdx: number, tabIdx: number): void;
   activateTab(paneIdx: number, tabIdx: number): void;
-  moveTab(fromPane: number, fromIdx: number, toPane: number, toIdx: number): void;
+  /** `group`: the group the tab ends up in (null = none); left out, it is worked out from the neighbours. */
+  moveTab(fromPane: number, fromIdx: number, toPane: number, toIdx: number, group?: string | null): void;
   togglePin(paneIdx: number, tabIdx: number): void;
   reopenTab(): void;
   updateSettings(patch: Partial<Settings> | ((s: Settings) => Partial<Settings>)): void;
@@ -204,6 +209,8 @@ export const useStore = create<State>((set, get) => ({
   hashes: null,
   previewModal: false,
   drag: null,
+  tabDrag: null,
+  groupEditor: null,
 
   set: (p) => set(p),
 
@@ -322,7 +329,8 @@ export const useStore = create<State>((set, get) => ({
         if (i !== pi) return p;
         const at = p.active + 1;
         const tabs = [...p.tabs];
-        tabs.splice(at, 0, t);
+        // It opens right after the tab in front: in a group, it joins it, so the group's tabs stay together.
+        tabs.splice(at, 0, p.tabs[p.active]?.group ? { ...t, group: p.tabs[p.active].group } : t);
         return { ...p, tabs, active: at };
       }),
     });
@@ -366,7 +374,7 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ activePane: paneIdx, panes: s.panes.map((p, i) => (i === paneIdx ? { ...p, active: tabIdx } : p)) }));
   },
 
-  moveTab(fromPane, fromIdx, toPane, toIdx) {
+  moveTab(fromPane, fromIdx, toPane, toIdx, wanted) {
     const s = get();
     const tab = s.panes[fromPane].tabs[fromIdx];
     if (!tab) return;
@@ -381,7 +389,10 @@ export const useStore = create<State>((set, get) => ({
     // joins it; one dropped away from its own group leaves it.
     const left = panes[toPane].tabs[idx - 1]?.group;
     const right = panes[toPane].tabs[idx]?.group;
-    const group = left && left === right ? left : fromPane === toPane && tab.group && (left === tab.group || right === tab.group) ? tab.group : undefined;
+    const group =
+      wanted !== undefined
+        ? wanted ?? undefined
+        : left && left === right ? left : fromPane === toPane && tab.group && (left === tab.group || right === tab.group) ? tab.group : undefined;
     panes[toPane].tabs.splice(idx, 0, group === tab.group ? tab : { ...tab, group });
     panes[fromPane] = pruneGroups(panes[fromPane]);
     panes[toPane] = pruneGroups(panes[toPane]);

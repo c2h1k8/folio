@@ -5,6 +5,7 @@
  *   data-drop="folder" data-path=…      files go into this folder
  *   data-drop="tab" data-pane data-index data-path   a tab (files go into its folder; tabs reorder)
  *   data-drop="tabbar" data-pane         end of a tab bar
+ *   data-drop="tabgroup" data-pane data-group   a tab group's label (tabs join the group)
  *   data-drop="fav" data-index           a favorite (favorites reorder; folders are added here)
  *   data-drop="favs"                     the favorites list
  *   data-drop="favgroup" data-group      a folder in the favorites
@@ -58,7 +59,7 @@ function accepts(p: DragPayload | "external", t: Target | null): boolean {
     return t.drop === "fav" || t.drop === "favs" || t.drop === "favgroup";
   }
   if (p.kind === "tab") {
-    if (t.drop === "tab" || t.drop === "tabbar") return true;
+    if (t.drop === "tab" || t.drop === "tabbar" || t.drop === "tabgroup") return true;
     // A tab's folder can be added to the favorites or tagged, if it is a real folder.
     return !!tabFolder(p) && (t.drop === "fav" || t.drop === "favs" || t.drop === "favgroup" || t.drop === "tag");
   }
@@ -72,6 +73,56 @@ function hover(el: HTMLElement | null) {
   el?.classList.add("drop-hover");
 }
 
+type TabSlot = { pane: number; index: number; group: string | null };
+
+/**
+ * Where a dragged tab lands in the tab bar under the mouse. While dragging, the bars already show
+ * the tab there and the others slide aside, so this measures the bar's layout (offsetLeft, which
+ * ignores those slide animations) rather than what is under the pointer:
+ *  - the left / right half of a tab puts it before / after that tab, in that tab's group, so it can
+ *    join a group at either end;
+ *  - a group's label: its left half puts the tab just before the group, outside it; its right half
+ *    puts it into the group, at the front (at the end when the group is folded);
+ *  - the empty start of the bar: first, outside every group;
+ *  - over the dragged tab itself, or a gap between tabs: stays where it is;
+ *  - the empty end of the bar: last, outside every group.
+ * `null`: not over a tab bar (or the tab can't go there).
+ */
+function tabBarSlot(p: { pane: number; index: number }, x: number, y: number, current: TabSlot | null): TabSlot | null {
+  const bar = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>(".tabbar");
+  if (!bar) return null;
+  const s = S();
+  const pi = Number(bar.dataset.pane);
+  const pane = s.panes[pi];
+  if (!pane) return null;
+  if (pi !== p.pane && s.panes[p.pane].tabs.length === 1) return null; // a pane keeps one tab
+  const bx = bar.getBoundingClientRect().left - bar.scrollLeft;
+  let firstLeft = Infinity;
+  let lastRight = -Infinity;
+  for (const el of bar.querySelectorAll<HTMLElement>("[data-drop='tab'], [data-drop='tabgroup']")) {
+    const left = bx + el.offsetLeft;
+    const right = left + el.offsetWidth;
+    firstLeft = Math.min(firstLeft, left);
+    lastRight = Math.max(lastRight, right);
+    if (x < left || x >= right) continue;
+    if (el.dataset.drop === "tabgroup") {
+      const g = pane.groups.find((x) => x.id === el.dataset.group);
+      if (!g) return current;
+      let first = -1;
+      let last = -1;
+      pane.tabs.forEach((t, i) => t.group === g.id && (first < 0 && (first = i), (last = i)));
+      // Left half: before the group, outside it (the only way there when the group starts the bar).
+      if (x < left + el.offsetWidth / 2) return { pane: pi, index: first, group: null };
+      return { pane: pi, index: g.collapsed ? last + 1 : first, group: g.id };
+    }
+    if (el.dataset.dragging !== undefined) return current;
+    const i = Number(el.dataset.index);
+    return { pane: pi, index: x < left + el.offsetWidth / 2 ? i : i + 1, group: pane.tabs[i]?.group ?? null };
+  }
+  if (x >= lastRight) return { pane: pi, index: pane.tabs.length, group: null };
+  if (x < firstLeft) return { pane: pi, index: 0, group: null };
+  return current?.pane === pi ? current : null;
+}
 /* Spring-loaded folders: hold dragged files over a folder (or a tab) and it opens, so they can be
    dropped deeper without letting go. */
 let springEl: HTMLElement | null = null;
@@ -118,6 +169,7 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
   if (e.button !== 0) return;
   const start = { x: e.clientX, y: e.clientY };
   let p: DragPayload | null = null;
+  let slot: TabSlot | null = null;
 
   const move = (ev: MouseEvent) => {
     if (!p) {
@@ -134,6 +186,20 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
       if (real.length) void api.dragOut(real, move);
       return;
     }
+    // A tab moved over the tab bars: the bars show it where it would land.
+    if (p.kind === "tab" && !wantsCopy(ev)) {
+      slot = tabBarSlot(p, ev.clientX, ev.clientY, slot);
+      if (slot) {
+        hover(null);
+        const prev = S().tabDrag?.to;
+        if (prev?.pane !== slot.pane || prev.index !== slot.index || prev.group !== slot.group) {
+          S().set({ tabDrag: { from: { pane: p.pane, index: p.index }, tab: S().panes[p.pane].tabs[p.index], to: slot } });
+        }
+        S().set({ drag: { x: ev.clientX, y: ev.clientY, label: labelOf(p), copy: false, ok: true, inBar: true } });
+        return;
+      }
+    } else slot = null;
+    if (S().tabDrag) S().set({ tabDrag: null });
     const t = targetAt(ev.clientX, ev.clientY);
     const ok = accepts(p, t);
     hover(ok ? t!.el : null);
@@ -144,8 +210,11 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
     if (p) {
       suppressClick = true;
       setTimeout(() => (suppressClick = false), 0);
-      const t = targetAt(ev.clientX, ev.clientY);
-      if (accepts(p, t)) drop(p, t!, wantsCopy(ev));
+      if (p.kind === "tab" && slot && !wantsCopy(ev)) S().moveTab(p.pane, p.index, slot.pane, slot.index, slot.group);
+      else {
+        const t = targetAt(ev.clientX, ev.clientY);
+        if (accepts(p, t)) drop(p, t!, wantsCopy(ev));
+      }
     }
     cleanup();
   };
@@ -155,7 +224,7 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
     document.body.classList.remove("dragging");
     hover(null);
     spring(null);
-    S().set({ drag: null });
+    S().set({ drag: null, tabDrag: null });
   };
   window.addEventListener("mousemove", move);
   window.addEventListener("mouseup", up, true);

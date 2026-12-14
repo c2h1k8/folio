@@ -364,7 +364,8 @@ function SideTitle({ id, label, children }: { id: string; label: string; childre
 /** Follows the mouse while dragging. */
 export function DragGhost() {
   const drag = useStore((s) => s.drag);
-  if (!drag) return null;
+  // Over a tab bar, the dragged tab itself shows where it goes.
+  if (!drag || drag.inBar) return null;
   return (
     <div className={`drag-ghost${drag.ok ? "" : " no"}`} style={{ left: drag.x + 14, top: drag.y + 10 }}>
       {drag.ok && drag.copy && <span className="drag-plus">+</span>}

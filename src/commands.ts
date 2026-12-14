@@ -129,7 +129,7 @@ export const COMMANDS: Command[] = [
   { id: "prevtab", category: "タブ", title: "前のタブ", keys: [`${CTRL}+shift+tab`, "g shift+t", "mod+shift+["], run: () => A.nextTab(-1) },
   { id: "opentab", category: "タブ", title: "フォルダを新しいタブで開く", keys: ["t"], run: A.openInNewTab },
   { id: "pin", category: "タブ", title: "タブをピン留め / 解除", keys: ["g p"], run: A.togglePin },
-  { id: "tab-group-new", category: "タブ", title: "タブを新しいグループに入れる…", keys: ["g n"], run: () => G.newGroupFromActive() },
+  { id: "tab-group-new", category: "タブ", title: "タブを新しいグループに入れる", keys: ["g n"], run: () => G.newGroupFromActive() },
   { id: "tab-group-fold", category: "タブ", title: "タブのグループをたたむ / 開く", keys: [], run: () => G.toggleActiveGroup() },
   { id: "tab-group-leave", category: "タブ", title: "タブをグループから外す", keys: [], run: () => G.ungroupActive() },
   { id: "closeothers", category: "タブ", title: "ほかのタブを閉じる", keys: [], run: () => S().closeOtherTabs(S().activePane, S().panes[S().activePane].active) },

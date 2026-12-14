@@ -7,9 +7,11 @@ import type { Pane, Tab, TabGroup } from "./types";
 
 const S = () => useStore.getState();
 
-/** Group colours (index stored in TabGroup.color). */
-export const GROUP_COLORS = ["#8ea2ff", "#5fd4a8", "#f5b454", "#ff7a90", "#b48cff", "#4cc9f0", "#9a9aa0"];
-export const GROUP_COLOR_NAMES = ["青", "緑", "黄", "赤", "紫", "水色", "グレイ"];
+/** Group colours (index stored in TabGroup.color: only ever append, so saved groups keep theirs). */
+export const GROUP_COLORS = ["#8ea2ff", "#5fd4a8", "#f2cf4a", "#ff6464", "#b48cff", "#4cc9f0", "#9a9aa0", "#ff8cc8", "#ff9a48"];
+export const GROUP_COLOR_NAMES = ["青", "緑", "黄", "赤", "紫", "水色", "グレイ", "ピンク", "オレンジ"];
+/** The order colours are offered in (round the colour wheel, grey last), and new groups take the first unused. */
+export const GROUP_COLOR_ORDER = [0, 5, 1, 2, 8, 3, 7, 4, 6];
 
 function updatePane(paneIdx: number, f: (p: Pane) => Pane) {
   S().set({ panes: S().panes.map((p, i) => (i === paneIdx ? pruneGroups(f(p)) : p)) });
@@ -40,30 +42,46 @@ function leaveGroup(p: Pane, tabIdx: number): Pane {
   return { ...p, tabs, active: Math.max(0, tabs.findIndex((t) => t.id === activeId)) };
 }
 
-/** Asks for a name and puts the tab in a new group. */
+/** How a group is named in menus: its name, or its tab count when it has none. */
+export function groupLabel(p: Pane, g: TabGroup): string {
+  return g.name || `${p.tabs.filter((t) => t.group === g.id).length} 個のタブ`;
+}
+
+/** Opens the group's bubble (name and colour) under its label. */
+export function editGroup(paneIdx: number, groupId: string) {
+  S().set({ menu: null, groupEditor: { pane: paneIdx, group: groupId } });
+}
+
+/** Puts the tab in a new, unnamed group right away and opens its bubble to name it. */
 export function newGroup(paneIdx: number, tabIdx: number) {
   const pane = S().panes[paneIdx];
   if (!pane?.tabs[tabIdx]) return;
   const used = new Set(pane.groups.map((g) => g.color));
-  const color = Math.max(0, GROUP_COLORS.findIndex((_, i) => !used.has(i)));
-  S().set({
-    dialog: {
-      title: "新しいタブのグループ",
-      input: { value: "", placeholder: "グループ名（例: 案件A）", hint: "グループの名前をクリックすると、たたんだり開いたりできます" },
-      confirmLabel: "作成",
-      onConfirm: (name) => {
-        const g: TabGroup = { id: crypto.randomUUID(), name: name.trim() || `グループ ${pane.groups.length + 1}`, color, collapsed: false };
-        const id = pane.tabs[tabIdx].id;
-        updatePane(paneIdx, (p) => {
-          const i = p.tabs.findIndex((t) => t.id === id);
-          if (i < 0) return p;
-          // Out of its old group first (that one stays together), then into the new one.
-          const left = leaveGroup(p, i);
-          return placeInGroup({ ...left, groups: [...left.groups, g] }, left.tabs.findIndex((t) => t.id === id), g.id);
-        });
-      },
-    },
+  const color = GROUP_COLOR_ORDER.find((i) => !used.has(i)) ?? GROUP_COLOR_ORDER[0];
+  const g: TabGroup = { id: crypto.randomUUID(), name: "", color, collapsed: false };
+  const id = pane.tabs[tabIdx].id;
+  updatePane(paneIdx, (p) => {
+    const i = p.tabs.findIndex((t) => t.id === id);
+    if (i < 0) return p;
+    // Out of its old group first (that one stays together), then into the new one.
+    const left = leaveGroup(p, i);
+    return placeInGroup({ ...left, groups: [...left.groups, g] }, left.tabs.findIndex((t) => t.id === id), g.id);
   });
+  editGroup(paneIdx, g.id);
+}
+
+/** A new tab at the end of the group (it opens the folder of the tab in front, like the + button). */
+export function newTabInGroup(paneIdx: number, groupId: string) {
+  const s = S();
+  const pane = s.panes[paneIdx];
+  let last = -1;
+  pane?.tabs.forEach((t, i) => t.group === groupId && (last = i));
+  if (last < 0) return;
+  const path = s.tab(paneIdx).path;
+  if (pane.groups.find((g) => g.id === groupId)?.collapsed) patchGroup(paneIdx, groupId, { collapsed: false });
+  s.activateTab(paneIdx, last);
+  // A new tab opens next to the tab in front and joins its group.
+  S().newTab(paneIdx, path, undefined, true);
 }
 
 export function addToGroup(paneIdx: number, tabIdx: number, groupId: string) {
@@ -86,19 +104,6 @@ export function patchGroup(paneIdx: number, groupId: string, patch: Partial<TabG
 export function toggleGroup(paneIdx: number, groupId: string) {
   const g = S().panes[paneIdx]?.groups.find((x) => x.id === groupId);
   if (g) patchGroup(paneIdx, groupId, { collapsed: !g.collapsed });
-}
-
-export function renameGroup(paneIdx: number, groupId: string) {
-  const g = S().panes[paneIdx]?.groups.find((x) => x.id === groupId);
-  if (!g) return;
-  S().set({
-    dialog: {
-      title: "グループの名前",
-      input: { value: g.name },
-      confirmLabel: "変更",
-      onConfirm: (name) => name.trim() && patchGroup(paneIdx, groupId, { name: name.trim() }),
-    },
-  });
 }
 
 /** Dissolves the group: its tabs stay, ungrouped. */

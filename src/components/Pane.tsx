@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
 import { beginDrag, dragJustEnded } from "../dnd";
@@ -42,11 +42,58 @@ function PinIcon() {
   );
 }
 
+/** A tab in the bar: `i` is its index in the pane (-1: dragged in from another pane). */
+type BarTab = { t: Tab; i: number; dragging?: boolean };
+
+/** The bar's tabs, with a dragged tab shown where it would land (and in the group it would join). */
+function barTabs(pane: PaneT, index: number, drag: ReturnType<typeof useStore.getState>["tabDrag"]): BarTab[] {
+  let list: BarTab[] = pane.tabs.map((t, i) => ({ t, i }));
+  const to = drag?.to;
+  if (!drag || !to) return list;
+  if (drag.from.pane === index) list = list.filter((x) => x.i !== drag.from.index);
+  if (to.pane === index) {
+    const at = list.findIndex((x) => x.i >= to.index);
+    const moved: BarTab = { t: { ...drag.tab, group: to.group ?? undefined }, i: drag.from.pane === index ? drag.from.index : -1, dragging: true };
+    list.splice(at < 0 ? list.length : at, 0, moved);
+  }
+  return list;
+}
+
+/**
+ * Tabs and group labels slide to their new places (FLIP): after each render, anything whose
+ * layout position changed starts at the old position and glides to the new one.
+ */
+function useSlide(bar: React.RefObject<HTMLDivElement | null>) {
+  const prev = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const next = new Map<string, number>();
+    for (const item of el.querySelectorAll<HTMLElement>("[data-slide]")) {
+      const key = item.dataset.slide!;
+      const x = item.offsetLeft;
+      next.set(key, x);
+      const was = prev.current.get(key);
+      if (reduce || was === undefined || was === x) continue;
+      item.style.transition = "none";
+      item.style.transform = `translateX(${was - x}px)`;
+      void item.offsetWidth; // start from there
+      item.style.transition = "transform .16s cubic-bezier(.2, 0, 0, 1)";
+      item.style.transform = "";
+      item.addEventListener("transitionend", () => (item.style.transition = ""), { once: true });
+    }
+    prev.current = next;
+  });
+}
+
 function TabBar({ pane, index }: { pane: PaneT; index: number }) {
   const s = useStore.getState;
+  const tabDrag = useStore((st) => (st.tabDrag && (st.tabDrag.from.pane === index || st.tabDrag.to?.pane === index) ? st.tabDrag : null));
+  const barRef = useRef<HTMLDivElement>(null);
+  useSlide(barRef);
   const menu = (e: React.MouseEvent, i: number) => {
     e.preventDefault();
-    e.stopPropagation();
     const t = pane.tabs[i];
     s().activateTab(index, i);
     s().set({
@@ -58,10 +105,10 @@ function TabBar({ pane, index }: { pane: PaneT; index: number }) {
           { label: "タブを複製", run: () => s().newTab(index, t.path, undefined, true) },
           { label: "お気に入りに追加", run: () => A.addFavorite(t.path) },
           null,
-          { label: "新しいグループに入れる…", keys: "g n", run: () => G.newGroup(index, i) },
+          { label: "新しいグループに入れる", keys: "g n", run: () => G.newGroup(index, i) },
           ...pane.groups
             .filter((g) => g.id !== t.group)
-            .map((g): MenuItemDef => ({ label: `グループ「${g.name}」に入れる`, color: G.GROUP_COLORS[g.color], run: () => G.addToGroup(index, i, g.id) })),
+            .map((g): MenuItemDef => ({ label: `グループ「${G.groupLabel(pane, g)}」に入れる`, color: G.GROUP_COLORS[g.color], run: () => G.addToGroup(index, i, g.id) })),
           ...(t.group ? [{ label: "グループから外す", run: () => G.ungroup(index, i) }] : []),
           null,
           { label: "タブを閉じる", keys: "mod+w", disabled: t.pinned, run: () => s().closeTab(index, i) },
@@ -71,82 +118,178 @@ function TabBar({ pane, index }: { pane: PaneT; index: number }) {
       },
     });
   };
+  const list = barTabs(pane, index, tabDrag);
+  // A folded group shows only its label, plus the tab in front (or the one being dragged in).
+  const shown = (x: BarTab) => {
+    const g = x.t.group ? pane.groups.find((y) => y.id === x.t.group) : undefined;
+    return !g?.collapsed || x.i === pane.active || !!x.dragging;
+  };
+  const visible = list.filter(shown);
   return (
-    <div className="tabbar" data-drop="tabbar" data-pane={index}>
-      {pane.tabs.map((t, i) => (
-        <Fragment key={t.id}>
-        {t.group && t.group !== pane.tabs[i - 1]?.group && <GroupChip pane={pane} index={index} groupId={t.group} />}
-        {G.shownInBar(pane, i) && <div
-          className={`tab${i === pane.active ? " on" : ""}${t.pinned ? " pinned" : ""}${t.offline ? " offline" : ""}${t.group ? " grouped" : ""}`}
-          style={groupStyle(pane, t.group)}
-          title={t.path}
-          data-drop="tab"
-          data-pane={index}
-          data-index={i}
-          data-path={t.path}
-          onMouseDown={(e) => {
-            if (e.button === 1) { e.preventDefault(); s().closeTab(index, i); return; }
-            beginDrag(e, () => ({ kind: "tab", pane: index, index: i, label: tabTitle(t) }));
-          }}
-          onClick={() => !dragJustEnded() && s().activateTab(index, i)}
-          onDoubleClick={() => s().newTab(index, t.path, undefined, true)}
-          onContextMenu={(e) => menu(e, i)}
-        >
-          {t.loading ? <span className="spin" /> : t.pinned ? <span className="tab-pin"><PinIcon /></span> : null}
-          <span className="tab-title">{tabTitle(t)}</span>
-          {!t.pinned && (
-            <button className="tab-x" onClick={(e) => { e.stopPropagation(); s().closeTab(index, i); }} aria-label="タブを閉じる">×</button>
-          )}
-        </div>}
-        </Fragment>
-      ))}
-      <button className="tab-add" onClick={() => s().newTab(index)} aria-label="新しいタブ">+</button>
+    <div ref={barRef} className={`tabbar${tabDrag ? " tab-dragging" : ""}`} data-drop="tabbar" data-pane={index}>
+      {list.map((x, k) => {
+        const { t, i } = x;
+        const chip = t.group && t.group !== list[k - 1]?.t.group;
+        if (!shown(x)) return chip ? <GroupChip key={t.id} pane={pane} index={index} groupId={t.group!} /> : null;
+        const v = visible.indexOf(x);
+        const last = !!t.group && visible[v + 1]?.t.group !== t.group;
+        return (
+          <Fragment key={t.id}>
+            {chip && <GroupChip pane={pane} index={index} groupId={t.group!} />}
+            <div
+              className={`tab${i === pane.active && !x.dragging ? " on" : ""}${x.dragging ? " dragged" : ""}${t.pinned ? " pinned" : ""}${t.offline ? " offline" : ""}${t.group ? ` grouped${last ? " group-last" : ""}` : ""}`}
+              style={groupStyle(pane, t.group)}
+              title={t.path}
+              data-drop="tab"
+              data-slide={t.id}
+              data-pane={index}
+              data-index={i}
+              data-dragging={x.dragging ? "" : undefined}
+              data-path={t.path}
+              onMouseDown={(e) => {
+                if (e.button === 1) { e.preventDefault(); s().closeTab(index, i); return; }
+                beginDrag(e, () => ({ kind: "tab", pane: index, index: i, label: tabTitle(t) }));
+              }}
+              onClick={() => !dragJustEnded() && s().activateTab(index, i)}
+              onDoubleClick={() => s().newTab(index, t.path, undefined, true)}
+              onContextMenu={(e) => menu(e, i)}
+            >
+              {t.loading ? <span className="spin" /> : t.pinned ? <span className="tab-pin"><PinIcon /></span> : null}
+              <span className="tab-title">{tabTitle(t)}</span>
+              {!t.pinned && (
+                <button className="tab-x" onClick={(e) => { e.stopPropagation(); s().closeTab(index, i); }} aria-label="タブを閉じる">×</button>
+              )}
+            </div>
+          </Fragment>
+        );
+      })}
+      <button className="tab-add" data-slide="+" onClick={() => s().newTab(index)} aria-label="新しいタブ">+</button>
     </div>
   );
 }
 
-/** The group's colour for its tabs (a line under each). */
+/** The group's colour for its tabs (one line from its label to its last tab). */
 function groupStyle(pane: PaneT, id: string | undefined): React.CSSProperties | undefined {
   const g = id ? pane.groups.find((x) => x.id === id) : undefined;
   return g ? ({ "--group": G.GROUP_COLORS[g.color] } as React.CSSProperties) : undefined;
 }
 
-/** The label in front of a tab group: click folds it, right-click for its menu. */
+/** The label in front of a tab group: click folds it, right-click opens its name-and-colour bubble. */
 function GroupChip({ pane, index, groupId }: { pane: PaneT; index: number; groupId: string }) {
   const g = pane.groups.find((x) => x.id === groupId);
+  const editing = useStore((s) => s.groupEditor?.pane === index && s.groupEditor.group === groupId);
+  const ref = useRef<HTMLButtonElement>(null);
   if (!g) return null;
   const count = pane.tabs.filter((t) => t.group === g.id).length;
-  const menu = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    useStore.getState().set({
-      menu: {
-        x: e.clientX,
-        y: e.clientY,
-        items: [
-          { label: g.collapsed ? "開く" : "たたむ", run: () => G.toggleGroup(index, g.id) },
-          { label: "名前を変更…", run: () => G.renameGroup(index, g.id) },
-          null,
-          ...G.GROUP_COLORS.map((c, ci): MenuItemDef => ({ label: `${ci === g.color ? "✓ " : ""}${G.GROUP_COLOR_NAMES[ci]}`, color: c, run: () => G.patchGroup(index, g.id, { color: ci }) })),
-          null,
-          { label: "グループを解除（タブは残す）", run: () => G.dissolveGroup(index, g.id) },
-          { label: "グループのタブをすべて閉じる", danger: true, run: () => G.closeGroup(index, g.id) },
-        ],
-      },
-    });
-  };
   return (
-    <button
-      className={`tab-group${g.collapsed ? " collapsed" : ""}`}
-      style={{ "--group": G.GROUP_COLORS[g.color] } as React.CSSProperties}
-      title={`${g.name}（${count} タブ）— クリックで${g.collapsed ? "開く" : "たたむ"}`}
+    <>
+      <button
+        ref={ref}
+        className={`tab-group${g.collapsed ? " collapsed" : ""}${g.name ? "" : " unnamed"}${editing ? " editing" : ""}`}
+        style={{ "--group": G.GROUP_COLORS[g.color] } as React.CSSProperties}
+        data-drop="tabgroup"
+        data-slide={`g:${g.id}`}
+        data-pane={index}
+        data-group={g.id}
+        title={`${G.groupLabel(pane, g)} — クリックで${g.collapsed ? "開く" : "たたむ"}、右クリックで名前と色`}
+        onMouseDown={(e) => e.stopPropagation()}
+        // With the bubble open, a click on the label just closes it.
+        onClick={() => (editing ? useStore.getState().set({ groupEditor: null }) : G.toggleGroup(index, g.id))}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          G.editGroup(index, g.id);
+        }}
+      >
+        {g.name}
+        {g.collapsed && <span className="tab-group-n">{count}</span>}
+      </button>
+      {editing && <GroupEditor pane={pane} index={index} groupId={g.id} anchor={ref} />}
+    </>
+  );
+}
+
+/**
+ * The group's bubble: opens under the label when a group is made (and on right-click), to name it
+ * and pick its colour, with the group's actions below.
+ */
+function GroupEditor({ pane, index, groupId, anchor }: { pane: PaneT; index: number; groupId: string; anchor: React.RefObject<HTMLButtonElement | null> }) {
+  const g = pane.groups.find((x) => x.id === groupId);
+  const ref = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const close = () => useStore.getState().set({ groupEditor: null });
+
+  useLayoutEffect(() => {
+    // A group made from a tab far along a scrolled tab bar: bring its label into view first.
+    anchor.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const a = anchor.current?.getBoundingClientRect();
+    const el = ref.current;
+    if (!a || !el) return;
+    setPos({ x: Math.max(8, Math.min(a.left, window.innerWidth - el.offsetWidth - 8)), y: a.bottom + 6 });
+    input.current?.focus();
+    input.current?.select();
+  }, [anchor]);
+
+  useEffect(() => {
+    const away = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node) && !anchor.current?.contains(e.target as Node)) close();
+    };
+    window.addEventListener("mousedown", away, true);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("mousedown", away, true);
+      window.removeEventListener("blur", close);
+    };
+  }, [anchor]);
+
+  if (!g) return null;
+  const run = (f: () => void) => () => { close(); f(); };
+  return (
+    <div
+      ref={ref}
+      className="group-editor"
+      style={{ left: pos?.x ?? 0, top: pos?.y ?? 0, visibility: pos ? undefined : "hidden" }}
       onMouseDown={(e) => e.stopPropagation()}
-      onClick={() => G.toggleGroup(index, g.id)}
-      onContextMenu={menu}
+      onKeyDown={(e) => {
+        if (composing(e.nativeEvent)) return;
+        if (e.key === "Escape" || (e.key === "Enter" && e.target === input.current)) {
+          e.preventDefault();
+          close();
+        }
+      }}
     >
-      {g.name}
-      {g.collapsed && <span className="tab-group-n">{count}</span>}
-    </button>
+      <input
+        ref={input}
+        className="text-input sans"
+        placeholder="グループに名前を付ける"
+        value={g.name}
+        spellCheck={false}
+        onChange={(e) => G.patchGroup(index, g.id, { name: e.target.value })}
+      />
+      <div className="group-colors" role="radiogroup" aria-label="グループの色">
+        {G.GROUP_COLOR_ORDER.map((ci) => {
+          const c = G.GROUP_COLORS[ci];
+          return (
+          <button
+            key={c}
+            role="radio"
+            aria-checked={ci === g.color}
+            aria-label={G.GROUP_COLOR_NAMES[ci]}
+            title={G.GROUP_COLOR_NAMES[ci]}
+            className={ci === g.color ? "on" : ""}
+            style={{ "--group": c } as React.CSSProperties}
+            onClick={() => G.patchGroup(index, g.id, { color: ci })}
+          />
+          );
+        })}
+      </div>
+      <hr />
+      <button className="group-action" onClick={run(() => G.newTabInGroup(index, g.id))}>グループに新しいタブを追加</button>
+      <button className="group-action" onClick={run(() => G.toggleGroup(index, g.id))}>{g.collapsed ? "グループを開く" : "グループをたたむ"}</button>
+      <button className="group-action" onClick={run(() => G.dissolveGroup(index, g.id))}>グループを解除（タブは残す）</button>
+      <button className="group-action danger" onClick={run(() => G.closeGroup(index, g.id))}>グループを閉じる</button>
+    </div>
   );
 }
 
