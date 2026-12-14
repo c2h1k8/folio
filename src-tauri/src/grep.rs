@@ -89,7 +89,7 @@ fn build_globs(include: &str) -> Result<Option<GlobSet>, String> {
 }
 
 /// Decodes text in whatever encoding it is in. None for binary files.
-fn decode(bytes: &[u8]) -> Option<(String, &'static str)> {
+pub(crate) fn decode(bytes: &[u8]) -> Option<(String, &'static str)> {
     if let Some((enc, bom)) = encoding_rs::Encoding::for_bom(bytes) {
         let (text, _) = enc.decode_without_bom_handling(&bytes[bom..]);
         return Some((text.into_owned(), enc.name()));

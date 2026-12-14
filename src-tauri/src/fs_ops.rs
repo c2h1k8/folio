@@ -870,11 +870,12 @@ pub const PREVIEW_LIMIT: usize = 128 * 1024;
 
 /// The preview of a file from its first bytes (at most PREVIEW_LIMIT) and its full size.
 pub fn file_preview(buf: &[u8], len: u64) -> Preview {
-    // Text if valid UTF-8 (allowing a char cut at the limit) and free of NUL bytes.
+    // UTF-8 (allowing a char cut at the limit); otherwise whatever encoding it is in
+    // (UTF-16 with a BOM, Shift_JIS, EUC-JP…, as in grep). Binary files have NUL bytes.
     let text = match std::str::from_utf8(buf) {
         Ok(t) => Some(t.to_string()),
         Err(e) if buf.len() == PREVIEW_LIMIT && e.valid_up_to() + 4 > buf.len() => Some(String::from_utf8_lossy(&buf[..e.valid_up_to()]).into_owned()),
-        Err(_) => None,
+        Err(_) => crate::grep::decode(buf).map(|(t, _)| t),
     }
     .filter(|t| !t.contains('\0'));
     match text {
@@ -952,4 +953,29 @@ pub fn dirs_of(paths: Vec<String>) -> Vec<String> {
             if path.is_dir() { p } else { path.parent().map(s).unwrap_or(p) }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn previews_text_in_other_encodings() {
+        let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode("こんにちは、世界。日本語のメモです。");
+        let p = file_preview(&sjis, sjis.len() as u64);
+        assert_eq!(p.kind, "text");
+        assert_eq!(p.text.as_deref(), Some("こんにちは、世界。日本語のメモです。"));
+
+        let mut utf16 = vec![0xFF, 0xFE];
+        utf16.extend("メモ\r\nabc".encode_utf16().flat_map(u16::to_le_bytes));
+        let p = file_preview(&utf16, utf16.len() as u64);
+        assert_eq!(p.kind, "text");
+        assert_eq!(p.text.as_deref(), Some("メモ\r\nabc"));
+    }
+
+    #[test]
+    fn binary_stays_binary() {
+        let p = file_preview(&[0x89, b'P', b'N', b'G', 0, 0, 0, 0x0d, 0xff, 0xfe], 10);
+        assert_eq!(p.kind, "binary");
+    }
 }

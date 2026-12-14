@@ -530,7 +530,7 @@ export function RenameInput({ tabId, entry }: { tabId: string; entry: Entry }) {
   const finish = (commit: boolean, step?: 1 | -1) => {
     if (done.current) return;
     done.current = true;
-    const name = ref.current!.value.trim();
+    const name = ref.current?.value.trim() ?? entry.name;
     if (step) void A.renameAndStep(tabId, entry.path, name, step);
     else if (commit) void A.commitRename(tabId, entry.path, name);
     else useStore.getState().patchTab(tabId, { renaming: null });
@@ -567,7 +567,15 @@ export function RenameInput({ tabId, entry }: { tabId: string; entry: Entry }) {
           }
         }
       }}
-      onBlur={() => finish(true)}
+      // Folio itself losing focus (a clipboard manager's panel, ⌘Tab…) keeps the edit open, so text
+      // pasted from there lands in the name; focus moving elsewhere in Folio finishes the rename.
+      onBlur={() =>
+        setTimeout(() => {
+          const el = ref.current;
+          if (el && document.activeElement === el && !document.hasFocus()) return;
+          finish(true);
+        })
+      }
     />
   );
 }
