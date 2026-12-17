@@ -27,6 +27,10 @@ pub struct Entry {
     /// Duplicate view: which group of identical files this one belongs to (1, 2, …).
     #[serde(skip_serializing_if = "Option::is_none")]
     group: Option<u32>,
+    /// Search results: 1 for items found only through their folders, so name order lists the
+    /// items whose own name matched first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rank: Option<u8>,
     /// Trash view: where the item came from, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     original: Option<String>,
@@ -72,6 +76,7 @@ pub fn remote_entry(name: String, path: String, is_dir: bool, is_symlink: bool, 
         dir: None,
         tags: Vec::new(),
         group: None,
+        rank: None,
         original: None,
     }
 }
@@ -162,6 +167,7 @@ fn read_listing(path: &Path) -> Result<Listing, String> {
             ext,
             dir: None,
             group: None,
+            rank: None,
             original: None,
         });
     }
@@ -190,6 +196,7 @@ fn zip_listing(path: &Path, zip: &Path, inner: &str) -> Result<Listing, String> 
             dir: None,
             tags: Vec::new(),
             group: None,
+            rank: None,
             original: None,
         })
         .collect();
@@ -538,6 +545,7 @@ fn share_listing(path: &str, shares: Vec<String>) -> Listing {
                 dir: None,
                 tags: Vec::new(),
                 group: None,
+                rank: None,
                 original: None,
             })
             .collect(),
@@ -566,6 +574,7 @@ fn entries_for(paths: impl IntoIterator<Item = String>) -> Vec<Entry> {
                 modified: millis(meta.modified()),
                 created: millis(meta.created()),
                 group: None,
+                rank: None,
                 original: None,
             })
         })
@@ -594,10 +603,19 @@ fn virtual_listing(path: &str, search: &crate::search::SearchIndex, migemo: &cra
                     regex: get("regex") == "1",
                     case_sensitive: get("case") == "1",
                     migemo: get("migemo") == "1",
+                    literal: get("literal") == "1",
+                    name_only: get("nameonly") == "1",
                 },
             )?;
             let title = params.get("title").cloned().unwrap_or_else(|| format!("検索: {}", get("q")));
-            (title, entries_for(hits.into_iter().map(|h| h.path)))
+            let by_folder: std::collections::HashSet<String> = hits.iter().filter(|h| h.by_folder).map(|h| h.path.clone()).collect();
+            let mut entries = entries_for(hits.into_iter().map(|h| h.path));
+            for e in &mut entries {
+                if by_folder.contains(&e.path) {
+                    e.rank = Some(1);
+                }
+            }
+            (title, entries)
         }
         "tag" => (format!("タグ: {}", get("name")), entries_for(crate::tags::find(&get("name")))),
         "dupes" => {
@@ -648,6 +666,7 @@ fn virtual_listing(path: &str, search: &crate::search::SearchIndex, migemo: &cra
                         dir: None,
                         tags: Vec::new(),
                         group: None,
+                        rank: None,
                         original: None,
                     })
                 });

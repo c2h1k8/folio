@@ -75,6 +75,9 @@ export function QuickApp() {
         openInPane: (q) => {
           const p = new URLSearchParams({ q: q.query, kind: q.kind });
           if (q.regex) p.set("regex", "1");
+          if (q.caseSensitive) p.set("case", "1");
+          if (q.literal) p.set("literal", "1");
+          if (q.nameOnly) p.set("nameonly", "1");
           if (settings.migemo) p.set("migemo", "1");
           void api.openInMain([`folio://search?${p}`]);
         },

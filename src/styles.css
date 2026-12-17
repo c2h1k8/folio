@@ -433,6 +433,15 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 }
 .drag-ghost.no { opacity: .7; border-color: var(--line-2); }
 .drag-plus { color: var(--ok); font-weight: 800; }
+.drag-op { flex: none; padding: 0 5px; border-radius: 4px; font-size: 10.5px; font-weight: 700; line-height: 16px; }
+.drag-op.move { color: var(--accent); background: var(--accent-soft); }
+.drag-op.copy { color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); }
+[data-drop="server"].drop-hover { background: none !important; box-shadow: none !important; }
+[data-drop="server"].drop-hover[data-drop-side="before"] { box-shadow: inset 0 2px 0 var(--accent) !important; }
+[data-drop="server"].drop-hover[data-drop-side="after"] { box-shadow: inset 0 -2px 0 var(--accent) !important; }
+.server-row { cursor: grab; user-select: none; }
+.server-row .drag-grip { color: var(--dim); font-size: 13px; line-height: 1; }
+.server-row .drag-grip { opacity: .5; } .server-row:hover .drag-grip { opacity: 1; }
 .drop-hover.row, .drop-hover.side-item { background: var(--accent-soft) !important; box-shadow: inset 0 0 0 1px var(--accent) !important; }
 .flist-scroll.drop-hover { background: var(--accent-soft); }
 .tab.drop-hover { box-shadow: inset 2px 0 0 var(--accent); background: var(--accent-soft); }
@@ -455,8 +464,16 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .search-name mark { background: none; color: var(--accent); font-weight: 700; }
 .search-path { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .search-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-family: var(--mono); font-size: 10.5px; color: var(--dim); flex: none; }
-.search-help { padding: 24px 16px; color: var(--text-2); line-height: 2.2; text-align: center; }
-.search-help kbd { margin: 0 4px 0 10px; }
+.search-help { padding: 18px 16px; color: var(--text-2); }
+.help-grid { display: grid; grid-template-columns: max-content 1fr; align-items: baseline; gap: 7px 18px; max-width: 520px; margin: 0 auto 14px; font-size: 12px; }
+.help-grid dt { text-align: right; white-space: nowrap; }
+.help-grid dd { margin: 0; }
+.help-grid .help-title { grid-column: 1 / -1; text-align: left; margin-top: 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); font-size: 11px; font-weight: 600; color: var(--dim); }
+.help-grid .help-title:first-child { margin-top: 0; }
+.help-grid code { font-family: var(--mono); font-size: 11.5px; color: var(--accent); }
+.search-help .set-desc { text-align: center; }
+.search-keys { flex: none; display: flex; gap: 16px; padding: 7px 14px; border-top: 1px solid var(--line); font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; }
+.search-keys kbd { margin-right: 5px; }
 .search-more { position: sticky; bottom: 0; padding: 6px; text-align: center; font-size: 11px; color: var(--dim); background: var(--glass); }
 .set-row.column { flex-direction: column; align-items: stretch; gap: 8px; }
 
@@ -545,8 +562,6 @@ kbd.big { font-size: 13px; padding: 3px 9px; }
 .mode { background: var(--accent); }
 [data-theme="light"] .pane:not(.active) .row.cursor { background: rgba(0,0,0,.05); }
 [data-theme="light"] .row.cursor.focused { background: color-mix(in srgb, var(--accent) 16%, transparent); }
-.search-syntax { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; margin: 12px 0 8px; font-size: 12px; color: var(--text-2); }
-.search-syntax code { font-family: var(--mono); font-size: 11.5px; color: var(--accent); margin-right: 6px; }
 
 /* jobs (copy / move progress) */
 .jobs { position: fixed; right: 16px; bottom: 40px; z-index: 65; display: flex; flex-direction: column; gap: 8px; width: 340px; }
@@ -702,7 +717,7 @@ select.text-input { appearance: auto; }
 .empty-hint { margin-top: 12px !important; font-size: 11.5px; color: var(--dim); }
 
 /* light theme: the accent is pale on white, so text drawn in it is darkened */
-[data-theme="light"] :is(.preview-md a, .search-name mark, .flist-head .arrow, .opt.on, .key-changed, .token, .search-syntax code, .filter-slash, .launcher-enter, .git-ab, .key-recording) { color: color-mix(in srgb, var(--accent) 58%, #000); }
+[data-theme="light"] :is(.preview-md a, .search-name mark, .flist-head .arrow, .opt.on, .key-changed, .token, .help-grid code, .filter-slash, .launcher-enter, .git-ab, .key-recording) { color: color-mix(in srgb, var(--accent) 58%, #000); }
 [data-theme="light"] .k-folder { color: color-mix(in srgb, var(--accent) 75%, #000); }
 .palette-foot { padding: 7px 14px; font-size: 11px; color: var(--dim); border-top: 1px solid var(--line); }
 .palette-foot kbd { margin-right: 4px; }

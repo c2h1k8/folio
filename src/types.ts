@@ -14,6 +14,8 @@ export interface Entry {
   tags?: TagDef[];
   /** Duplicate view: the group of identical files (1, 2, …). */
   group?: number;
+  /** Search results: 1 when found only through the folders it is in (listed after the names that match). */
+  rank?: number;
   /** Trash view: where the item came from, when known. */
   original?: string;
 }
@@ -35,7 +37,7 @@ export interface Rule {
   target: string;
   /** Tag: the tag's name. */
   tag: string;
-  /** Run every hour without asking (not for "trash"). */
+  /** Run on its own every `rulesInterval` minutes without asking (a "trash" rule asks once when this is turned on). */
   auto: boolean;
 }
 
@@ -60,7 +62,12 @@ export interface SavedSearch {
   name: string;
   query: string;
   kind: "all" | "dir" | "file";
+  /** The query is one regex (typed with "re:", or saved with the old regex switch on). */
   regex: boolean;
+  /** Terms written like a regex are taken as written. */
+  literal?: boolean;
+  /** Every word in the file name (the パス switch off): folder names don't count. */
+  nameOnly?: boolean;
 }
 
 export interface Workspace {
@@ -259,6 +266,8 @@ export interface Settings {
   servers: Server[];
   /** Organizing rules (settings → 整理ルール). */
   rules: Rule[];
+  /** Minutes between runs of the rules marked "auto". */
+  rulesInterval: number;
   /** "system": the icons the OS shows (the app that opens the file); "simple": Folio's own. */
   iconStyle: "system" | "simple";
   gesturesEnabled: boolean;

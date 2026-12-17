@@ -114,11 +114,13 @@ interface State {
   photoOrganize: string[] | null;
   /** Rules dry run waiting for confirmation. */
   rulesPlan: RulePlanItem[] | null;
+  /** The rule whose "auto" is turned on once `rulesPlan` (what it would trash now) is confirmed. */
+  rulesAutoFor: string | null;
   /** Checksum dialog: the files. */
   hashes: string[] | null;
   /** Large preview of the item under the cursor (follows the cursor while open). */
   previewModal: boolean;
-  drag: { x: number; y: number; label: string; copy: boolean; ok: boolean; inBar?: boolean } | null;
+  drag: { x: number; y: number; label: string; copy: boolean; ok: boolean; inBar?: boolean; op?: "move" | "copy" } | null;
   /** A tab being dragged over the tab bars: where it would land (the bars show it there already). */
   tabDrag: { from: { pane: number; index: number }; tab: Tab; to: { pane: number; index: number; group: string | null } | null } | null;
   /** The tab group whose name-and-colour bubble is open. */
@@ -206,6 +208,7 @@ export const useStore = create<State>((set, get) => ({
   imageBatch: null,
   photoOrganize: null,
   rulesPlan: null,
+  rulesAutoFor: null,
   hashes: null,
   previewModal: false,
   drag: null,

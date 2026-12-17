@@ -25,7 +25,7 @@ export function SearchView() {
                 message: `「${q.query}」をサイドバーに保存します`,
                 input: { value: q.query, placeholder: "名前" },
                 confirmLabel: "保存",
-                onConfirm: (name) => name.trim() && O.saveSearch({ name: name.trim(), query: q.query, kind: q.kind as "all", regex: q.regex }),
+                onConfirm: (name) => name.trim() && O.saveSearch({ name: name.trim(), query: q.query, kind: q.kind as "all", regex: q.regex, literal: q.literal, nameOnly: q.nameOnly }),
               },
             }),
           open: (path) => {

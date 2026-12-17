@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, errText } from "../api";
 import { composing } from "../platform";
-import { runPlan } from "../rules";
+import { AUTO_TRASH_LIMIT, intervalLabel, runPlan, setAuto } from "../rules";
 import { useStore } from "../store";
 import { recordUndo } from "../undo";
 
@@ -154,20 +154,23 @@ const VERB = { move: "移動", trash: "ゴミ箱へ", tag: "タグ" } as const;
 /** What the rules are about to do, for a yes / no. */
 export function RulesConfirm() {
   const plan = useStore((s) => s.rulesPlan);
+  const autoFor = useStore((s) => (s.rulesAutoFor ? s.settings.rules.find((r) => r.id === s.rulesAutoFor) : undefined));
+  const interval = useStore((s) => s.settings.rulesInterval);
   const [busy, setBusy] = useState(false);
   useEffect(() => setBusy(false), [plan]);
   if (!plan) return null;
-  const close = () => !busy && useStore.getState().set({ rulesPlan: null });
+  const close = () => !busy && useStore.getState().set({ rulesPlan: null, rulesAutoFor: null });
   const run = async () => {
     setBusy(true);
     const s = useStore.getState();
     try {
       const n = await runPlan(plan);
-      s.toast({ kind: "success", text: `${n} 個のファイルを整理しました。「元に戻す」で戻せます` });
+      if (autoFor) setAuto(autoFor.id, true);
+      s.toast({ kind: "success", text: `${n} 個のファイルを整理しました${autoFor ? `。「${autoFor.name}」は以後 ${intervalLabel(interval)}ごとに自動で実行します` : ""}。「元に戻す」で戻せます` });
     } catch (e) {
       s.toast({ kind: "error", text: errText(e) });
     }
-    useStore.getState().set({ rulesPlan: null });
+    useStore.getState().set({ rulesPlan: null, rulesAutoFor: null });
   };
   const trash = plan.filter((p) => p.action === "trash").length;
   return (
@@ -183,7 +186,7 @@ export function RulesConfirm() {
         tabIndex={-1}
         ref={(el) => el?.focus()}
       >
-        <h3>整理ルールを実行（{plan.length} 個）</h3>
+        <h3>{autoFor ? `「${autoFor.name}」を自動にする前に確認（${plan.length} 個）` : `整理ルールを実行（${plan.length} 個）`}</h3>
         <div className="batch-preview">
           {plan.map((p) => (
             <div key={p.path} className={`batch-row rule-row ${p.action}`}>
@@ -195,11 +198,12 @@ export function RulesConfirm() {
           ))}
         </div>
         <p className="dialog-hint">
+          {autoFor ? `今当てはまるファイルを実行し、以後は ${intervalLabel(interval)}ごとに確認なしで実行します（一度に ${AUTO_TRASH_LIMIT} 個を超えるときだけ確認します）。` : ""}
           {trash ? `${trash} 個をゴミ箱に入れます。` : ""}移動先に同じ名前があるときは番号を付けます。「元に戻す」でまとめて戻せます。
         </p>
         <div className="dialog-buttons">
           <button className="btn" disabled={busy} onClick={close}>キャンセル</button>
-          <button className="btn primary" disabled={busy} onClick={() => void run()}>{busy ? "実行中…" : "実行"}</button>
+          <button className="btn primary" disabled={busy} onClick={() => void run()}>{busy ? "実行中…" : autoFor ? "実行して自動にする" : "実行"}</button>
         </div>
       </div>
     </div>

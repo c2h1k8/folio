@@ -33,6 +33,8 @@ function sortEntries(entries: Entry[], tab: Tab, opts: ViewOpts): Entry[] {
     .filter((e) => showHidden || !e.hidden)
     .sort((a, b) => {
       if (foldersFirst && a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      // Search results in name order: the items whose own name matched come first, either way round.
+      if (tab.sort.key === "name" && (a.rank ?? 0) !== (b.rank ?? 0)) return (a.rank ?? 0) - (b.rank ?? 0);
       let c = 0;
       switch (tab.sort.key) {
         case "size": c = a.size - b.size; break;

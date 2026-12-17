@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
-import { dragJustEnded } from "../dnd";
+import { beginDrag, dragJustEnded } from "../dnd";
 import { COMMANDS, bindingsOf, formatBinding } from "../commands";
 import { formatDate, formatSize, visibleEntries } from "../view";
 import { composing, isMac } from "../platform";
@@ -274,18 +274,23 @@ export function Sidebar() {
         <SideTitle id="network" label="ネットワーク">
           <button className={`side-title-btn${scanning ? " spinning" : ""}`} title="LAN 内の NAS / サーバを探す" onClick={() => void rescan()}>↻</button>
         </SideTitle>
-        {settings.servers.map((s) => (
+        {settings.servers.map((s, i) => (
           <SideItem
             key={s.url}
             label={s.name}
             title={s.url}
             dot="server"
+            drop={{ drop: "server", index: i }}
+            onMouseDown={(e) => beginDrag(e, () => ({ kind: "server", index: i, label: s.name }))}
             onClick={() => void A.connectTo(s.url)}
             onMenu={(e) =>
               menu(e, [
                 { label: "接続して開く", run: () => void A.connectTo(s.url) },
                 { label: "名前を変更…", run: () => A.renameServer(s.url) },
-                { label: "アドレスを編集して接続…", run: () => A.connectDialog(s.url) },
+                { label: "アドレスを編集して接続…", run: () => A.connectDialog(s.url, s.url) },
+                null,
+                { label: "上へ移動", disabled: i === 0, run: () => A.moveServer(i, i - 1) },
+                { label: "下へ移動", disabled: i === settings.servers.length - 1, run: () => A.moveServer(i, i + 2) },
                 null,
                 { label: "ネットワークから削除", danger: true, run: () => A.removeServer(s.url) },
               ])
@@ -368,7 +373,7 @@ export function DragGhost() {
   if (!drag || drag.inBar) return null;
   return (
     <div className={`drag-ghost${drag.ok ? "" : " no"}`} style={{ left: drag.x + 14, top: drag.y + 10 }}>
-      {drag.ok && drag.copy && <span className="drag-plus">+</span>}
+      {drag.op ? <span className={`drag-op ${drag.op}`}>{drag.op === "copy" ? "コピー" : "移動"}</span> : drag.ok && drag.copy && <span className="drag-plus">+</span>}
       {drag.label}
     </div>
   );
