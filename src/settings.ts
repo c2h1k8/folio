@@ -90,6 +90,7 @@ export const DEFAULT_SETTINGS: Settings = {
   favoriteGroups: [],
   servers: [],
   rules: [],
+  rulesInterval: 60,
   remotes: {},
   iconStyle: "system",
   gesturesEnabled: true,

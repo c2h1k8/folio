@@ -1,6 +1,8 @@
 //! Dragging files out of Folio into other apps (Finder / Explorer, mail, chat, editors…).
 //! Folio's own drag & drop uses mouse events; when a file drag reaches the window's edge the
 //! UI calls `drag_out`, which hands it to the OS as a real file drag.
+//! Copy or move is left to where the files land, exactly as for a drag from Finder / Explorer:
+//! moved on the same drive, copied to another, Option / Ctrl to copy, ⌘ / Shift to move.
 //! macOS part adapted from the `drag` crate by CrabNebula (MIT / Apache-2.0).
 
 use std::path::PathBuf;
@@ -43,7 +45,7 @@ mod imp {
     }
 
     /// Must run on the main thread.
-    pub fn start(ns_window: *mut std::ffi::c_void, files: Vec<PathBuf>, is_move: bool) -> Result<(), String> {
+    pub fn start(ns_window: *mut std::ffi::c_void, files: Vec<PathBuf>) -> Result<(), String> {
         let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
         let window = unsafe { &*(ns_window as *const NSWindow) };
         let view = window.contentView().ok_or("no view")?;
@@ -75,7 +77,7 @@ mod imp {
             1.0,
         )
         .ok_or("no event")?;
-        let mode = if is_move { NSDragOperation::Move | NSDragOperation::Copy } else { NSDragOperation::Copy };
+        let mode = NSDragOperation::Copy | NSDragOperation::Move | NSDragOperation::Generic;
         let source = Source::new(mode, mtm);
         let _ = view.beginDraggingSessionWithItems_event_source(&items, &ev, &ProtocolObject::<dyn NSDraggingSource>::from_retained(source));
         Ok(())
@@ -88,7 +90,7 @@ mod imp {
     use windows::core::{implement, BOOL, HRESULT, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK};
     use windows::Win32::System::Com::{CoTaskMemFree, IDataObject};
-    use windows::Win32::System::Ole::{DoDragDrop, IDropSource, IDropSource_Impl, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE};
+    use windows::Win32::System::Ole::{DoDragDrop, IDropSource, IDropSource_Impl, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE};
     use windows::Win32::System::SystemServices::{MK_LBUTTON, MODIFIERKEYS_FLAGS};
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{BHID_DataObject, SHCreateShellItemArrayFromIDLists, SHParseDisplayName};
@@ -112,7 +114,7 @@ mod imp {
     }
 
     /// Must run on the window's (OLE-initialised) thread.
-    pub fn start(files: Vec<PathBuf>, is_move: bool) -> Result<(), String> {
+    pub fn start(files: Vec<PathBuf>) -> Result<(), String> {
         unsafe {
             let mut pidls: Vec<*mut ITEMIDLIST> = Vec::new();
             for f in &files {
@@ -127,7 +129,10 @@ mod imp {
                 let arr = SHCreateShellItemArrayFromIDLists(&list)?;
                 let data: IDataObject = arr.BindToHandler(None, &BHID_DataObject)?;
                 let source: IDropSource = Source.into();
-                let allowed = if is_move { DROPEFFECT_COPY | DROPEFFECT_MOVE } else { DROPEFFECT_COPY };
+                // Every effect is allowed, as in Explorer's own drags (some apps, Google Chat among
+                // them, refuse a drag that offers only "copy"); the target picks one from the drive
+                // and the keys held, as it would for a drag from Explorer.
+                let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
                 let mut effect = DROPEFFECT(0);
                 let _ = DoDragDrop(&data, &source, allowed, &mut effect);
                 Ok(())
@@ -141,7 +146,7 @@ mod imp {
 }
 
 #[tauri::command]
-pub fn drag_out(window: tauri::WebviewWindow, paths: Vec<String>, is_move: bool) -> Result<(), String> {
+pub fn drag_out(window: tauri::WebviewWindow, paths: Vec<String>) -> Result<(), String> {
     let files: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).filter(|p| p.is_absolute() && p.exists()).collect();
     if files.is_empty() {
         return Ok(());
@@ -150,20 +155,20 @@ pub fn drag_out(window: tauri::WebviewWindow, paths: Vec<String>, is_move: bool)
     {
         let w = window.ns_window().map_err(|e| e.to_string())? as usize;
         window.run_on_main_thread(move || {
-            let _ = imp::start(w as *mut _, files, is_move);
+            let _ = imp::start(w as *mut _, files);
         })
         .map_err(|e| e.to_string())
     }
     #[cfg(windows)]
     {
         window.run_on_main_thread(move || {
-            let _ = imp::start(files, is_move);
+            let _ = imp::start(files);
         })
         .map_err(|e| e.to_string())
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        let _ = (window, files, is_move);
+        let _ = (window, files);
         Err("この OS では使えません".into())
     }
 }

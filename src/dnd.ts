@@ -9,6 +9,7 @@
  *   data-drop="fav" data-index           a favorite (favorites reorder; folders are added here)
  *   data-drop="favs"                     the favorites list
  *   data-drop="favgroup" data-group      a folder in the favorites
+ *   data-drop="server" data-index        a saved server under ネットワーク (servers reorder)
  * Files dragged in from Finder / Explorer arrive through Tauri's drag-drop event and use the
  * same targets.
  */
@@ -22,7 +23,8 @@ import { useStore } from "./store";
 export type DragPayload =
   | { kind: "files"; paths: string[] }
   | { kind: "tab"; pane: number; index: number; label: string }
-  | { kind: "fav"; index: number; label: string };
+  | { kind: "fav"; index: number; label: string }
+  | { kind: "server"; index: number; label: string };
 
 interface Target {
   el: HTMLElement;
@@ -63,12 +65,15 @@ function accepts(p: DragPayload | "external", t: Target | null): boolean {
     // A tab's folder can be added to the favorites or tagged, if it is a real folder.
     return !!tabFolder(p) && (t.drop === "fav" || t.drop === "favs" || t.drop === "favgroup" || t.drop === "tag");
   }
+  if (p.kind === "server") return t.drop === "server";
+  if (t.drop === "server") return false;
   return t.drop === "fav" || t.drop === "favs" || t.drop === "favgroup";
 }
 
 function hover(el: HTMLElement | null) {
   if (hovered === el) return;
   hovered?.classList.remove("drop-hover");
+  delete hovered?.dataset.dropSide;
   hovered = el;
   el?.classList.add("drop-hover");
 }
@@ -162,7 +167,37 @@ function springOpen(t: Target) {
   void s.navigate(pi, t.path!);
 }
 
-const wantsCopy = (e: { altKey: boolean; ctrlKey: boolean }) => e.altKey || (!isMac && e.ctrlKey);
+type Keys = { altKey: boolean; ctrlKey: boolean; shiftKey: boolean; metaKey: boolean };
+const wantsCopy = (e: Keys) => e.altKey || (!isMac && e.ctrlKey);
+/** Shift (and ⌘, as in Finder): always move. */
+const wantsMove = (e: Keys) => e.shiftKey || (isMac && e.metaKey);
+
+/**
+ * The drive a path is on, to tell a move from a copy: "C:", "\\nas\share", "/Volumes/USB",
+ * "/" for the Mac's own disk, the server for SFTP, the archive for a path inside a zip.
+ */
+export function volumeOf(path: string): string {
+  const sftp = path.match(/^sftp:\/\/[^/]+/i);
+  if (sftp) return sftp[0].toLowerCase();
+  const zip = path.match(/^(.*?\.zip)(?=[\\/])/i);
+  if (zip) return `zip:${zip[1].toLowerCase()}`;
+  const unc = path.match(/^\\\\[^\\]+\\[^\\]+/);
+  if (unc) return unc[0].toLowerCase();
+  const drive = path.match(/^[A-Za-z]:/);
+  if (drive) return drive[0].toUpperCase();
+  return path.match(/^\/Volumes\/[^/]+/)?.[0] ?? "/";
+}
+
+/**
+ * Files dropped into a folder, as Finder and Explorer do it: moved on the same drive, copied to
+ * another; Option / Ctrl always copies, Shift (⌘) always moves.
+ */
+export function dropOp(paths: string[], dest: string, e: Keys): "move" | "copy" {
+  if (wantsCopy(e)) return "copy";
+  if (wantsMove(e)) return "move";
+  const v = volumeOf(dest);
+  return paths.every((p) => volumeOf(p) === v) ? "move" : "copy";
+}
 
 /** Call from onMouseDown; the drag starts once the mouse has moved a few pixels. */
 export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null) {
@@ -181,9 +216,9 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
     // Files dragged to the window's edge: continue as an OS drag into other apps.
     if (p.kind === "files" && S().settings.dragOut && atEdge(ev)) {
       const real = p.paths.filter((x) => !x.startsWith("folio://") && !/\.zip[\\/]/i.test(x));
-      const move = !wantsCopy(ev) && ev.shiftKey;
       cleanup();
-      if (real.length) void api.dragOut(real, move);
+      // Where they land decides copy or move, as for a drag from Finder / Explorer.
+      if (real.length) void api.dragOut(real);
       return;
     }
     // A tab moved over the tab bars: the bars show it where it would land.
@@ -203,8 +238,22 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
     const t = targetAt(ev.clientX, ev.clientY);
     const ok = accepts(p, t);
     hover(ok ? t!.el : null);
+    // A server lands where the line shows: above the one under the mouse when moving up, below it when moving down.
+    if (ok && p.kind === "server") {
+      if (t!.index === p.index) hover(null);
+      else t!.el.dataset.dropSide = t!.index! > p.index ? "after" : "before";
+    }
     spring(ok && p.kind === "files" ? t : null);
-    S().set({ drag: { x: ev.clientX, y: ev.clientY, label: labelOf(p), copy: wantsCopy(ev), ok } });
+    // Over a folder: say whether the files will be moved or copied there.
+    const op = ok && p.kind === "files" && t?.path && (t.drop === "folder" || t.drop === "tab") ? dropOp(p.paths, t.path, ev) : undefined;
+    S().set({ drag: { x: ev.clientX, y: ev.clientY, label: labelOf(p), copy: wantsCopy(ev), ok, op } });
+    last = ev;
+  };
+  // Pressing or letting go of Option / Ctrl / Shift changes the outcome without moving the mouse.
+  let last: MouseEvent | null = null;
+  const keys = (k: KeyboardEvent) => {
+    if (!p || !last || !["Alt", "Control", "Shift", "Meta"].includes(k.key)) return;
+    move(new MouseEvent("mousemove", { clientX: last.clientX, clientY: last.clientY, altKey: k.altKey, ctrlKey: k.ctrlKey, shiftKey: k.shiftKey, metaKey: k.metaKey }));
   };
   const up = (ev: MouseEvent) => {
     if (p) {
@@ -213,7 +262,7 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
       if (p.kind === "tab" && slot && !wantsCopy(ev)) S().moveTab(p.pane, p.index, slot.pane, slot.index, slot.group);
       else {
         const t = targetAt(ev.clientX, ev.clientY);
-        if (accepts(p, t)) drop(p, t!, wantsCopy(ev));
+        if (accepts(p, t)) drop(p, t!, ev);
       }
     }
     cleanup();
@@ -221,6 +270,8 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
   const cleanup = () => {
     window.removeEventListener("mousemove", move);
     window.removeEventListener("mouseup", up, true);
+    window.removeEventListener("keydown", keys, true);
+    window.removeEventListener("keyup", keys, true);
     document.body.classList.remove("dragging");
     hover(null);
     spring(null);
@@ -228,6 +279,8 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
   };
   window.addEventListener("mousemove", move);
   window.addEventListener("mouseup", up, true);
+  window.addEventListener("keydown", keys, true);
+  window.addEventListener("keyup", keys, true);
 }
 
 const atEdge = (ev: MouseEvent) => ev.clientX <= 2 || ev.clientY <= 2 || ev.clientX >= window.innerWidth - 3 || ev.clientY >= window.innerHeight - 3;
@@ -240,8 +293,9 @@ function labelOf(p: DragPayload) {
   return p.label;
 }
 
-function drop(p: DragPayload, t: Target, copy: boolean) {
+function drop(p: DragPayload, t: Target, ev: MouseEvent) {
   const s = S();
+  const copy = wantsCopy(ev);
   if (p.kind === "files") {
     if (t.drop === "favgroup") return void addFolders(p.paths, undefined, t.group);
     if (t.drop === "fav" || t.drop === "favs") return void addFolders(p.paths, t.index, t.drop === "fav" ? s.settings.favorites[t.index!]?.group : undefined);
@@ -251,8 +305,7 @@ function drop(p: DragPayload, t: Target, copy: boolean) {
       if (tag) void O.toggleTag(tag, p.paths, true);
       return;
     }
-    // A plain drop moves (like Finder within a disk); Option / Ctrl copies.
-    void A.dropInto(p.paths, t.path!, !copy);
+    void A.dropInto(p.paths, t.path!, dropOp(p.paths, t.path!, ev) === "move");
   } else if (p.kind === "tab") {
     const folder = tabFolder(p);
     if (folder && t.drop === "favgroup") return A.addFavorite(folder, t.group);
@@ -270,6 +323,9 @@ function drop(p: DragPayload, t: Target, copy: boolean) {
     }
     if (t.drop === "tab") s.moveTab(p.pane, p.index, t.pane!, t.index!);
     else s.moveTab(p.pane, p.index, t.pane!, s.panes[t.pane!].tabs.length);
+  } else if (p.kind === "server") {
+    // Dropped on a server: take its place (above it when moving up, below it when moving down).
+    if (t.index !== p.index) A.moveServer(p.index, t.index! > p.index ? t.index! + 1 : t.index!);
   } else {
     const fav = s.settings.favorites[p.index];
     if (!fav) return;

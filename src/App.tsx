@@ -33,6 +33,7 @@ export default function App() {
   const showSidebar = useStore((s) => s.settings.showSidebar);
   const showPreview = useStore((s) => s.settings.showPreview);
   const migemo = useStore((s) => s.settings.migemo);
+  const rulesInterval = useStore((s) => s.settings.rulesInterval);
   const terminalOn = useStore((s) => s.settings.terminal);
   const clipOn = useStore((s) => s.settings.launcher.enabled && s.settings.launcher.clipboard);
   const theme = useStore((s) => s.settings.theme);
@@ -42,7 +43,7 @@ export default function App() {
   }, [ready, theme, translucent]);
   useEffect(() => void api.clipSetEnabled(clipOn), [clipOn]);
   useEffect(() => setupMigemo(), [migemo]);
-  useEffect(() => startAutoRules(), []);
+  useEffect(() => startAutoRules(rulesInterval), [rulesInterval]);
 
   useEffect(() => {
     void useStore

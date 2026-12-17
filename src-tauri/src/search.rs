@@ -383,6 +383,9 @@ fn status_of(state: &SearchIndex) -> Status {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hit {
+    /// Found only through the folders it is in (sorted after the names that match).
+    #[serde(skip)]
+    pub by_folder: bool,
     pub path: String,
     pub name: String,
     pub parent: String,
@@ -402,6 +405,12 @@ pub struct SearchResult {
 }
 
 /// ASCII case-insensitive substring test without allocating (`needle` is already lowercase).
+/// A regex against a full path. On Windows "/" works as the separator too ("projA/.*\\.md$"),
+/// so one pattern fits both systems; "\\\\" still matches the real separator.
+fn path_matches(re: &regex::Regex, path: &str) -> bool {
+    re.is_match(path) || (path.contains('\\') && re.is_match(&path.replace('\\', "/")))
+}
+
 fn contains_ci(hay: &str, needle: &str) -> bool {
     let (h, n) = (hay.as_bytes(), needle.as_bytes());
     n.is_empty() || (h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n)))
@@ -454,13 +463,59 @@ fn parse_age(s: &str, now: u64) -> Option<u32> {
     Some(now.saturating_sub(secs) as u32)
 }
 
-fn take_filters(query: &str) -> Result<(String, Filters), String> {
+/// One space-separated piece of a query; `"two words"` is one piece, taken literally.
+#[derive(Debug, Clone, PartialEq)]
+struct Token {
+    text: String,
+    quoted: bool,
+}
+
+fn tokens(query: &str) -> Vec<Token> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let (mut quoted, mut in_quotes) = (false, false);
+    for c in query.chars() {
+        if c == '"' {
+            in_quotes = !in_quotes;
+            quoted = true;
+        } else if c.is_whitespace() && !in_quotes {
+            if !cur.is_empty() {
+                out.push(Token { text: std::mem::take(&mut cur), quoted });
+            }
+            quoted = false;
+        } else {
+            cur.push(c);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(Token { text: cur, quoted });
+    }
+    out
+}
+
+/// Written like a regex (the same test as `looksLikeRegex` in searchSyntax.ts): ^ at the start,
+/// $ at the end, .* / .+, \. or an escape such as \d not followed by a letter ("work\data" is a
+/// path), or |. Nothing that turns up in file names in practice; "(" "[" "+" alone don't count.
+fn looks_like_regex(t: &str) -> bool {
+    let b = t.as_bytes();
+    if t.starts_with('^') || t.contains('|') || t.contains(".*") || t.contains(".+") || t.contains("\\.") {
+        return true;
+    }
+    if t.len() > 1 && t.ends_with('$') && b[b.len() - 2] != b'\\' {
+        return true;
+    }
+    b.windows(2).enumerate().any(|(i, w)| {
+        w[0] == b'\\' && matches!(w[1], b'd' | b'w' | b's' | b'b' | b'D' | b'W' | b'S' | b'B') && !b.get(i + 2).is_some_and(|c| c.is_ascii_alphanumeric())
+    })
+}
+
+fn take_filters(query: &str) -> Result<(Vec<Token>, Filters), String> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let mut f = Filters::default();
     let mut rest = Vec::new();
-    for tok in query.split_whitespace() {
-        let lower = tok.to_lowercase();
-        let Some((key, val)) = lower.split_once(':').filter(|(k, v)| !v.is_empty() && matches!(*k, "ext" | "dm" | "size" | "type")) else {
+    for tok in tokens(query) {
+        let lower = tok.text.to_lowercase();
+        let Some((key, val)) = lower.split_once(':').filter(|(k, v)| !tok.quoted && !v.is_empty() && matches!(*k, "ext" | "dm" | "size" | "type")) else {
             rest.push(tok);
             continue;
         };
@@ -481,7 +536,7 @@ fn take_filters(query: &str) -> Result<(String, Filters), String> {
             _ => unreachable!(),
         }
     }
-    Ok((rest.join(" "), f))
+    Ok((rest, f))
 }
 
 impl Filters {
@@ -518,12 +573,73 @@ pub struct QueryOpts {
     pub regex: bool,
     pub case_sensitive: bool,
     pub migemo: bool,
+    /// Don't read terms that look like a regex as one: the person asked for the text as written.
+    pub literal: bool,
+    /// Words must be in the file name: a folder's name doesn't count (the パス switch off).
+    pub name_only: bool,
 }
 
-/// Space-separated terms must all match the name (or the full path when a term contains a
-/// path separator). `kind`: "all" | "dir" | "file". `scope`: only results under this folder.
+/// One space-separated term of a name search.
+enum Term {
+    /// Plain text: in the name, or in a folder above it.
+    Word(String),
+    /// With "*" or "?": a wildcard pattern for the whole name ("*.pdf", "IMG_????").
+    Glob(regex::Regex),
+    /// With a separator ("projA/"): anywhere in the full path, "/" standing for either separator.
+    Path(String),
+    /// Written like a regex ("^IMG_\\d+"): the name, or the full path when it has a "/".
+    Regex(regex::Regex, bool),
+}
+
+impl Term {
+    fn new(tok: &Token, case_sensitive: bool, literal: bool) -> Result<Term, String> {
+        let raw = nfc(&tok.text);
+        if !tok.quoted && !literal && looks_like_regex(&raw) {
+            let re = crate::grep::build_regex(&raw, true, case_sensitive, false).map_err(|e| format!("正規表現として読めません（{raw}）: {e}"))?;
+            return Ok(Term::Regex(re, raw.contains('/')));
+        }
+        let t = if case_sensitive { raw } else { raw.to_lowercase() };
+        let t = t.as_str();
+        if tok.quoted {
+            return Ok(Term::Word(t.to_string()));
+        }
+        Ok(Term::plain(t, case_sensitive))
+    }
+
+    fn plain(t: &str, case_sensitive: bool) -> Term {
+        if t.contains(['/', '\\']) {
+            return Term::Path(t.replace('\\', "/"));
+        }
+        if t.contains(['*', '?']) {
+            let mut p = String::from("^");
+            for c in t.chars() {
+                match c {
+                    '*' => p.push_str(".*"),
+                    '?' => p.push('.'),
+                    c => p.push_str(&regex::escape(&c.to_string())),
+                }
+            }
+            p.push('$');
+            if let Ok(re) = regex::RegexBuilder::new(&p).case_insensitive(!case_sensitive).build() {
+                return Term::Glob(re);
+            }
+        }
+        Term::Word(t.to_string())
+    }
+}
+
+/// A path with "/" as its separator, so one way of writing a path works on every system.
+fn slashed(path: &str) -> String {
+    if path.contains('\\') { path.replace('\\', "/") } else { path.to_string() }
+}
+
+/// Space-separated terms must all be found: a word in the name or in a folder above it (at least
+/// one term in the name), "*" / "?" as wildcards for the name, a term with a separator in the full
+/// path, a term written like a regex as a regex (unless `literal`); "re:" (`regex`) makes the whole
+/// query one regex. `kind`: "all" | "dir" | "file". `scope`: only results under this folder.
 /// With Migemo, a romaji term also matches Japanese ("kaigi" → 会議).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn search_query(
     state: State<'_, SearchIndex>,
     migemo: State<'_, crate::migemo::Migemo>,
@@ -534,6 +650,8 @@ pub async fn search_query(
     regex: Option<bool>,
     case_sensitive: Option<bool>,
     use_migemo: Option<bool>,
+    literal: Option<bool>,
+    name_only: Option<bool>,
 ) -> Result<SearchResult, String> {
     let started = Instant::now();
     let building = state.building.load(Ordering::SeqCst);
@@ -547,6 +665,8 @@ pub async fn search_query(
         regex: regex.unwrap_or(false),
         case_sensitive: case_sensitive.unwrap_or(false),
         migemo: use_migemo.unwrap_or(false),
+        literal: literal.unwrap_or(false),
+        name_only: name_only.unwrap_or(false),
     };
     let (hits, total, indexed) = tauri::async_runtime::spawn_blocking(move || run_query(&index, &mg, opts)).await.map_err(|e| e.to_string())??;
     Ok(SearchResult { hits, total, indexed, building, millis: started.elapsed().as_millis() as u64 })
@@ -559,23 +679,27 @@ impl SearchIndex {
 }
 
 fn run_query(index: &RwLock<Index>, migemo: &crate::migemo::Migemo, opts: QueryOpts) -> Result<(Vec<Hit>, usize, usize), String> {
-    let QueryOpts { query, kind, scope, limit, regex, case_sensitive, migemo: use_migemo } = opts;
-    let (query, filters) = take_filters(&query)?;
-    // Regex mode: one pattern matched against the name (or the full path if it mentions a separator).
-    let re = if regex && !query.trim().is_empty() {
-        Some(crate::grep::build_regex(query.trim(), true, case_sensitive, false)?)
+    let QueryOpts { query, kind, scope, limit, regex, case_sensitive, migemo: use_migemo, literal, name_only } = opts;
+    let (toks, filters) = take_filters(&query)?;
+    // "re:" (regex = true): what is left is one pattern, spaces and all, matched against the name, or
+    // against the full path when it has a "/" (no name can contain one). A "\\" is an escape there.
+    let whole: String = toks.iter().map(|t| t.text.as_str()).collect::<Vec<_>>().join(" ");
+    let re = if regex && !whole.trim().is_empty() {
+        Some(crate::grep::build_regex(whole.trim(), true, case_sensitive, false)?)
     } else {
         None
     };
-    let path_re = query.contains(['/', '\\']);
-    let q = if case_sensitive { nfc(&query) } else { nfc(&query.to_lowercase()) };
+    let path_re = whole.contains('/');
+    let q = if case_sensitive { nfc(&whole) } else { nfc(&whole.to_lowercase()) };
     let scope = scope.map(|s| nfc(&s));
-    let terms: Vec<&str> = q.split_whitespace().collect();
+    // Otherwise each term on its own: a word, a wildcard, a path or a regex, all of them required.
+    let terms: Vec<Term> = if re.is_some() { Vec::new() } else { toks.iter().map(|t| Term::new(t, case_sensitive, literal)).collect::<Result<_, _>>()? };
     // Migemo alternatives for romaji terms.
     let alts: Vec<Option<regex::Regex>> = terms
         .iter()
         .map(|t| {
-            if !use_migemo || re.is_some() {
+            let Term::Word(t) = t else { return None };
+            if !use_migemo {
                 return None;
             }
             let p = migemo.pattern(t)?;
@@ -594,7 +718,11 @@ fn run_query(index: &RwLock<Index>, migemo: &crate::migemo::Migemo, opts: QueryO
             .map(|d| d.as_deref().is_some_and(|d| d == sc || (d.starts_with(sc.as_str()) && (sc.ends_with(['/', '\\']) || matches!(d.as_bytes().get(sc.len()), Some(b'/' | b'\\'))))))
             .collect()
     });
-    let first = terms.first().copied().unwrap_or("");
+    let first = match terms.first() {
+        Some(Term::Word(t)) => t.as_str(),
+        _ => "",
+    };
+    let has = |hay: &str, t: &str| if case_sensitive { hay.contains(t) } else { contains_ci(hay, t) };
     let mut found: Vec<(u8, usize, usize)> = idx
         .items
         .par_iter()
@@ -610,30 +738,71 @@ fn run_query(index: &RwLock<Index>, migemo: &crate::migemo::Migemo, opts: QueryO
             if !filters.pass(it, name) {
                 return None;
             }
-            let plen = idx.dir(it).len() + 1 + name.len();
+            let dir = idx.dir(it);
+            let plen = dir.len() + 1 + name.len();
             if let Some(re) = &re {
-                let ok = if path_re { re.is_match(&idx.path(it)) } else { re.is_match(name) };
-                return ok.then_some((2, plen, i));
+                if path_re {
+                    return path_matches(re, &idx.path(it)).then_some((2, plen, i));
+                }
+                if re.is_match(name) {
+                    return Some((2, plen, i));
+                }
+                return (!name_only && path_matches(re, dir)).then_some((3, plen, i));
             }
+            // Each term must be found: a word in the name or, failing that, in a folder above it;
+            // a wildcard pattern in the name; a term with a separator anywhere in the path.
             let mut full: Option<String> = None;
-            let mut via_migemo = false;
+            let (mut in_name, mut in_folder, mut via_migemo) = (false, false, false);
             for (t, alt) in terms.iter().zip(&alts) {
-                let hay: &str = if t.contains(['/', '\\']) { full.get_or_insert_with(|| idx.path(it)) } else { name };
-                let ok = if case_sensitive { hay.contains(t) } else { contains_ci(hay, t) };
-                if !ok {
-                    if alt.as_ref().is_some_and(|r| r.is_match(name)) {
-                        via_migemo = true;
-                        continue;
+                match t {
+                    Term::Path(t) => {
+                        let path = full.get_or_insert_with(|| slashed(&idx.path(it)));
+                        if !has(path, t) {
+                            return None;
+                        }
                     }
-                    return None;
+                    Term::Glob(g) => {
+                        if !g.is_match(name) {
+                            return None;
+                        }
+                        in_name = true;
+                    }
+                    Term::Regex(r, true) => {
+                        if !path_matches(r, &idx.path(it)) {
+                            return None;
+                        }
+                    }
+                    Term::Regex(r, false) => {
+                        if r.is_match(name) {
+                            in_name = true;
+                        } else if !name_only && path_matches(r, dir) {
+                            in_folder = true;
+                        } else {
+                            return None;
+                        }
+                    }
+                    Term::Word(t) => {
+                        if has(name, t) {
+                            in_name = true;
+                        } else if alt.as_ref().is_some_and(|r| r.is_match(name)) {
+                            (in_name, via_migemo) = (true, true);
+                        } else if !name_only && (has(dir, t) || alt.as_ref().is_some_and(|r| r.is_match(dir))) {
+                            in_folder = true;
+                        } else {
+                            return None;
+                        }
+                    }
                 }
             }
-            // Exact name first, then names starting with the query, then the rest.
-            let rank = if via_migemo {
+            // Exact name first, then names starting with the query, then the rest, then the files
+            // found (partly) through their folders.
+            let rank = if in_folder || (!in_name && !terms.is_empty() && terms.iter().all(|t| matches!(t, Term::Path(_) | Term::Regex(_, true)))) {
+                3
+            } else if via_migemo {
                 2
             } else if name.eq_ignore_ascii_case(&q) {
                 0
-            } else if name.len() >= first.len() && name.as_bytes()[..first.len()].eq_ignore_ascii_case(first.as_bytes()) {
+            } else if !first.is_empty() && name.len() >= first.len() && name.as_bytes()[..first.len()].eq_ignore_ascii_case(first.as_bytes()) {
                 1
             } else if first.starts_with('.') && name.len() >= first.len() && name.as_bytes()[name.len() - first.len()..].eq_ignore_ascii_case(first.as_bytes()) {
                 // ".js" finds files ending in .js before "package.json".
@@ -652,9 +821,10 @@ fn run_query(index: &RwLock<Index>, migemo: &crate::migemo::Migemo, opts: QueryO
     found.sort_unstable();
     let hits = found
         .into_iter()
-        .map(|(_, _, i)| {
+        .map(|(rank, _, i)| {
             let it = &idx.items[i];
             Hit {
+                by_folder: rank == 3,
                 path: idx.path(it),
                 name: idx.name(it).to_string(),
                 parent: idx.dir(it).to_string(),
@@ -709,15 +879,88 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    fn run(lock: &RwLock<Index>, query: &str, regex: bool) -> Vec<String> {
+        let opts = QueryOpts { query: query.into(), kind: "all".into(), scope: None, limit: 50, regex, case_sensitive: false, migemo: false, literal: false, name_only: false };
+        run_query(lock, &crate::migemo::Migemo::default(), opts).unwrap().0.into_iter().map(|h| h.path).collect()
+    }
+
+
+    fn run_with(lock: &RwLock<Index>, query: &str, name_only: bool) -> Vec<String> {
+        let opts = QueryOpts { query: query.into(), kind: "all".into(), scope: None, limit: 50, regex: false, case_sensitive: false, migemo: false, literal: false, name_only };
+        run_query(lock, &crate::migemo::Migemo::default(), opts).unwrap().0.into_iter().map(|h| h.path).collect()
+    }
+
+    #[test]
+    fn words_match_the_path_names_first() {
+        let lock = RwLock::new(build(&[
+            ("/w/projA/readme.md", false),
+            ("/w/projB/readme.md", false),
+            ("/w/projA/projA-notes.md", false),
+            ("/w/projA/src/main.rs", false),
+        ]));
+        // A folder's name is enough: no "/" needed. Names that match come first.
+        let a = run(&lock, "proja", false);
+        assert_eq!(a[0], "/w/projA/projA-notes.md");
+        assert_eq!(a.len(), 3);
+        assert_eq!(run(&lock, "proja readme", false), ["/w/projA/readme.md"]);
+        assert_eq!(run(&lock, "readme proja", false), ["/w/projA/readme.md"]);
+        assert_eq!(run(&lock, "proja .md", false), ["/w/projA/projA-notes.md", "/w/projA/readme.md"]);
+        assert_eq!(run(&lock, "src", false), ["/w/projA/src/main.rs"]);
+        // "/" still works, "\\" too.
+        assert_eq!(run(&lock, "proja/", false).len(), 3);
+        assert_eq!(run(&lock, r"proja\src main", false), ["/w/projA/src/main.rs"]);
+        // Regexes too: the name, else the folders.
+        assert_eq!(run(&lock, r"^proj[a]-\w+", false), ["/w/projA/projA-notes.md"]);
+        assert_eq!(run(&lock, r"^ma.+ proj.$", false), Vec::<String>::new());
+        assert_eq!(run(&lock, r"^ma.+ src$", false), ["/w/projA/src/main.rs"]);
+        // The パス switch off: every word in the name.
+        assert!(run_with(&lock, "proja readme", true).is_empty());
+        assert_eq!(run_with(&lock, "proja", true), ["/w/projA/projA-notes.md"]);
+        assert!(run(&lock, "projc readme", false).is_empty());
+    }
+
+    #[test]
+    fn regex_terms_mix_with_words_and_filters() {
+        let lock = RwLock::new(build(&[("/w/projA/IMG_001.jpg", false), ("/w/projB/IMG_002.jpg", false), ("/w/projA/IMG_x.jpg", false), ("/w/projA/my notes.txt", false)]));
+        // Typed as a regex: no switch, and still AND with the other terms.
+        assert_eq!(run(&lock, r"^img_\d+ proja", false), ["/w/projA/IMG_001.jpg"]);
+        assert_eq!(run(&lock, r"^IMG_\d+ ext:jpg", false).len(), 2);
+        // Quotes: one term with a space, never a regex.
+        assert_eq!(run(&lock, r#""my notes""#, false), ["/w/projA/my notes.txt"]);
+        assert!(run(&lock, r#""^img""#, false).is_empty());
+        for (t, want) in [(r"^IMG", true), (r"a$", true), (r"x.*y", true), (r"\d+", true), (r"a|b", true), (r"work\data", false), (r"report(1)", false), ("C++", false), ("[2024]", false)] {
+            assert_eq!(looks_like_regex(t), want, "{t}");
+        }
+    }
+
+    #[test]
+    fn wildcards_match_the_whole_name() {
+        let lock = RwLock::new(build(&[("/w/a.pdf", false), ("/w/a.pdf.bak", false), ("/w/IMG_0001.JPG", false), ("/w/IMG_12.jpg", false)]));
+        assert_eq!(run(&lock, "*.pdf", false), ["/w/a.pdf"]);
+        assert_eq!(run(&lock, "img_????.jpg", false), ["/w/IMG_0001.JPG"]);
+    }
+
+    #[test]
+    fn regex_on_name_unless_it_has_a_slash() {
+        let lock = RwLock::new(build(&[("/w/projA/IMG_001.jpg", false), ("/w/projB/IMG_002.jpg", false)]));
+        let mut v = run(&lock, r"^IMG_\d+", true);
+        v.sort();
+        // "\d" is an escape, not a path: matched against the name, so "^" works.
+        assert_eq!(v, ["/w/projA/IMG_001.jpg", "/w/projB/IMG_002.jpg"]);
+        assert_eq!(run(&lock, r"proja/.*\.jpg$", true), ["/w/projA/IMG_001.jpg"]);
+        assert!(path_matches(&regex::Regex::new("projA/a").unwrap(), r"C:\w\projA\a.md"));
+    }
+
     #[test]
     fn filters_parse() {
         let (q, f) = take_filters("report ext:pdf;XLSX size:>1.5mb dm:7d").unwrap();
-        assert_eq!(q, "report");
+        assert_eq!(q, [Token { text: "report".into(), quoted: false }]);
         assert_eq!(f.exts, ["pdf", "xlsx"]);
         assert_eq!(f.size_min, Some(1_500_000));
         assert!(f.modified_after.is_some());
         assert!(take_filters("dm:soon").is_err());
-        assert_eq!(take_filters("http://x").unwrap().0, "http://x");
+        assert_eq!(take_filters("http://x").unwrap().0[0].text, "http://x");
+        assert_eq!(tokens(r#"a "b c" d"#).iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["a", "b c", "d"]);
     }
 }
 

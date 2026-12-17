@@ -6,6 +6,7 @@ import { formatBinding } from "../commands";
 import { composing, isMac, mod } from "../platform";
 import type { Settings } from "../types";
 import { formatDate, formatSize } from "../view";
+import { highlightTerms, readPattern, readQuery, smartCase, tokens as queryTerms } from "../searchSyntax";
 import { FileIcon } from "./Icon";
 
 const LIMIT = 500;
@@ -17,8 +18,8 @@ export interface PanelActions {
   open: (path: string) => void;
   close: () => void;
   /** Results as a tab in a pane, where all file operations work. */
-  openInPane?: (q: { query: string; kind: string; regex: boolean; caseSensitive: boolean }) => void;
-  save?: (q: { query: string; kind: string; regex: boolean }) => void;
+  openInPane?: (q: { query: string; kind: string; regex: boolean; caseSensitive: boolean; literal: boolean; nameOnly: boolean }) => void;
+  save?: (q: { query: string; kind: string; regex: boolean; literal: boolean; nameOnly: boolean }) => void;
 }
 
 interface Props {
@@ -61,7 +62,7 @@ export function SearchPanel(props: Props) {
   );
 }
 
-function Toggle({ on, label, title, onClick }: { on: boolean; label: string; title: string; onClick: () => void }) {
+function Toggle({ on, label, title, onClick }: { on: boolean; label: React.ReactNode; title: string; onClick: () => void }) {
   return (
     <button className={`opt${on ? " on" : ""}`} title={title} onClick={onClick} tabIndex={-1}>
       {label}
@@ -69,34 +70,85 @@ function Toggle({ on, label, title, onClick }: { on: boolean; label: string; tit
   );
 }
 
+/**
+ * A switch that follows what is typed (`auto`) until it is pressed; pressing overrides it for this
+ * search, and clearing the field hands it back to the input.
+ */
+function useAutoSwitch(auto: boolean, raw: string) {
+  const [override, setOverride] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!raw.trim()) setOverride(null);
+  }, [raw]);
+  const on = override ?? auto;
+  return [on, () => setOverride(!on), override !== null] as const;
+}
+
+/** A switch kept between searches (and shared by the main and quick windows). */
+function useRememberedSwitch(key: string, initial: boolean) {
+  const [on, setOn] = useState(() => {
+    const v = localStorage.getItem(key);
+    return v === null ? initial : v === "1";
+  });
+  const flip = () =>
+    setOn((v) => {
+      localStorage.setItem(key, v ? "0" : "1");
+      return !v;
+    });
+  return [on, flip] as const;
+}
+
+/** The 正規表現 switch: on, terms written like a regex are regexes; off, everything is taken as written. */
+const regexTitle = (on: boolean) =>
+  `${on ? "正規表現: オン（^IMG_\\d+ のような正規表現の書き方を正規表現として扱う）" : "正規表現: オフ（すべて文字どおりに検索）"}。クリックか ${formatBinding("alt+r")} で切り替え（次回も同じ状態で始まります）`;
+
+/** A file outline, for the "file names only" switch. */
+function NameOnlyGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+      <path d="M4 1.8h5.2L12 4.6v9.6H4zM9 1.8v3h3" />
+    </svg>
+  );
+}
+
+/** The keys of the panel, in a bar along its bottom edge. */
+function KeyBar({ keys }: { keys: [string, string][] }) {
+  return (
+    <div className="search-keys">
+      {keys.map(([k, label]) => (
+        <span key={k}>
+          <kbd>{formatBinding(k)}</kbd>
+          {label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Title of a switch: what it does now, whether the input decided it, and its key. */
+const switchTitle = (now: string, manual: boolean, key: string) =>
+  `${now}（${manual ? "手動で切り替え中。検索欄を空にすると自動に戻ります" : "入力に合わせて自動で切り替わります"}）。クリックか ${formatBinding(key)} で切り替え`;
+
 /* ---------- name search ---------- */
 
-function Highlight({ name, query, regex, caseSensitive }: { name: string; query: string; regex: boolean; caseSensitive: boolean }) {
+/** Marks every occurrence of the words (or the regex) in a name or a folder path. */
+function Highlight({ text, words, regexes = [] }: { text: string; words: string[]; regexes?: RegExp[] }) {
   const ranges = useMemo(() => {
     const out: [number, number][] = [];
-    try {
-      if (regex) {
-        const re = new RegExp(query, caseSensitive ? "gu" : "giu");
-        for (const m of name.matchAll(re)) if (m[0]) out.push([m.index!, m.index! + m[0].length]);
-      } else {
-        const hay = caseSensitive ? name : name.toLowerCase();
-        for (const raw of query.split(/\s+/).filter((t) => t && !/[\\/]/.test(t))) {
-          const t = caseSensitive ? raw : raw.toLowerCase();
-          for (let i = hay.indexOf(t); i >= 0; i = hay.indexOf(t, i + 1)) out.push([i, i + t.length]);
-        }
-      }
-    } catch {
-      /* JS and Rust regex syntax differ slightly: no highlight then */
+    for (const re of regexes) for (const m of text.matchAll(re)) if (m[0]) out.push([m.index!, m.index! + m[0].length]);
+    const hay = text.toLowerCase();
+    for (const raw of words) {
+      const t = raw.toLowerCase();
+      for (let i = hay.indexOf(t); i >= 0; i = hay.indexOf(t, i + 1)) out.push([i, i + t.length]);
     }
     return out;
-  }, [name, query, regex, caseSensitive]);
-  if (!ranges.length) return <>{name}</>;
-  const mark = new Array(name.length).fill(false);
+  }, [text, words, regexes]);
+  if (!ranges.length) return <>{text}</>;
+  const mark = new Array(text.length).fill(false);
   ranges.forEach(([a, b]) => mark.fill(true, a, b));
   const parts: [string, boolean][] = [];
-  for (let i = 0; i < name.length; i++) {
-    if (parts.length && parts[parts.length - 1][1] === mark[i]) parts[parts.length - 1][0] += name[i];
-    else parts.push([name[i], mark[i]]);
+  for (let i = 0; i < text.length; i++) {
+    if (parts.length && parts[parts.length - 1][1] === mark[i]) parts[parts.length - 1][0] += text[i];
+    else parts.push([text[i], mark[i]]);
   }
   return <>{parts.map(([t, m], i) => (m ? <mark key={i}>{t}</mark> : <span key={i}>{t}</span>))}</>;
 }
@@ -105,8 +157,24 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<"all" | "dir" | "file">("all");
   const [here, setHere] = useState(false);
-  const [regex, setRegex] = useState(false);
-  const [caseSensitive, setCase] = useState(false);
+  const read = readQuery(q, false);
+  const { text } = read;
+  // 正規表現 (remembered): on, a term written like a regex is one; off, all is taken as written.
+  // "re:" makes the whole query one regex either way.
+  const [regexOn, toggleRegex] = useRememberedSwitch("folio.searchRegex", true);
+  const regex = read.forced;
+  const literal = !regexOn && read.hasRegex;
+  // A word may be in the file's name or in the folders it is in (names that match come first).
+  // The ファイル名だけ switch (off again once the field is cleared) asks for every word in the name.
+  // A term with "/" is always a path.
+  const terms = useMemo(() => queryTerms(text), [text]);
+  const hasPathTerm = terms.some((t) => !t.quoted && /[\\/]/.test(t.text));
+  const [nameOnlyOn, flipNameOnly] = useAutoSwitch(false, q);
+  const nameOnly = nameOnlyOn && !hasPathTerm;
+  const togglePath = () => !hasPathTerm && flipNameOnly();
+  // File names never differ only in case (macOS / Windows), so the search doesn't either.
+  const caseSensitive = false;
+  const { words, regexes } = useMemo(() => highlightTerms({ ...read, forced: regex, literal }), [text, regex, literal]); // eslint-disable-line react-hooks/exhaustive-deps
   const [res, setRes] = useState<SearchResult | null>(null);
   const [err, setErr] = useState("");
   const [sel, setSel] = useState(0);
@@ -144,7 +212,7 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
     const id = ++seq.current;
     const run = () =>
       api
-        .searchQuery(q, kind, scope, LIMIT, regex, caseSensitive, settings.migemo)
+        .searchQuery(text, kind, scope, LIMIT, regex, caseSensitive, settings.migemo, literal, nameOnly)
         .then((r) => {
           if (id !== seq.current) return;
           setRes(r);
@@ -155,7 +223,7 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
     void run();
     const t = status?.building ? setInterval(run, 1500) : undefined;
     return () => clearInterval(t);
-  }, [q, kind, scope, regex, caseSensitive, status?.building]);
+  }, [text, kind, scope, regex, literal, nameOnly, status?.building]);
 
   const hits = res?.hits ?? [];
   const virt = useVirtualizer({ count: hits.length, getScrollElement: () => listRef.current, estimateSize: () => 44, overscan: 10 });
@@ -179,7 +247,7 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
           autoFocus
           value={q}
           spellCheck={false}
-          placeholder={regex ? "正規表現（例: ^IMG_\\d+\\.jpe?g$）" : "名前で検索（スペースで AND・ext:pdf・dm:7d・size:>100mb）"}
+          placeholder="名前やフォルダ名で検索（スペースで AND・*.pdf・ext:pdf・dm:7d）"
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
             if (composing(e)) return;
@@ -187,22 +255,30 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
             const up = e.key === "ArrowUp" || (e.ctrlKey && e.key === "p");
             if (down) { e.preventDefault(); setSel((x) => Math.min(x + 1, hits.length - 1)); }
             else if (up) { e.preventDefault(); setSel((x) => Math.max(x - 1, 0)); }
-            else if (e.key === "o" && mod(e) && q.trim()) { e.preventDefault(); actions.openInPane?.({ query: q, kind, regex, caseSensitive }); }
+            else if (e.key === "o" && mod(e) && q.trim()) { e.preventDefault(); actions.openInPane?.({ query: text, kind, regex, caseSensitive, literal, nameOnly }); }
             else if (e.key === "Enter") choose(hits[sel], mod(e) ? "open" : "show");
             else if (e.key === "Escape") actions.close();
-            else if (e.altKey && e.code === "KeyR") { e.preventDefault(); setRegex((v) => !v); }
-            else if (e.altKey && e.code === "KeyC") { e.preventDefault(); setCase((v) => !v); }
+            else if (e.altKey && e.code === "KeyR") { e.preventDefault(); toggleRegex(); }
+            else if (e.altKey && e.code === "KeyP") { e.preventDefault(); togglePath(); }
           }}
         />
-        <Toggle on={caseSensitive} label="Aa" title={`大文字と小文字を区別 (${formatBinding("alt+c")})`} onClick={() => setCase((v) => !v)} />
-        <Toggle on={regex} label=".*" title={`正規表現 (${formatBinding("alt+r")})`} onClick={() => setRegex((v) => !v)} />
+        <Toggle on={regexOn} label=".*" title={regexTitle(regexOn)} onClick={toggleRegex} />
+        <Toggle
+          on={nameOnly}
+          label={<NameOnlyGlyph />}
+          title={
+            hasPathTerm ? "「/」を含む語はパスで探すので、ファイル名だけにはできません"
+            : `ファイル名だけで検索: ${nameOnly ? "オン（フォルダ名では探さない）" : "オフ（フォルダ名でも探す）"}。クリックか ${formatBinding("alt+p")} で切り替え（検索欄を空にするとオフに戻ります）`
+          }
+          onClick={togglePath}
+        />
         {actions.openInPane && (
-          <button className="btn small" disabled={!q.trim()} title="結果をタブで開いて、コピー・移動・リネームなど普段の操作をする" onClick={() => actions.openInPane?.({ query: q, kind, regex, caseSensitive })}>
+          <button className="btn small" disabled={!q.trim()} title="結果をタブで開いて、コピー・移動・リネームなど普段の操作をする" onClick={() => actions.openInPane?.({ query: text, kind, regex, caseSensitive, literal, nameOnly })}>
             ペインで開く <kbd>{formatBinding("mod+o")}</kbd>
           </button>
         )}
         {actions.save && (
-          <button className="btn small ghost" disabled={!q.trim()} title="この検索をサイドバーに保存" onClick={() => actions.save?.({ query: q, kind, regex })}>
+          <button className="btn small ghost" disabled={!q.trim()} title="この検索をサイドバーに保存" onClick={() => actions.save?.({ query: text, kind, regex, literal, nameOnly })}>
             保存
           </button>
         )}
@@ -228,13 +304,18 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
         {q.trim() && !err && hits.length === 0 && <div className="palette-empty">見つかりませんでした</div>}
         {!q.trim() && (
           <div className="search-help">
-            <div><kbd>Enter</kbd> Folio で表示 <kbd>{formatBinding("mod+enter")}</kbd> アプリで開く <kbd>{formatBinding("alt+r")}</kbd> 正規表現 <kbd>{formatBinding("alt+c")}</kbd> 大文字小文字</div>
-            <div className="search-syntax">
-              <span><code>ext:xlsx;csv</code> 拡張子</span>
-              <span><code>dm:7d</code> 7日以内に更新（today・2w・3m）</span>
-              <span><code>size:&gt;100mb</code> サイズ</span>
-              <span><code>docs/ 会議</code> パスも含めて検索</span>
-            </div>
+            <dl className="help-grid">
+              <dt className="help-title">書き方</dt>
+              <dt><code>会議 2024</code></dt><dd>スペースで区切ると、すべてを含むもの（AND）</dd>
+              <dt><code>projA readme</code></dt><dd>フォルダ名でも絞り込める（名前で当たったものが上。ファイル名だけにするには右上のファイルのボタン）</dd>
+              <dt><code>*.pdf</code> <code>IMG_????</code></dt><dd>ワイルドカード（名前全体）</dd>
+              <dt><code>"my notes"</code></dt><dd>スペースを含む語（文字どおり）</dd>
+              <dt><code>ext:pdf;xlsx</code></dt><dd>拡張子</dd>
+              <dt><code>size:&gt;100mb</code></dt><dd>サイズ</dd>
+              <dt><code>dm:7d</code></dt><dd>更新日（today・2w・3m も可）</dd>
+              <dt><code>^IMG_\d+</code></dt><dd>正規表現（<code>.*</code> がオンのとき）</dd>
+              <dt><code>re:…</code></dt><dd>全体を 1 つの正規表現として検索</dd>
+            </dl>
             <div className="set-desc">対象フォルダや除外は 設定 → 検索 で変更できます</div>
           </div>
         )}
@@ -253,8 +334,8 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
               >
                 <FileIcon entry={entry} />
                 <div className="search-main">
-                  <div className="search-name"><Highlight name={h.name} query={q} regex={regex} caseSensitive={caseSensitive} /></div>
-                  <div className="search-path">{h.parent}</div>
+                  <div className="search-name"><Highlight text={h.name} words={words} regexes={regexes} /></div>
+                  <div className="search-path"><Highlight text={h.parent} words={words.filter((w) => !h.name.toLowerCase().includes(w.toLowerCase()))} /></div>
                 </div>
                 <div className="search-meta">
                   <span>{h.isDir ? "フォルダ" : formatSize(h.size)}</span>
@@ -266,6 +347,16 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
         </div>
         {res && res.total > LIMIT && <div className="search-more">上位 {LIMIT} 件を表示中。語を足して絞り込めます</div>}
       </div>
+      <KeyBar
+        keys={[
+          ["enter", "Folio で表示"],
+          ["mod+enter", "アプリで開く"],
+          ...(actions.openInPane ? ([["mod+o", "ペインで開く"]] as [string, string][]) : []),
+          ["alt+r", "正規表現"],
+          ["alt+p", "ファイル名だけ"],
+          ["escape", "閉じる"],
+        ]}
+      />
     </>
   );
 }
@@ -289,8 +380,21 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
   const [pattern, setPattern] = useState("");
   const [include, setInclude] = useState(settings.grepInclude);
   const [root, setRoot] = useState(folder);
-  const [regex, setRegex] = useState(false);
-  const [caseSensitive, setCase] = useState(false);
+  const read = readPattern(pattern, false);
+  const { text } = read;
+  // 正規表現 (remembered, as in name search): on, a pattern written like a regex is one; "re:" always.
+  // 大文字小文字 follows the pattern until pressed: upper case matches case ("smart case").
+  const [regexOn, flipRegex] = useRememberedSwitch("folio.grepRegex", true);
+  const regex = read.forced || (regexOn && read.hasRegex);
+  const toggleRegex = () => {
+    flipRegex();
+    setDone(null);
+  };
+  const [caseSensitive, flipCase, caseManual] = useAutoSwitch(smartCase(text, regex), pattern);
+  const toggleCase = () => {
+    flipCase();
+    setDone(null);
+  };
   const [word, setWord] = useState(false);
   const [subdirs, setSubdirs] = useState(true);
   const [hits, setHits] = useState<GrepHit[]>([]);
@@ -351,7 +455,7 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
   }, [sel, rows.length, virt]);
 
   const start = async () => {
-    if (!pattern) return;
+    if (!text) return;
     const id = ++grepSeq;
     runId.current = id;
     setHits([]);
@@ -361,7 +465,7 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
     setRunning(true);
     try {
       await api.grepStart(id, {
-        pattern, regex, caseSensitive, wholeWord: word, root, include, subdirs,
+        pattern: text, regex, caseSensitive, wholeWord: word, root, include, subdirs,
         hidden: settings.searchHidden, excludes: settings.searchExcludes,
       });
     } catch (e) {
@@ -406,8 +510,8 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
       else openHit(rows[sel], mod(e) ? "open" : "edit");
     }
     else if (e.key === "Escape") running ? stop() : actions.close();
-    else if (e.altKey && e.code === "KeyR") { e.preventDefault(); setRegex((v) => !v); }
-    else if (e.altKey && e.code === "KeyC") { e.preventDefault(); setCase((v) => !v); }
+    else if (e.altKey && e.code === "KeyR") { e.preventDefault(); toggleRegex(); }
+    else if (e.altKey && e.code === "KeyC") { e.preventDefault(); toggleCase(); }
     else if (e.altKey && e.code === "KeyW") { e.preventDefault(); setWord((v) => !v); }
   };
 
@@ -422,17 +526,17 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
           autoFocus
           value={pattern}
           spellCheck={false}
-          placeholder={regex ? "正規表現（例: TODO|FIXME 、 ^\\s*def \\w+）" : "検索する文字列"}
+          placeholder="検索する文字列（正規表現・大文字小文字の区別は、書き方に合わせて自動で切り替わります）"
           onChange={(e) => { setPattern(e.target.value); setDone(null); }}
           onKeyDown={keys}
         />
-        <Toggle on={caseSensitive} label="Aa" title={`大文字と小文字を区別 (${formatBinding("alt+c")})`} onClick={() => setCase((v) => !v)} />
+        <Toggle on={caseSensitive} label="Aa" title={switchTitle(caseSensitive ? "大文字と小文字を区別中" : "大文字と小文字を区別しない", caseManual, "alt+c")} onClick={toggleCase} />
         <Toggle on={word} label="ab" title={`単語単位 (${formatBinding("alt+w")})`} onClick={() => setWord((v) => !v)} />
-        <Toggle on={regex} label=".*" title={`正規表現 (${formatBinding("alt+r")})`} onClick={() => setRegex((v) => !v)} />
+        <Toggle on={regexOn} label=".*" title={regexTitle(regexOn)} onClick={toggleRegex} />
         {running ? (
           <button className="btn small" onClick={stop}>中止</button>
         ) : (
-          <button className="btn small primary" onClick={() => void start()} disabled={!pattern}>検索</button>
+          <button className="btn small primary" onClick={() => void start()} disabled={!text}>検索</button>
         )}
       </div>
       <div className="grep-opts">
@@ -497,6 +601,17 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
           ヒント: 設定 → 検索 で{isMac ? " VS Code など" : "サクラエディタなど"}を選ぶと、Enter でその行を直接開けます
         </div>
       )}
+      <KeyBar
+        keys={[
+          ["enter", settings.editorCommand ? "検索 / エディタで開く" : "検索 / 開く"],
+          ["shift+enter", "Folio で表示"],
+          ["mod+enter", "アプリで開く"],
+          ["alt+c", "大文字小文字"],
+          ["alt+w", "単語単位"],
+          ["alt+r", "正規表現"],
+          ["escape", "中止 / 閉じる"],
+        ]}
+      />
     </>
   );
 }

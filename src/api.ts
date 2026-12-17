@@ -152,7 +152,7 @@ export const api = {
     invoke<{ source: string; output: string | null; error: string | null }[]>("image_batch", { paths, opts }),
   pdfMerge: (paths: string[], dest: string) => invoke<string>("pdf_merge", { paths, dest }),
   showShellMenu: (paths: string[], extended: boolean) => invoke<void>("show_shell_menu", { paths, extended }),
-  dragOut: (paths: string[], isMove: boolean) => invoke<void>("drag_out", { paths, isMove }),
+  dragOut: (paths: string[]) => invoke<void>("drag_out", { paths }),
   zipExtract: (sources: string[], dest: string) => invoke<string[]>("zip_extract", { sources, dest }),
   zipExtractHere: (path: string) => invoke<string>("zip_extract_here", { path }),
   zipOpen: (path: string) => invoke<void>("zip_open", { path }),
@@ -178,8 +178,8 @@ export const api = {
   setQuickHotkey: (accel: string) => invoke<void>("set_quick_hotkey", { accel }),
   searchConfigure: (roots: string[], excludes: string[], hidden: boolean) => invoke<SearchStatus>("search_configure", { roots, excludes, hidden }),
   searchStatus: () => invoke<SearchStatus>("search_status"),
-  searchQuery: (query: string, kind: string, scope: string | null, limit: number, regex = false, caseSensitive = false, useMigemo = false) =>
-    invoke<SearchResult>("search_query", { query, kind, scope, limit, regex, caseSensitive, useMigemo }),
+  searchQuery: (query: string, kind: string, scope: string | null, limit: number, regex = false, caseSensitive = false, useMigemo = false, literal = false, nameOnly = false) =>
+    invoke<SearchResult>("search_query", { query, kind, scope, limit, regex, caseSensitive, useMigemo, literal, nameOnly }),
   listDir: (path: string) => invoke<Listing>("list_dir", { path }),
   homeDir: () => invoke<string>("home_dir"),
   places: () => invoke<Place[]>("places"),

@@ -855,16 +855,45 @@ function newFavoriteGroupWith(favPath: string) {
 
 /* ---------- network ---------- */
 
-export function connectDialog(prefill = "") {
+/** Asks for a server's address. With `editing` (a saved server's URL), the saved entry is changed in place. */
+export function connectDialog(prefill = "", editing?: string) {
   S().set({
     dialog: {
-      title: "サーバへ接続",
+      title: editing ? "アドレスを編集" : "サーバへ接続",
       message: "NAS やファイルサーバ（SMB・AFP・NFS・WebDAV・SFTP）のアドレスを入力してください。ログインが必要なときは OS の画面で入力でき、パスワードは" + (isMac ? "キーチェーン" : "資格情報マネージャー") + "に保存できます（SFTP は SSH の鍵を使い、パスワードは保存しません）。",
       input: { value: prefill, placeholder: isMac ? "smb://nas.local/share" : "\\\\NAS\\share", hint: "例: smb://192.168.1.10/share 、 \\\\NAS\\share 、 sftp://user@server/home/user 、 WebDAV は https://cloud.example.com/remote.php/dav/files/me" },
-      checkbox: { label: "サイドバーの「ネットワーク」に保存", checked: true },
+      checkbox: editing ? undefined : { label: "サイドバーの「ネットワーク」に保存", checked: true },
       confirmLabel: "接続",
-      onConfirm: (url, save) => void connectTo(url, save),
+      onConfirm: (url, save) => {
+        if (editing) updateServerUrl(editing, url.trim());
+        void connectTo(url, !editing && save);
+      },
     },
+  });
+}
+
+const serverNameOf = (url: string) => url.replace(/^\w+:\/\//, "").replace(/\\\\/g, "");
+
+/** A saved server's address changed: the entry keeps its place (and its name, unless that was just the old address). */
+function updateServerUrl(from: string, to: string) {
+  if (!to || to === from) return;
+  S().updateSettings((st) => {
+    // Already saved under the new address: the edited entry just goes away.
+    if (st.servers.some((x) => x.url === to)) return { servers: st.servers.filter((x) => x.url !== from) };
+    return {
+      servers: st.servers.map((x) => (x.url === from ? { name: x.name === serverNameOf(from) ? serverNameOf(to) : x.name, url: to } : x)),
+    };
+  });
+}
+
+/** Moves a saved server to another place in the list (`to` counts before the move, as with favorites). */
+export function moveServer(from: number, to: number) {
+  S().updateSettings((st) => {
+    const servers = [...st.servers];
+    if (!servers[from]) return {};
+    const [it] = servers.splice(from, 1);
+    servers.splice(Math.max(0, Math.min(to > from ? to - 1 : to, servers.length)), 0, it);
+    return { servers };
   });
 }
 
@@ -873,7 +902,7 @@ export async function connectTo(url: string, save = false) {
   const target = url.trim();
   if (!target) return;
   if (save && !s.settings.servers.some((x) => x.url === target)) {
-    s.updateSettings((st) => ({ servers: [...st.servers, { name: target.replace(/^\w+:\/\//, "").replace(/\\\\/g, ""), url: target }] }));
+    s.updateSettings((st) => ({ servers: [...st.servers, { name: serverNameOf(target), url: target }] }));
   }
   // SFTP is spoken by Folio itself: nothing to mount, the folder is just opened.
   if (isSftp(target)) return void (await s.navigate(s.activePane, target));

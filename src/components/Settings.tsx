@@ -3,6 +3,7 @@ import { disable as autostartOff, enable as autostartOn, isEnabled as autostartI
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
+import { beginDrag } from "../dnd";
 import { bindingsOf, chordOf, COMMAND_BY_ID, COMMANDS, formatBinding } from "../commands";
 import { commandFor } from "../keys";
 import { composing, isMac, isWindows } from "../platform";
@@ -13,7 +14,7 @@ import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialo
 import { ACCENTS, mergeSettings, SIDEBAR_GROUPS, sidebarOrderOf, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
 import { useStore } from "../store";
 import type { Rule, Settings as SettingsT } from "../types";
-import { newRule, previewRules } from "../rules";
+import { AUTO_TRASH_LIMIT, enableAutoTrash, intervalLabel, newRule, previewRules, RULE_INTERVALS } from "../rules";
 import { checkForUpdate } from "../updater";
 
 const SECTIONS = [
@@ -615,7 +616,7 @@ function Features() {
       <Row label="OS のクリップボードと連携" desc={`Folio でコピーしたファイルを ${isMac ? "Finder" : "エクスプローラー"}・メール・チャットに貼り付け、ほかのアプリでコピーしたファイルを Folio に貼り付け`}>
         <Toggle value={s.osClipboard} onChange={(v) => set({ osClipboard: v })} />
       </Row>
-      <Row label="ほかのアプリへドラッグ" desc="ファイルをウインドウの外までドラッグすると、ほかのアプリにドロップできます（Shift で移動）">
+      <Row label="ほかのアプリへドラッグ" desc={`ファイルをウインドウの外までドラッグすると、ほかのアプリにドロップできます。${isMac ? "Finder" : "エクスプローラー"}へは、同じドライブなら移動・別のドライブならコピー（${isMac ? "Option でコピー・⌘ で移動" : "Ctrl でコピー・Shift で移動"}）`}>
         <Toggle value={s.dragOut} onChange={(v) => set({ dragOut: v })} />
       </Row>
       <Row label="zip の中を見る" desc="Enter で zip をフォルダのように開き、中身をコピーで取り出せます（z c で圧縮、z x で展開）">
@@ -1009,6 +1010,7 @@ function Favorites() {
 
 function Rules() {
   const rules = useStore((s) => s.settings.rules);
+  const interval = useStore((s) => s.settings.rulesInterval);
   const save = (next: Rule[]) => useStore.getState().updateSettings(() => ({ rules: next }));
   const patch = (id: string, p: Partial<Rule>) => save(rules.map((r) => (r.id === id ? { ...r, ...p } : r)));
   const pick = async (r: Rule, key: "folder" | "target") => {
@@ -1028,6 +1030,12 @@ function Rules() {
         フォルダに入ったファイルを、条件に合わせて移動・ゴミ箱・タグ付けします。実行前に一覧で確認でき、「元に戻す」でまとめて戻せます。
         1 つのファイルには、上にあるルールが先に当てはまります。
       </p>
+      <Row label="自動実行の間隔" desc="「自動」にしたルールを、Folio を開いている間この間隔で実行します（起動の数分後にも 1 回実行します）">
+        <select className="text-input small" value={interval} onChange={(e) => useStore.getState().updateSettings(() => ({ rulesInterval: Number(e.target.value) }))}>
+          {RULE_INTERVALS.some(([m]) => m === interval) ? null : <option value={interval}>{intervalLabel(interval)}</option>}
+          {RULE_INTERVALS.map(([m, label]) => <option key={m} value={m}>{label}ごと</option>)}
+        </select>
+      </Row>
       <div className="keys-toolbar">
         <button className="btn primary" onClick={add}>ルールを追加</button>
         <button className="btn" disabled={!rules.some((r) => r.enabled)} onClick={() => void previewRules()}>すべて実行…</button>
@@ -1082,8 +1090,13 @@ function Rules() {
             )}
             <span>自動</span>
             <label className="check">
-              <input type="checkbox" disabled={r.action === "trash"} checked={r.auto} onChange={(e) => patch(r.id, { auto: e.target.checked })} />
-              {r.action === "trash" ? "ゴミ箱に入れるルールは、確認してから実行します" : "確認せずに 1 時間ごとに実行する（Folio を開いている間）"}
+              <input
+                type="checkbox"
+                checked={r.auto}
+                onChange={(e) => (e.target.checked && r.action === "trash" ? void enableAutoTrash(r) : patch(r.id, { auto: e.target.checked }))}
+              />
+              確認せずに {intervalLabel(interval)}ごとに実行する
+              {r.action === "trash" && `（オンにするとき、今当てはまるファイルを一度確認します。一度に ${AUTO_TRASH_LIMIT} 個を超えるときも確認します）`}
             </label>
           </div>
         </div>
@@ -1101,7 +1114,7 @@ function Network() {
     <>
       <h2>ネットワーク</h2>
       <p className="set-note">
-        NAS やファイルサーバを登録すると、サイドバーの「ネットワーク」からワンクリックで接続できます。
+        NAS やファイルサーバを登録すると、サイドバーの「ネットワーク」からワンクリックで接続できます。並び順は、ここかサイドバーでドラッグして変えられます。
         同じネットワーク内で見つかったサーバは、サイドバーに薄い色で自動表示されます。
         {isMac ? " OS の「サーバへ接続」でマウント済みのものは「場所」に表示されます。" : " ネットワークドライブ（Z: など）は「場所」に表示されます。"}
       </p>
@@ -1109,12 +1122,22 @@ function Network() {
         <button className="btn primary" onClick={() => A.connectDialog()}>サーバへ接続…</button>
       </div>
       {servers.length === 0 && <div className="set-empty">登録済みのサーバはありません</div>}
-      {servers.map((s) => (
-        <div key={s.url} className="list-row">
+      {servers.map((s, i) => (
+        <div
+          key={s.url}
+          className="list-row server-row"
+          data-drop="server"
+          data-index={i}
+          title="ドラッグで並べ替え"
+          onMouseDown={(e) => !(e.target as HTMLElement).closest("button") && beginDrag(e, () => ({ kind: "server", index: i, label: s.name }))}
+        >
+          <span className="drag-grip" aria-hidden>⠿</span>
           <div className="list-main">
             <div>{s.name}</div>
             <div className="set-desc">{s.url}</div>
           </div>
+          <button className="btn small" onClick={() => A.renameServer(s.url)}>名前…</button>
+          <button className="btn small" onClick={() => A.connectDialog(s.url, s.url)}>アドレス…</button>
           <button className="btn small" onClick={() => void A.connectTo(s.url)}>接続</button>
           <button className="btn small danger" onClick={() => A.removeServer(s.url)}>削除</button>
         </div>

@@ -141,12 +141,59 @@ export async function previewRules(only?: string) {
   s.set({ rulesPlan: plan });
 }
 
-/** Rules marked "auto" (never trash) run every hour, and a few minutes after start. */
-export function startAutoRules() {
+/** More files than this to trash in one automatic run: nothing is trashed, the list is offered instead. */
+export const AUTO_TRASH_LIMIT = 50;
+
+/** How often the automatic rules can run (minutes). */
+export const RULE_INTERVALS: [number, string][] = [
+  [5, "5 分"],
+  [15, "15 分"],
+  [30, "30 分"],
+  [60, "1 時間"],
+  [180, "3 時間"],
+  [360, "6 時間"],
+  [1440, "1 日"],
+];
+export const intervalLabel = (min: number) => RULE_INTERVALS.find(([m]) => m === min)?.[1] ?? `${min} 分`;
+
+/**
+ * Turning on "auto" for a rule that trashes: first show what it would trash right now, and turn it on
+ * once that is confirmed (and done), so a mistake in the rule is seen before it runs unattended.
+ */
+export async function enableAutoTrash(rule: Rule) {
+  const s = S();
+  if (!rule.folder) return s.toast({ kind: "info", text: "先に対象フォルダを決めてください" });
+  const { plan, errors } = await planRules([{ ...rule, enabled: true }]);
+  errors.forEach((text) => s.toast({ kind: "error", text }));
+  if (errors.length) return;
+  if (!plan.length) {
+    setAuto(rule.id, true);
+    return s.toast({ kind: "success", text: `「${rule.name}」を自動にしました（今は当てはまるファイルはありません）` });
+  }
+  s.set({ rulesPlan: plan, rulesAutoFor: rule.id });
+}
+
+export const setAuto = (id: string, auto: boolean) =>
+  S().updateSettings((st) => ({ rules: st.rules.map((r) => (r.id === id ? { ...r, auto } : r)) }));
+
+/** Rules marked "auto" run every `minutes`, and a little after start. */
+export function startAutoRules(minutes: number) {
+  const every = Math.max(1, minutes) * 60_000;
   const tick = async () => {
-    const rules = S().settings.rules.filter((r) => r.auto && r.action !== "trash");
+    const rules = S().settings.rules.filter((r) => r.auto);
     if (!rules.length) return;
-    const { plan } = await planRules(rules);
+    let { plan } = await planRules(rules);
+    // Many files at once to trash is more likely a rule gone wrong than a normal day: ask instead.
+    const trash = plan.filter((p) => p.action === "trash");
+    if (trash.length > AUTO_TRASH_LIMIT) {
+      plan = plan.filter((p) => p.action !== "trash");
+      S().toast({
+        kind: "info",
+        sticky: true,
+        text: `整理ルールでゴミ箱に入れるファイルが ${trash.length} 個あります（${AUTO_TRASH_LIMIT} 個を超えたので、自動では入れませんでした）`,
+        action: { label: "確認する", run: () => S().set({ rulesPlan: trash, rulesAutoFor: null }) },
+      });
+    }
     if (!plan.length) return;
     try {
       const n = await runPlan(plan);
@@ -155,10 +202,10 @@ export function startAutoRules() {
       S().toast({ kind: "error", text: `整理ルール: ${errText(e)}` });
     }
   };
-  const first = setTimeout(() => void tick(), 3 * 60_000);
-  const every = setInterval(() => void tick(), 60 * 60_000);
+  const first = setTimeout(() => void tick(), Math.min(3 * 60_000, every));
+  const timer = setInterval(() => void tick(), every);
   return () => {
     clearTimeout(first);
-    clearInterval(every);
+    clearInterval(timer);
   };
 }
