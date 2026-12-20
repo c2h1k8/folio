@@ -296,9 +296,13 @@ pub fn places() -> Vec<Place> {
     out
 }
 
+/// Off the main thread: launching a slow app can take seconds (ShellExecute waits), and the
+/// main thread must stay free meanwhile, e.g. to hide the quick window.
 #[tauri::command]
-pub fn open_path(path: String) -> Result<(), String> {
-    tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string())
+pub async fn open_path(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Shows the item in Finder / Explorer. On macOS this asks Finder directly, because when Folio

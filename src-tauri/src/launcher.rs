@@ -220,12 +220,15 @@ pub async fn launcher_bookmarks() -> Vec<Bookmark> {
 
 /// Opens a web page (bookmark, web search) in the default browser. Only http(s) and mailto.
 #[tauri::command]
-pub fn open_url(url: String) -> Result<(), String> {
+pub async fn open_url(url: String) -> Result<(), String> {
     let lower = url.to_ascii_lowercase();
     if !(lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")) {
         return Err("開けない URL です".into());
     }
-    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+    // Off the main thread, like open_path: starting the browser can be slow.
+    tauri::async_runtime::spawn_blocking(move || tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /* ---------- system actions ---------- */
