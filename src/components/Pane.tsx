@@ -381,7 +381,7 @@ function PathBar({ tab, paneIdx }: { tab: Tab; paneIdx: number }) {
           ))}
         </div>
       )}
-      {tab.polled && !tab.offline && <span className="badge" title="変更通知が使えない場所のため、数秒ごとに自動更新します（ネットワーク共有など）">NET</span>}
+      {tab.polled && !tab.offline && !tab.path.startsWith("folio://") && <span className="badge" title="変更通知が使えない場所のため、数秒ごとに自動更新します（ネットワーク共有など）">NET</span>}
       {!tab.editingPath && !tab.path.startsWith("folio://") && <ViewSwitch tab={tab} />}
       {tab.loading && tab.listing && <span className="path-loading" aria-hidden />}
     </div>
