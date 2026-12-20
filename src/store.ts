@@ -665,7 +665,8 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
     if (!opts.keep && !opts.initial && st.settings.frecency) recordVisit(listing.path);
     // (Re)start watching: needed for a new folder and after a connection came back.
     // (A server over SFTP can't be watched: sftp.ts checks the shown folders every few seconds.)
-    if ((!opts.keep || wasOffline) && !listing.path.startsWith("folio://") && !/^sftp:\/\//i.test(listing.path)) {
+    // (The trash view watches the OS trash folders; other folio:// views aren't watched.)
+    if ((!opts.keep || wasOffline) && (!listing.path.startsWith("folio://") || listing.path === "folio://trash") && !/^sftp:\/\//i.test(listing.path)) {
       const watched = await api.watchDir(tabId, listing.path);
       patchTab(tabId, { polled: !watched });
     }
