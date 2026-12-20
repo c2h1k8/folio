@@ -155,6 +155,8 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
   const [confirm, setConfirm] = useState<Item | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  /** Something was opened and the window is going away: ignore further Enter presses. */
+  const launched = useRef(false);
 
   // Each time the window is shown: fresh lists, empty box.
   useEffect(() => {
@@ -163,6 +165,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
     setPanel(null);
     setOutput(null);
     setConfirm(null);
+    launched.current = false;
     setUsage(loadUsage());
     if (L.apps) void api.launcherApps().then(setApps);
     if (L.bookmarks) void api.launcherBookmarks().then(setMarks);
@@ -191,7 +194,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
   }, [plain, L.files, settings.migemo]);
 
   const run = async (it: Item, a: Action = it.actions[0]) => {
-    if (!a) return;
+    if (!a || launched.current) return;
     if (it.kind === "system" && sys.find((x) => `sys:${x.id}` === it.id)?.confirm && confirm?.id !== it.id) {
       setConfirm(it);
       return;
@@ -205,6 +208,16 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
     if (settings.shellTarget === "internal")
       return void api.openInMain([`folio://shell?${new URLSearchParams({ cmd, ...(close ? { close: "1" } : {}) })}`]);
     void api.runInShellWindow(cmd, null, settings.shellTarget, !close).then(hide, (e) => setOutput({ title: cmd, text: String(e) }));
+  };
+
+  /**
+   * Opens an app / file / page: the window goes away at once, before the (sometimes slow)
+   * launch, so it is clear the choice went through and a second Enter can't start it twice.
+   */
+  const launch = (open: () => Promise<unknown>) => {
+    launched.current = true;
+    hide();
+    void open().catch(() => {});
   };
 
   const copyText = async (text: string) => {
@@ -265,7 +278,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
     for (const w of L.webSearches) {
       if (first?.toLowerCase() === w.keyword.toLowerCase() && rest) {
         const url = w.url.replace(/\{q\}/g, encodeURIComponent(rest));
-        out.push({ id: `web:${w.keyword}`, kind: "web", title: `${w.name} で「${rest}」を検索`, sub: url, glyph: "🔎", score: 950, actions: [{ label: "ブラウザで開く", run: () => void api.openUrl(url).then(hide) }, { label: "URL をコピー", run: () => copyText(url) }] });
+        out.push({ id: `web:${w.keyword}`, kind: "web", title: `${w.name} で「${rest}」を検索`, sub: url, glyph: "🔎", score: 950, actions: [{ label: "ブラウザで開く", run: () => launch(() => api.openUrl(url)) }, { label: "URL をコピー", run: () => copyText(url) }] });
       }
     }
 
@@ -284,7 +297,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
             score: 800 - i,
             actions: [
               { label: "コピー", run: () => copyText(c.text) },
-              ...(isUrl(c.text) ? [{ label: "ブラウザで開く", run: () => void api.openUrl(c.text.trim()).then(hide) }] : []),
+              ...(isUrl(c.text) ? [{ label: "ブラウザで開く", run: () => launch(() => api.openUrl(c.text.trim())) }] : []),
               { label: "履歴から削除", keys: "mod+backspace", run: async () => { await api.clipRemove(c.text); setClips(await api.clipHistory()); } },
               { label: "履歴をすべて消す", run: async () => { await api.clipRemove(null); setClips([]); } },
             ],
@@ -379,7 +392,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
         icon: iconUrl(fileEntry(h)),
         score: 30 - i + match(h.name, plain) * 0.3,
         actions: [
-          { label: h.isDir ? "Folio で開く" : "開く", run: () => void (h.isDir ? api.openInMain([h.path]) : api.openPath(h.path).then(hide)) },
+          { label: h.isDir ? "Folio で開く" : "開く", run: () => (h.isDir ? void api.openInMain([h.path]) : launch(() => api.openPath(h.path))) },
           { label: "Folio で表示", keys: "mod+enter", run: () => void api.openInMain([h.path]) },
           { label: "パスをコピー", keys: "mod+c", run: () => copyText(h.path) },
           { label: "ファイルをコピー（ほかのアプリに貼り付け）", run: () => void api.clipWriteFiles([h.path]).then(hide) },
@@ -390,7 +403,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
     // Web search fallbacks (the first ones) at the bottom.
     L.webSearches.slice(0, 2).forEach((w, i) => {
       const url = w.url.replace(/\{q\}/g, encodeURIComponent(plain));
-      out.push({ id: `webfb:${w.keyword}`, kind: "web", title: `${w.name} で「${plain}」を検索`, sub: `キーワード「${w.keyword}」でも使えます`, glyph: "🔎", score: -10 - i, actions: [{ label: "ブラウザで開く", run: () => void api.openUrl(url).then(hide) }] });
+      out.push({ id: `webfb:${w.keyword}`, kind: "web", title: `${w.name} で「${plain}」を検索`, sub: `キーワード「${w.keyword}」でも使えます`, glyph: "🔎", score: -10 - i, actions: [{ label: "ブラウザで開く", run: () => launch(() => api.openUrl(url)) }] });
     });
     out.push({ id: "tofiles", kind: "hint", title: `ファイルを詳しく検索: ${plain}`, sub: "正規表現・種類・場所の指定や Grep", glyph: "⌕", score: -20, actions: [{ label: "ファイル検索を開く", keys: "mod+f", run: () => toFileSearch(plain) }] });
 
@@ -407,7 +420,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
         icon: iconUrl({ ...fileEntry({ path: a.path, name: a.path.split(/[\\/]/).pop()!, isDir: isMac }), ext: isMac ? "" : a.path.split(".").pop()!.toLowerCase() }),
         score: m,
         actions: [
-          { label: "開く", run: () => void api.openPath(a.path).then(hide) },
+          { label: "開く", run: () => launch(() => api.openPath(a.path)) },
           { label: "Folio で場所を表示", keys: "mod+enter", run: () => void api.openInMain([a.path]) },
           { label: "パスをコピー", keys: "mod+c", run: () => copyText(a.path) },
         ],
@@ -448,7 +461,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
         glyph: "★",
         score: m,
         actions: [
-          { label: "ブラウザで開く", run: () => void api.openUrl(b.url).then(hide) },
+          { label: "ブラウザで開く", run: () => launch(() => api.openUrl(b.url)) },
           { label: "URL をコピー", keys: "mod+c", run: () => copyText(b.url) },
         ],
       };
