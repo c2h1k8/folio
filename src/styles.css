@@ -456,6 +456,15 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .segments.small button { height: 22px; padding: 0 10px; font-size: 11.5px; }
 .check.small { font-size: 11.5px; }
 .search-stat { margin-left: auto; color: var(--dim); display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 11px; }
+/* column headers of the name results: click to sort */
+.search-head { display: flex; align-items: center; gap: 12px; height: 26px; flex: none; padding: 0 22px; border-bottom: 1px solid var(--line); font-size: 11px; }
+.search-head-icon { width: 18px; flex: none; }
+.search-head-main, .search-head-meta { display: flex; align-items: center; gap: 14px; }
+.search-head-main { flex: 1; min-width: 0; }
+.search-head button { color: var(--dim); white-space: nowrap; }
+.search-head button:hover, .search-head button.sorted { color: var(--text-2); }
+.search-head .arrow { margin-left: 4px; color: var(--accent); }
+.search-head .search-head-reset { margin-left: auto; color: var(--accent); }
 .search-list { position: relative; flex: 1; overflow-y: auto; padding: 6px; }
 .search-item { position: absolute; left: 6px; right: 6px; top: 0; display: flex; align-items: center; gap: 12px; padding: 0 10px; border-radius: 8px; }
 .search-item.on { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
@@ -717,7 +726,7 @@ select.text-input { appearance: auto; }
 .empty-hint { margin-top: 12px !important; font-size: 11.5px; color: var(--dim); }
 
 /* light theme: the accent is pale on white, so text drawn in it is darkened */
-[data-theme="light"] :is(.preview-md a, .search-name mark, .flist-head .arrow, .opt.on, .key-changed, .token, .help-grid code, .filter-slash, .launcher-enter, .git-ab, .key-recording) { color: color-mix(in srgb, var(--accent) 58%, #000); }
+[data-theme="light"] :is(.preview-md a, .search-name mark, .flist-head .arrow, .search-head .arrow, .search-head-reset, .opt.on, .key-changed, .token, .help-grid code, .filter-slash, .launcher-enter, .git-ab, .key-recording) { color: color-mix(in srgb, var(--accent) 58%, #000); }
 [data-theme="light"] .k-folder { color: color-mix(in srgb, var(--accent) 75%, #000); }
 .palette-foot { padding: 7px 14px; font-size: 11px; color: var(--dim); border-top: 1px solid var(--line); }
 .palette-foot kbd { margin-right: 4px; }

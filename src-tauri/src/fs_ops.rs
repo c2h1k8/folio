@@ -609,6 +609,7 @@ fn virtual_listing(path: &str, search: &crate::search::SearchIndex, migemo: &cra
                     migemo: get("migemo") == "1",
                     literal: get("literal") == "1",
                     name_only: get("nameonly") == "1",
+                    ..Default::default()
                 },
             )?;
             let title = params.get("title").cloned().unwrap_or_else(|| format!("検索: {}", get("q")));
