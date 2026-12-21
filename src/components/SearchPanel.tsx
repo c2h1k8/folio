@@ -225,7 +225,12 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
     return () => clearInterval(t);
   }, [text, kind, scope, regex, literal, nameOnly, status?.building]);
 
-  const hits = res?.hits ?? [];
+  // One row per path: the list places rows by position and tells them apart by path, so a path
+  // listed twice would leave a stale row drawn over another one.
+  const hits = useMemo(() => {
+    const seen = new Set<string>();
+    return (res?.hits ?? []).filter((h) => !seen.has(h.path) && !!seen.add(h.path));
+  }, [res]);
   const virt = useVirtualizer({ count: hits.length, getScrollElement: () => listRef.current, estimateSize: () => 44, overscan: 10 });
   useEffect(() => {
     if (hits.length) virt.scrollToIndex(sel, { align: "auto" });

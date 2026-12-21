@@ -278,16 +278,19 @@ fn start_watcher(state: &SearchIndex, cfg: &Config) {
     }
     *state.watcher.lock().unwrap() = Some(watcher);
 
-    let (index, config) = (state.index.clone(), state.config.clone());
+    let (index, config, building) = (state.index.clone(), state.config.clone(), state.building.clone());
     std::thread::spawn(move || {
         // Batch changes for half a second, then apply them together. Ends when the watcher is replaced.
         while let Ok(first) = rx.recv() {
             let mut changed: HashMap<PathBuf, bool> = HashMap::from([first]);
             let deadline = Instant::now() + Duration::from_millis(500);
-            while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            // While the first build is still walking, hold the changes back: the walk may add the
+            // same entries, and applying them afterwards (from the disk as it is then) is enough.
+            while building.load(Ordering::SeqCst) || deadline > Instant::now() {
+                let left = deadline.checked_duration_since(Instant::now()).unwrap_or(Duration::from_millis(200));
                 match rx.recv_timeout(left) {
                     Ok((p, s)) => *changed.entry(p).or_default() |= s,
-                    Err(mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(_) => return,
                 }
             }
@@ -324,6 +327,10 @@ fn apply_changes(index: &RwLock<Index>, cfg: &Config, changed: HashMap<PathBuf, 
             walk(cfg, p, || true, |b| fresh.extend(b));
         }
     }
+    // A new folder and the files in it often come in the same batch (an unzip, a download):
+    // the folder's walk finds those files again. Each path goes in once.
+    let mut fresh_paths: HashSet<(String, String)> = HashSet::new();
+    fresh.retain(|f| fresh_paths.insert((nfc(&f.parent.to_string_lossy()), nfc(&f.name.to_string_lossy()))));
 
     let mut idx = index.write().unwrap();
     // Folders at or below a structurally changed path go away entirely.
@@ -338,13 +345,13 @@ fn apply_changes(index: &RwLock<Index>, cfg: &Config, changed: HashMap<PathBuf, 
             hit.then_some(i as u32)
         })
         .collect();
-    // The changed items themselves, by (folder id, name).
+    // The changed items themselves, by (folder id, name), and whatever is about to be added
+    // again, so nothing already in the index ends up there twice.
     let own: HashSet<(u32, &str)> = keys
         .iter()
-        .filter_map(|(k, _)| {
-            let (parent, name) = split_parent(k)?;
-            Some((*idx.dir_ids.get(parent)?, name))
-        })
+        .filter_map(|(k, _)| split_parent(k))
+        .chain(fresh_paths.iter().map(|(p, n)| (p.as_str(), n.as_str())))
+        .filter_map(|(parent, name)| Some((*idx.dir_ids.get(parent)?, name)))
         .collect();
     let mut garbage = 0;
     let Index { items, names, .. } = &mut *idx;
@@ -879,6 +886,26 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[test]
+    fn changes_never_add_a_path_twice() {
+        let dir = std::env::temp_dir().join(format!("folio-dup-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("new")).unwrap();
+        std::fs::write(dir.join("new/a.txt"), "x").unwrap();
+        std::fs::write(dir.join("b.txt"), "x").unwrap();
+        let root = nfc(&dir.to_string_lossy());
+        // b.txt is already there (the first build saw it just before the watcher did).
+        let lock = RwLock::new(build(&[(&format!("{root}/b.txt"), false)]));
+        let cfg = Config { roots: vec![dir.clone()], ..Default::default() };
+        // A new folder and its file, reported together; b.txt reported as created.
+        apply_changes(&lock, &cfg, HashMap::from([(dir.join("new"), true), (dir.join("new/a.txt"), true), (dir.join("b.txt"), true)]));
+        apply_changes(&lock, &cfg, HashMap::from([(dir.join("new/a.txt"), false)]));
+        let idx = lock.read().unwrap();
+        let mut paths: Vec<String> = idx.items.iter().map(|it| idx.path(it)).collect();
+        paths.sort();
+        assert_eq!(paths, [format!("{root}/b.txt"), format!("{root}/new"), format!("{root}/new/a.txt")]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     fn run(lock: &RwLock<Index>, query: &str, regex: bool) -> Vec<String> {
         let opts = QueryOpts { query: query.into(), kind: "all".into(), scope: None, limit: 50, regex, case_sensitive: false, migemo: false, literal: false, name_only: false };
         run_query(lock, &crate::migemo::Migemo::default(), opts).unwrap().0.into_iter().map(|h| h.path).collect()
@@ -994,3 +1021,4 @@ mod bench {
         println!("scan for 'report': {n} hits in {:?}", t.elapsed());
     }
 }
+

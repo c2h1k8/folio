@@ -409,7 +409,10 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
 
     for (const it of out) it.score += usageBoost(usage, it.id);
     out.sort((a, b) => b.score - a.score);
-    return out.slice(0, 60);
+    // One row per id: the same thing twice would only be noise, and React needs unique keys
+    // (with a repeated key, rows go stale and the selection / scrolling stops following).
+    const seen = new Set<string>();
+    return out.filter((it) => !seen.has(it.id) && !!seen.add(it.id)).slice(0, 60);
 
     function appItem(a: LauncherApp, m: number): Item {
       return {
