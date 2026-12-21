@@ -572,6 +572,21 @@ impl Filters {
     }
 }
 
+/// The order of the results. Applied to every match before the list is cut to `limit`, so
+/// "newest first" really is the newest of them all.
+#[derive(Default, Clone, Copy, PartialEq, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SortBy {
+    /// Exact name, then names starting with the query, then the rest, then found via folders.
+    #[default]
+    Relevance,
+    Name,
+    Path,
+    Modified,
+    Size,
+}
+
+#[derive(Default)]
 pub struct QueryOpts {
     pub query: String,
     pub kind: String,
@@ -584,6 +599,9 @@ pub struct QueryOpts {
     pub literal: bool,
     /// Words must be in the file name: a folder's name doesn't count (the パス switch off).
     pub name_only: bool,
+    pub sort: SortBy,
+    /// Reversed (Z→A, newest / largest first).
+    pub desc: bool,
 }
 
 /// One space-separated term of a name search.
@@ -659,6 +677,8 @@ pub async fn search_query(
     use_migemo: Option<bool>,
     literal: Option<bool>,
     name_only: Option<bool>,
+    sort: Option<SortBy>,
+    desc: Option<bool>,
 ) -> Result<SearchResult, String> {
     let started = Instant::now();
     let building = state.building.load(Ordering::SeqCst);
@@ -674,6 +694,8 @@ pub async fn search_query(
         migemo: use_migemo.unwrap_or(false),
         literal: literal.unwrap_or(false),
         name_only: name_only.unwrap_or(false),
+        sort: sort.unwrap_or_default(),
+        desc: desc.unwrap_or(false),
     };
     let (hits, total, indexed) = tauri::async_runtime::spawn_blocking(move || run_query(&index, &mg, opts)).await.map_err(|e| e.to_string())??;
     Ok(SearchResult { hits, total, indexed, building, millis: started.elapsed().as_millis() as u64 })
@@ -686,7 +708,7 @@ impl SearchIndex {
 }
 
 fn run_query(index: &RwLock<Index>, migemo: &crate::migemo::Migemo, opts: QueryOpts) -> Result<(Vec<Hit>, usize, usize), String> {
-    let QueryOpts { query, kind, scope, limit, regex, case_sensitive, migemo: use_migemo, literal, name_only } = opts;
+    let QueryOpts { query, kind, scope, limit, regex, case_sensitive, migemo: use_migemo, literal, name_only, sort, desc } = opts;
     let (toks, filters) = take_filters(&query)?;
     // "re:" (regex = true): what is left is one pattern, spaces and all, matched against the name, or
     // against the full path when it has a "/" (no name can contain one). A "\\" is an escape there.
@@ -821,11 +843,28 @@ fn run_query(index: &RwLock<Index>, migemo: &crate::migemo::Migemo, opts: QueryO
         })
         .collect();
     let total = found.len();
+    // The chosen order first; ties (and "relevance") by rank, then shorter paths.
+    fn lower(s: &str) -> impl Iterator<Item = u8> + '_ {
+        s.bytes().map(|b| b.to_ascii_lowercase())
+    }
+    let by = |a: &(u8, usize, usize), b: &(u8, usize, usize)| {
+        let (x, y) = (&idx.items[a.2], &idx.items[b.2]);
+        let o = match sort {
+            SortBy::Relevance => std::cmp::Ordering::Equal,
+            SortBy::Name => lower(idx.name(x)).cmp(lower(idx.name(y))),
+            SortBy::Path => lower(idx.dir(x)).cmp(lower(idx.dir(y))).then_with(|| lower(idx.name(x)).cmp(lower(idx.name(y)))),
+            SortBy::Modified => x.mtime.cmp(&y.mtime),
+            // Folders have no size of their own: after the files, either way.
+            SortBy::Size => x.is_dir.cmp(&y.is_dir).then_with(|| if desc { y.size.cmp(&x.size) } else { x.size.cmp(&y.size) }),
+        };
+        let o = if desc && sort != SortBy::Size { o.reverse() } else { o };
+        o.then_with(|| a.cmp(b))
+    };
     if found.len() > limit {
-        found.select_nth_unstable(limit);
+        found.select_nth_unstable_by(limit, by);
         found.truncate(limit);
     }
-    found.sort_unstable();
+    found.sort_unstable_by(by);
     let hits = found
         .into_iter()
         .map(|(rank, _, i)| {
@@ -907,14 +946,37 @@ mod tests {
     }
 
     fn run(lock: &RwLock<Index>, query: &str, regex: bool) -> Vec<String> {
-        let opts = QueryOpts { query: query.into(), kind: "all".into(), scope: None, limit: 50, regex, case_sensitive: false, migemo: false, literal: false, name_only: false };
+        let opts = QueryOpts { query: query.into(), kind: "all".into(), scope: None, limit: 50, regex, case_sensitive: false, migemo: false, literal: false, name_only: false, ..Default::default() };
         run_query(lock, &crate::migemo::Migemo::default(), opts).unwrap().0.into_iter().map(|h| h.path).collect()
     }
 
 
     fn run_with(lock: &RwLock<Index>, query: &str, name_only: bool) -> Vec<String> {
-        let opts = QueryOpts { query: query.into(), kind: "all".into(), scope: None, limit: 50, regex: false, case_sensitive: false, migemo: false, literal: false, name_only };
+        let opts = QueryOpts { query: query.into(), kind: "all".into(), scope: None, limit: 50, regex: false, case_sensitive: false, migemo: false, literal: false, name_only, ..Default::default() };
         run_query(lock, &crate::migemo::Migemo::default(), opts).unwrap().0.into_iter().map(|h| h.path).collect()
+    }
+
+    #[test]
+    fn sorts_every_match_before_the_limit() {
+        let mut idx = Index::default();
+        for (dir, name, is_dir, size, mtime) in [("/w/b", "Report-c.pdf", false, 30, 300), ("/w/a", "report-a.pdf", false, 10, 100), ("/w/c", "report-b.pdf", false, 20, 200), ("/w/a", "reports", true, 0, 50)] {
+            let id = idx.dir_id(dir);
+            idx.push(id, name, is_dir, Meta { size, mtime });
+        }
+        let lock = RwLock::new(idx);
+        let q = |sort, desc, limit| {
+            let opts = QueryOpts { query: "report".into(), kind: "all".into(), limit, sort, desc, ..Default::default() };
+            run_query(&lock, &crate::migemo::Migemo::default(), opts).unwrap().0.into_iter().map(|h| h.name).collect::<Vec<_>>()
+        };
+        assert_eq!(q(SortBy::Name, false, 10), ["report-a.pdf", "report-b.pdf", "Report-c.pdf", "reports"]);
+        assert_eq!(q(SortBy::Name, true, 10), ["reports", "Report-c.pdf", "report-b.pdf", "report-a.pdf"]);
+        assert_eq!(q(SortBy::Path, false, 10), ["report-a.pdf", "reports", "Report-c.pdf", "report-b.pdf"]);
+        // The newest of all matches, not the newest of the first ones found.
+        assert_eq!(q(SortBy::Modified, true, 1), ["Report-c.pdf"]);
+        assert_eq!(q(SortBy::Modified, false, 2), ["reports", "report-a.pdf"]);
+        // Folders after the files, both ways.
+        assert_eq!(q(SortBy::Size, true, 10), ["Report-c.pdf", "report-b.pdf", "report-a.pdf", "reports"]);
+        assert_eq!(q(SortBy::Size, false, 10), ["report-a.pdf", "report-b.pdf", "Report-c.pdf", "reports"]);
     }
 
     #[test]

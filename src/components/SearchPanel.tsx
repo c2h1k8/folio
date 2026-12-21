@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type GrepDone, type GrepHit, type SearchHit, type SearchResult } from "../api";
+import { api, type GrepDone, type GrepHit, type SearchHit, type SearchResult, type SearchSort } from "../api";
 import { formatBinding } from "../commands";
 import { composing, isMac, mod } from "../platform";
 import type { Settings } from "../types";
@@ -10,6 +10,19 @@ import { highlightTerms, readPattern, readQuery, smartCase, tokens as queryTerms
 import { FileIcon } from "./Icon";
 
 const LIMIT = 500;
+const SORTS: SearchSort[] = ["relevance", "name", "path", "modified", "size"];
+/** Dates and sizes start newest / largest first; names and places A→Z. */
+const SORT_DESC_FIRST = new Set<SearchSort>(["modified", "size"]);
+
+function SortButton({ by, label, sort, onClick }: { by: SearchSort; label: string; sort: { by: SearchSort; desc: boolean }; onClick: (by: SearchSort) => void }) {
+  const on = sort.by === by;
+  return (
+    <button className={on ? "sorted" : ""} onClick={() => onClick(by)}>
+      {label}
+      {on && <span className="arrow">{sort.desc ? "↓" : "↑"}</span>}
+    </button>
+  );
+}
 
 export interface PanelActions {
   /** Show the item in Folio (folder opened, file selected). */
@@ -178,6 +191,7 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
   const [res, setRes] = useState<SearchResult | null>(null);
   const [err, setErr] = useState("");
   const [sel, setSel] = useState(0);
+  const [sort, setSort] = useState<{ by: SearchSort; desc: boolean }>({ by: "relevance", desc: false });
   const [status, setStatus] = useState<{ indexed: number; building: boolean } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -212,7 +226,7 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
     const id = ++seq.current;
     const run = () =>
       api
-        .searchQuery(text, kind, scope, LIMIT, regex, caseSensitive, settings.migemo, literal, nameOnly)
+        .searchQuery(text, kind, scope, LIMIT, regex, caseSensitive, settings.migemo, literal, nameOnly, sort.by, sort.desc)
         .then((r) => {
           if (id !== seq.current) return;
           setRes(r);
@@ -223,7 +237,18 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
     void run();
     const t = status?.building ? setInterval(run, 1500) : undefined;
     return () => clearInterval(t);
-  }, [text, kind, scope, regex, literal, nameOnly, status?.building]);
+  }, [text, kind, scope, regex, literal, nameOnly, sort, status?.building]);
+
+  /** A column clicked: sort by it; again: the other way; a third time: back to best matches. */
+  const sortBy = (by: SearchSort) =>
+    setSort((s) => (s.by !== by ? { by, desc: SORT_DESC_FIRST.has(by) } : s.desc === SORT_DESC_FIRST.has(by) ? { by, desc: !s.desc } : { by: "relevance", desc: false }));
+  /** Alt+S: the next order, each in its usual direction (Alt+Shift+S: reverse the current one). */
+  const nextSort = (reverse: boolean) =>
+    setSort((s) => {
+      if (reverse) return s.by === "relevance" ? s : { ...s, desc: !s.desc };
+      const by = SORTS[(SORTS.indexOf(s.by) + 1) % SORTS.length];
+      return { by, desc: SORT_DESC_FIRST.has(by) };
+    });
 
   // One row per path: the list places rows by position and tells them apart by path, so a path
   // listed twice would leave a stale row drawn over another one.
@@ -265,6 +290,7 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
             else if (e.key === "Escape") actions.close();
             else if (e.altKey && e.code === "KeyR") { e.preventDefault(); toggleRegex(); }
             else if (e.altKey && e.code === "KeyP") { e.preventDefault(); togglePath(); }
+            else if (e.altKey && e.code === "KeyS") { e.preventDefault(); nextSort(e.shiftKey); }
           }}
         />
         <Toggle on={regexOn} label=".*" title={regexTitle(regexOn)} onClick={toggleRegex} />
@@ -305,6 +331,24 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
             : <>{indexed.toLocaleString()} 件から{res && q.trim() ? ` ${res.total.toLocaleString()} 件 · ${res.millis}ms` : "検索"}</>}
         </span>
       </div>
+      {hits.length > 0 && (
+        <div className="search-head" title={`クリックで並べ替え（もう一度で逆順、3回目で一致順に戻る）・ ${formatBinding("alt+s")} で順に切り替え`}>
+          <span className="search-head-icon" />
+          <span className="search-head-main">
+            <SortButton by="name" label="名前" sort={sort} onClick={sortBy} />
+            <SortButton by="path" label="場所" sort={sort} onClick={sortBy} />
+            {sort.by !== "relevance" && (
+              <button className="search-head-reset" onClick={() => setSort({ by: "relevance", desc: false })}>
+                一致順に戻す
+              </button>
+            )}
+          </span>
+          <span className="search-head-meta">
+            <SortButton by="size" label="サイズ" sort={sort} onClick={sortBy} />
+            <SortButton by="modified" label="更新日" sort={sort} onClick={sortBy} />
+          </span>
+        </div>
+      )}
       <div className="search-list" ref={listRef}>
         {q.trim() && !err && hits.length === 0 && <div className="palette-empty">見つかりませんでした</div>}
         {!q.trim() && (

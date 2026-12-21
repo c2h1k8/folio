@@ -18,6 +18,9 @@ export interface SearchHit {
   size: number;
   modified: number;
 }
+/** Order of name-search results; "relevance" = best matches first. */
+export type SearchSort = "relevance" | "name" | "path" | "modified" | "size";
+
 export interface SearchResult {
   hits: SearchHit[];
   total: number;
@@ -178,8 +181,8 @@ export const api = {
   setQuickHotkey: (accel: string) => invoke<void>("set_quick_hotkey", { accel }),
   searchConfigure: (roots: string[], excludes: string[], hidden: boolean) => invoke<SearchStatus>("search_configure", { roots, excludes, hidden }),
   searchStatus: () => invoke<SearchStatus>("search_status"),
-  searchQuery: (query: string, kind: string, scope: string | null, limit: number, regex = false, caseSensitive = false, useMigemo = false, literal = false, nameOnly = false) =>
-    invoke<SearchResult>("search_query", { query, kind, scope, limit, regex, caseSensitive, useMigemo, literal, nameOnly }),
+  searchQuery: (query: string, kind: string, scope: string | null, limit: number, regex = false, caseSensitive = false, useMigemo = false, literal = false, nameOnly = false, sort: SearchSort = "relevance", desc = false) =>
+    invoke<SearchResult>("search_query", { query, kind, scope, limit, regex, caseSensitive, useMigemo, literal, nameOnly, sort, desc }),
   listDir: (path: string) => invoke<Listing>("list_dir", { path }),
   homeDir: () => invoke<string>("home_dir"),
   places: () => invoke<Place[]>("places"),
