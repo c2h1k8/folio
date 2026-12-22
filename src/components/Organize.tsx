@@ -5,6 +5,7 @@ import { composing } from "../platform";
 import { AUTO_TRASH_LIMIT, intervalLabel, runPlan, setAuto } from "../rules";
 import { useStore } from "../store";
 import { recordUndo } from "../undo";
+import { formatSize } from "../view";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const FOLDERS: [string, string][] = [
@@ -40,20 +41,47 @@ export function PhotoOrganize() {
   const [dates, setDates] = useState<(string | null)[] | null>(null);
   const [mtimes, setMtimes] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
+  /** Online-only photos: left where they are unless the user has them downloaded to read the date. */
+  const [online, setOnline] = useState<{ paths: Set<string>; bytes: number } | null>(null);
 
   useEffect(() => {
+    let alive = true;
     setDates(null);
+    setOnline(null);
     setBusy(false);
     if (!paths) return;
     const tab = useStore.getState().tab();
     setMtimes(Object.fromEntries((tab.listing?.entries ?? []).map((e) => [e.path, e.modified])));
-    void api.photoDates(paths).then(setDates, () => setDates(paths.map(() => null)));
+    void (async () => {
+      const o = await api.cloudOnline(paths).catch(() => ({ paths: [] as string[], bytes: 0 }));
+      const held = new Set(o.paths);
+      const here = paths.filter((p) => !held.has(p));
+      const found = await api.photoDates(here).catch(() => here.map(() => null));
+      if (!alive) return;
+      const byPath = new Map(here.map((p, i) => [p, found[i]]));
+      setOnline(held.size ? { paths: held, bytes: o.bytes } : null);
+      setDates(paths.map((p) => byPath.get(p) ?? null));
+    })();
+    return () => {
+      alive = false;
+    };
   }, [paths]);
+
+  const download = () => {
+    if (!paths) return;
+    setDates(null);
+    setOnline(null);
+    void api.photoDates(paths).then(
+      (d) => useStore.getState().photoOrganize === paths && setDates(d),
+      () => useStore.getState().photoOrganize === paths && setDates(paths.map(() => null)),
+    );
+  };
 
   const plan = useMemo<Plan[]>(() => {
     if (!paths || !dates) return [];
     const out: Plan[] = [];
     paths.forEach((p, i) => {
+      if (online?.paths.has(p)) return;
       let d: Date | null = null;
       const exif = dates[i];
       if (exif) d = new Date(exif.replace(" ", "T"));
@@ -70,7 +98,7 @@ export function PhotoOrganize() {
       out.push({ from: p, to: `${parentOf(p)}${sep}${rel}`, label: rel.replace(/\\/g, "/"), noDate: !exif });
     });
     return out;
-  }, [paths, dates, folder, naming, fallback, mtimes]);
+  }, [paths, dates, folder, naming, fallback, mtimes, online]);
 
   if (!paths) return null;
   const skipped = dates ? paths.length - plan.length : 0;
@@ -137,10 +165,11 @@ export function PhotoOrganize() {
           ))}
         </div>
         <p className="dialog-hint">
-          {dates ? `撮影日あり ${fromExif} 枚・なし ${paths.length - fromExif} 枚${skipped ? `（${skipped} 枚は動かしません）` : ""}。` : ""}
+          {dates ? `撮影日あり ${fromExif} 枚・なし ${paths.length - fromExif - (online?.paths.size ?? 0)} 枚${online ? `・オンラインのみ ${online.paths.size} 枚` : ""}${skipped ? `（${skipped} 枚は動かしません）` : ""}。` : ""}
           このフォルダの中に作ります。同じ名前があるときは番号を付けます。「元に戻す」で戻せます。
         </p>
         <div className="dialog-buttons">
+          {online && dates && <button className="btn" disabled={busy} onClick={download}>ダウンロードして撮影日を読む（{formatSize(online.bytes)}）</button>}
           <button className="btn" disabled={busy} onClick={close}>キャンセル</button>
           <button className="btn primary" disabled={busy || !plan.length} onClick={() => void run()}>{busy ? "移動中…" : `${plan.length} 個を移動`}</button>
         </div>

@@ -93,6 +93,12 @@ pub fn handle<R: Runtime>(app: &AppHandle<R>, cache: IconCache, request: Request
         thumb::pool().spawn(work);
         return;
     }
+    // A program's own icon is inside the file: not worth downloading it for.
+    if let Target::File(p) = &target
+        && crate::cloud::is_online_only(std::path::Path::new(p))
+    {
+        return respond(responder, None);
+    }
     let work = move || {
         let png = imp::icon_png(&target, px).map(Arc::new);
         cache.0.lock().unwrap().insert(key, png.clone());
@@ -276,7 +282,13 @@ mod thumb {
         if let Some(bytes) = cached.as_ref().and_then(|c| std::fs::read(c).ok()) {
             return Some(bytes);
         }
-        let png = make(Path::new(path), px)?;
+        // Making a thumbnail reads the file, which would download one that is only online.
+        // (Windows can still give a picture it already has.)
+        let online = crate::cloud::is_online_only(Path::new(path));
+        if online && !cfg!(windows) {
+            return None;
+        }
+        let png = make(Path::new(path), px, online)?;
         if let Some(c) = cached {
             let _ = std::fs::create_dir_all(c.parent().unwrap());
             let _ = std::fs::write(c, &png);
@@ -286,7 +298,7 @@ mod thumb {
 
     /// Quick Look makes the same thumbnails Finder shows (photos, RAW, HEIC, video, PDF, Office…).
     #[cfg(target_os = "macos")]
-    fn make(path: &Path, px: u32) -> Option<Vec<u8>> {
+    fn make(path: &Path, px: u32, _cached_only: bool) -> Option<Vec<u8>> {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!("folio-ql-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).ok()?;
@@ -306,16 +318,20 @@ mod thumb {
 
     /// The shell's thumbnail cache (the same pictures Explorer shows).
     #[cfg(windows)]
-    fn make(path: &Path, px: u32) -> Option<Vec<u8>> {
+    fn make(path: &Path, px: u32, cached_only: bool) -> Option<Vec<u8>> {
         use windows::core::HSTRING;
         use windows::Win32::Foundation::SIZE;
         use windows::Win32::System::Com::{CoInitializeEx, IBindCtx, COINIT_APARTMENTTHREADED};
-        use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY};
+        use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_INCACHEONLY, SIIGBF_THUMBNAILONLY};
         use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, DeleteObject, GetObjectW, BITMAP};
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None::<&IBindCtx>).ok()?;
-            let hbmp = factory.GetImage(SIZE { cx: px as i32, cy: px as i32 }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+            let mut flags = SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK;
+            if cached_only {
+                flags |= SIIGBF_INCACHEONLY;
+            }
+            let hbmp = factory.GetImage(SIZE { cx: px as i32, cy: px as i32 }, flags).ok()?;
             let raw = hbmp.0;
             let mut bm: BITMAP = std::mem::zeroed();
             let got = GetObjectW(raw, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut BITMAP as *mut core::ffi::c_void);
@@ -350,7 +366,7 @@ mod thumb {
     }
 
     #[cfg(not(any(windows, target_os = "macos")))]
-    fn make(_path: &Path, _px: u32) -> Option<Vec<u8>> {
+    fn make(_path: &Path, _px: u32, _cached_only: bool) -> Option<Vec<u8>> {
         None
     }
 }

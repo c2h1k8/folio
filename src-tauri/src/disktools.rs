@@ -8,14 +8,18 @@ use std::path::{Path, PathBuf};
 
 /// Files below `root` with exactly the same contents, in groups (oldest first in each group).
 /// Sizes and the first 16 KB narrow the candidates; the final check compares every byte.
-pub fn duplicates(root: &Path, min_size: u64, hidden: bool) -> Vec<Vec<PathBuf>> {
+/// Files that are only online are left out (comparing would download them); also returns how many.
+pub fn duplicates(root: &Path, min_size: u64, hidden: bool) -> (Vec<Vec<PathBuf>>, usize) {
+    let mut online = 0;
     let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
     for e in jwalk::WalkDir::new(root).skip_hidden(!hidden).follow_links(false).into_iter().flatten() {
         if !e.file_type.is_file() {
             continue;
         }
         let Ok(meta) = e.metadata() else { continue };
-        if meta.len() >= min_size {
+        if meta.len() >= min_size && crate::cloud::online_only(&e.path(), &meta) {
+            online += 1;
+        } else if meta.len() >= min_size {
             by_size.entry(meta.len()).or_default().push(e.path());
         }
     }
@@ -46,7 +50,7 @@ pub fn duplicates(root: &Path, min_size: u64, hidden: bool) -> Vec<Vec<PathBuf>>
     // Biggest waste first.
     let size = |g: &Vec<PathBuf>| fs::metadata(&g[0]).map(|m| m.len()).unwrap_or(0) * (g.len() as u64 - 1);
     groups.sort_by_key(|g| std::cmp::Reverse(size(g)));
-    groups
+    (groups, online)
 }
 
 fn head_hash(p: &Path) -> Option<u64> {
@@ -294,12 +298,12 @@ mod tests {
         fs::write(dir.join("c.bin"), &other).unwrap();
         fs::write(dir.join("small1.txt"), b"hi").unwrap();
         fs::write(dir.join("small2.txt"), b"hi").unwrap();
-        let groups = duplicates(&dir, 10, false);
+        let (groups, _) = duplicates(&dir, 10, false);
         assert_eq!(groups.len(), 1);
         let mut names: Vec<_> = groups[0].iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         names.sort();
         assert_eq!(names, ["a.bin", "b.bin"]);
-        let with_small = duplicates(&dir, 1, false);
+        let (with_small, _) = duplicates(&dir, 1, false);
         assert_eq!(with_small.len(), 2);
         fs::remove_dir_all(&dir).unwrap();
     }

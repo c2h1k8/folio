@@ -157,6 +157,7 @@ export const SIDEBAR_GROUPS: [string, string][] = [
   ["searches", "保存した検索"],
   ["tags", "タグ"],
   ["workspaces", "ワークスペース"],
+  ["cloud", "クラウド"],
   ["volumes", "場所"],
   ["tree", "フォルダ"],
   ["network", "ネットワーク"],

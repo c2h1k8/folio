@@ -31,6 +31,9 @@ pub struct GrepOpts {
     subdirs: bool,
     hidden: bool,
     excludes: Vec<String>,
+    /// Also search files that are only online, downloading them.
+    #[serde(default)]
+    online: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -60,6 +63,10 @@ struct DoneEvent {
     millis: u64,
     truncated: bool,
     cancelled: bool,
+    /// Files left out because they are only online (reading would download them).
+    online: usize,
+    /// How much searching those too would download.
+    online_bytes: u64,
     error: Option<String>,
 }
 
@@ -186,6 +193,8 @@ pub fn grep_start(app: AppHandle, state: State<GrepState>, id: u64, opts: GrepOp
         // 2. Search them in parallel, sending results in batches.
         let budget = AtomicUsize::new(0);
         let matched_files = AtomicUsize::new(0);
+        let online = AtomicUsize::new(0);
+        let online_bytes = AtomicU64::new(0);
         let buffer: Mutex<(Vec<GrepHit>, Instant)> = Mutex::new((Vec::new(), Instant::now()));
         let flush = |force: bool| {
             let mut b = buffer.lock().unwrap();
@@ -198,6 +207,17 @@ pub fn grep_start(app: AppHandle, state: State<GrepState>, id: u64, opts: GrepOp
         files.par_iter().for_each(|f| {
             if !alive() || budget.load(Ordering::Relaxed) >= MAX_HITS {
                 return;
+            }
+            if let Ok(m) = std::fs::metadata(f)
+                && m.len() <= MAX_FILE
+                && crate::cloud::online_only(f, &m)
+            {
+                if !opts.online {
+                    online.fetch_add(1, Ordering::Relaxed);
+                    online_bytes.fetch_add(m.len(), Ordering::Relaxed);
+                    return;
+                }
+                crate::cloud::allow(f);
             }
             let hits = search_file(f, &re, &budget);
             if !hits.is_empty() {
@@ -218,6 +238,8 @@ pub fn grep_start(app: AppHandle, state: State<GrepState>, id: u64, opts: GrepOp
                 millis: started.elapsed().as_millis() as u64,
                 truncated: budget.load(Ordering::Relaxed) >= MAX_HITS,
                 cancelled: !alive(),
+                online: online.load(Ordering::Relaxed),
+                online_bytes: online_bytes.load(Ordering::Relaxed),
                 error: None,
             },
         );

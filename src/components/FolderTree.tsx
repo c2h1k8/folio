@@ -1,6 +1,7 @@
 /**
- * The sidebar's folder tree (like Explorer's left side): the home folder and each volume, opened
- * down to the folder on screen. Only folders are shown; their contents are read when opened.
+ * The sidebar's folder tree (like Explorer's left side): the home folder, the cloud folders and
+ * each volume, opened down to the folder on screen. (Cloud folders are roots of their own: on macOS
+ * they are deep inside ~/Library, which would fill the sidebar.) Only folders are shown; their contents are read when opened.
  */
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
@@ -29,7 +30,7 @@ export function FolderTree({ activePath, onOpen }: { activePath: string; onOpen:
   const auto = useRef<Set<string>>(new Set());
 
   const roots: { name: string; path: string }[] = [];
-  for (const r of [{ name: nameOf(home) || home, path: home }, ...places.filter((p) => p.kind === "volume").map((p) => ({ name: p.name, path: p.path }))])
+  for (const r of [{ name: nameOf(home) || home, path: home }, ...places.filter((p) => p.kind === "cloud" || p.kind === "volume").map((p) => ({ name: p.name, path: p.path }))])
     if (r.path && !roots.some((x) => samePath(x.path, r.path))) roots.push(r);
 
   const load = (path: string) => {

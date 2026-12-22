@@ -1043,7 +1043,9 @@ button.crumb-sep:hover { color: var(--text); background: var(--panel-2); }
   .columns-view { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .columns-view .col-parent { display: none; }
 }
+.preview-icon { display: flex; flex-direction: column; align-items: center; }
 .preview-icon .preview-note { margin: 40px 0 0; font-size: 11.5px; color: var(--dim); text-align: center; }
+.preview-icon .preview-fetch { margin-top: 10px; }
 
 /* large preview (⌘Y / Ctrl+Y) */
 .preview.preview-modal { position: relative; width: 90vw; height: 90vh; padding: 14px 16px 16px; gap: 12px; overflow: hidden; background: var(--glass); border-color: var(--line-2); box-shadow: 0 30px 80px -20px rgba(0,0,0,.6); animation: pop .14s ease-out; }

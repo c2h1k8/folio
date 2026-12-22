@@ -18,6 +18,8 @@ export interface Entry {
   rank?: number;
   /** Trash view: where the item came from, when known. */
   original?: string;
+  /** Only online (OneDrive, Google Drive…): reading the file would download it. */
+  online?: boolean;
 }
 
 /** An automatic organizing rule: files in `folder` that match are moved, trashed or tagged. */
