@@ -34,6 +34,9 @@ pub struct Entry {
     /// Trash view: where the item came from, when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     original: Option<String>,
+    /// Only online (OneDrive, Google Drive…): reading the file would download it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    online: bool,
 }
 
 #[derive(Serialize)]
@@ -78,6 +81,7 @@ pub fn remote_entry(name: String, path: String, is_dir: bool, is_symlink: bool, 
         group: None,
         rank: None,
         original: None,
+        online: false,
     }
 }
 
@@ -169,6 +173,7 @@ fn read_listing(path: &Path) -> Result<Listing, String> {
             group: None,
             rank: None,
             original: None,
+            online: crate::cloud::online_only(&item.path(), &meta),
         });
     }
     Ok(Listing {
@@ -198,6 +203,7 @@ fn zip_listing(path: &Path, zip: &Path, inner: &str) -> Result<Listing, String> 
             group: None,
             rank: None,
             original: None,
+            online: false,
         })
         .collect();
     Ok(Listing { path: s(path), parent: path.parent().map(s), crumbs: crumbs_for(path), entries })
@@ -240,8 +246,13 @@ pub fn home_dir() -> String {
     dirs::home_dir().map(|p| s(&p)).unwrap_or_else(|| "/".into())
 }
 
+/// Off the main thread: a sync app or a drive that doesn't answer must not freeze the UI.
 #[tauri::command]
-pub fn places() -> Vec<Place> {
+pub async fn places() -> Vec<Place> {
+    tauri::async_runtime::spawn_blocking(find_places).await.unwrap_or_default()
+}
+
+fn find_places() -> Vec<Place> {
     let mut out = Vec::new();
     let mut push = |name: &str, p: Option<PathBuf>, kind: &str| {
         if let Some(p) = p.filter(|p| p.is_dir()) {
@@ -255,6 +266,9 @@ pub fn places() -> Vec<Place> {
     push("ピクチャ", dirs::picture_dir(), "pictures");
     push("ミュージック", dirs::audio_dir(), "music");
     push("ムービー", dirs::video_dir(), "videos");
+
+    let cloud = crate::cloud::folders();
+    out.extend(cloud.iter().map(|(name, p)| Place { name: name.clone(), path: s(p), kind: "cloud".into(), ejectable: false }));
 
     // Volumes: local disks, USB drives and mounted network shares (SMB/NFS/AFP).
     #[cfg(target_os = "macos")]
@@ -272,7 +286,8 @@ pub fn places() -> Vec<Place> {
     #[cfg(windows)]
     for letter in b'A'..=b'Z' {
         let root = format!("{}:\\", letter as char);
-        if Path::new(&root).exists() {
+        // Google Drive's own drive is listed with the cloud folders.
+        if Path::new(&root).exists() && !cloud.iter().any(|(_, p)| p == Path::new(&root)) {
             let ejectable = crate::eject::ejectable(Path::new(&root));
             out.push(Place { name: root.clone(), path: root, kind: "volume".into(), ejectable });
         }
@@ -551,6 +566,7 @@ fn share_listing(path: &str, shares: Vec<String>) -> Listing {
                 group: None,
                 rank: None,
                 original: None,
+                online: false,
             })
             .collect(),
     }
@@ -565,6 +581,7 @@ fn entries_for(paths: impl IntoIterator<Item = String>) -> Vec<Entry> {
             let meta = fs::metadata(&path).ok()?;
             let name = path.file_name()?.to_string_lossy().into_owned();
             let is_dir = meta.is_dir();
+            let online = crate::cloud::online_only(&path, &meta);
             Some(Entry {
                 hidden: is_hidden(&name, &meta),
                 ext: if is_dir { String::new() } else { path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default() },
@@ -580,6 +597,7 @@ fn entries_for(paths: impl IntoIterator<Item = String>) -> Vec<Entry> {
                 group: None,
                 rank: None,
                 original: None,
+                online,
             })
         })
         .collect()
@@ -629,7 +647,7 @@ fn virtual_listing(path: &str, search: &crate::search::SearchIndex, migemo: &cra
                 return Err(format!("フォルダが見つかりません: {}", get("root")));
             }
             let min = get("min").parse().unwrap_or(1024);
-            let groups = crate::disktools::duplicates(&root, min, get("hidden") == "1");
+            let (groups, online) = crate::disktools::duplicates(&root, min, get("hidden") == "1");
             let mut entries = Vec::new();
             for (i, g) in groups.into_iter().enumerate() {
                 for mut e in entries_for(g.into_iter().map(|p| s(&p))) {
@@ -645,7 +663,8 @@ fn virtual_listing(path: &str, search: &crate::search::SearchIndex, migemo: &cra
                 }
             }
             let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| s(&root));
-            (format!("重複: {name}"), entries)
+            let left_out = if online > 0 { format!("（オンラインのみの {online} 件を除く）") } else { String::new() };
+            (format!("重複: {name}{left_out}"), entries)
         }
         "trash" => {
             let items = crate::disktools::trash_list()?;
@@ -673,6 +692,7 @@ fn virtual_listing(path: &str, search: &crate::search::SearchIndex, migemo: &cra
                         group: None,
                         rank: None,
                         original: None,
+                        online: false,
                     })
                 });
                 if let Some(mut e) = found {

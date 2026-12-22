@@ -85,6 +85,9 @@ export interface GrepDone {
   millis: number;
   truncated: boolean;
   cancelled: boolean;
+  /** Files left out because they are only online. */
+  online: number;
+  onlineBytes: number;
 }
 export interface GrepOpts {
   pattern: string;
@@ -96,6 +99,8 @@ export interface GrepOpts {
   subdirs: boolean;
   hidden: boolean;
   excludes: string[];
+  /** Also search online-only files, downloading them. */
+  online: boolean;
 }
 
 export interface GitInfo {
@@ -185,6 +190,10 @@ export const api = {
     invoke<SearchResult>("search_query", { query, kind, scope, limit, regex, caseSensitive, useMigemo, literal, nameOnly, sort, desc }),
   listDir: (path: string) => invoke<Listing>("list_dir", { path }),
   homeDir: () => invoke<string>("home_dir"),
+  /** Downloads an online-only file; resolves when it is on this computer. */
+  cloudFetch: (path: string) => invoke<void>("cloud_fetch", { path }),
+  /** Which of these files are only online, and their size together. */
+  cloudOnline: (paths: string[]) => invoke<{ paths: string[]; bytes: number }>("cloud_online", { paths }),
   places: () => invoke<Place[]>("places"),
   openPath: (path: string) => invoke<void>("open_path", { path }),
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),

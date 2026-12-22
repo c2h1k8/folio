@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 /// "YYYY-MM-DD HH:MM:SS" when the photo was taken, from EXIF (JPEG, HEIC, TIFF, PNG, WebP).
 fn taken(path: &Path) -> Option<String> {
     let f = fs::File::open(path).ok()?;
+    crate::cloud::allow(path);
     let exif = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(f)).ok()?;
     let field = [exif::Tag::DateTimeOriginal, exif::Tag::DateTimeDigitized, exif::Tag::DateTime]
         .iter()

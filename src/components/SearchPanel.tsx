@@ -503,7 +503,7 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
     if (rows.length) virt.scrollToIndex(sel, { align: "auto" });
   }, [sel, rows.length, virt]);
 
-  const start = async () => {
+  const start = async (online = false) => {
     if (!text) return;
     const id = ++grepSeq;
     runId.current = id;
@@ -515,7 +515,7 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
     try {
       await api.grepStart(id, {
         pattern: text, regex, caseSensitive, wholeWord: word, root, include, subdirs,
-        hidden: settings.searchHidden, excludes: settings.searchExcludes,
+        hidden: settings.searchHidden, excludes: settings.searchExcludes, online,
       });
     } catch (e) {
       setErr(String(e));
@@ -606,7 +606,7 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
         <span className="search-stat left">
           {err ? <span className="err">{err}</span>
             : running ? <><span className="spin" /> 検索中… {hits.length.toLocaleString()} 件</>
-            : done ? <>{done.files.toLocaleString()} ファイル中 {done.matchedFiles.toLocaleString()} ファイル · {done.hits.toLocaleString()} 件 · {(done.millis / 1000).toFixed(2)}秒{done.truncated && "（上限 20,000 件で打ち切り）"}</>
+            : done ? <>{done.files.toLocaleString()} ファイル中 {done.matchedFiles.toLocaleString()} ファイル · {done.hits.toLocaleString()} 件 · {(done.millis / 1000).toFixed(2)}秒{done.truncated && "（上限 20,000 件で打ち切り）"}{done.online > 0 && <> · オンラインのみの {done.online.toLocaleString()} ファイルは対象外 <button className="btn small ghost" onClick={() => void start(true)}>ダウンロードして検索（{formatSize(done.onlineBytes)}）</button></>}</>
             : <>Enter で検索。文字コード（UTF-8 / Shift_JIS / EUC-JP / UTF-16）は自動判別します</>}
         </span>
         <span className="search-stat">

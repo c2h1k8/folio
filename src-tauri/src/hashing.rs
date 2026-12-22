@@ -22,6 +22,7 @@ fn hash_one(path: &str) -> Result<FileHash, String> {
     if f.metadata().map(|m| m.is_dir()).unwrap_or(false) {
         return Err(format!("フォルダのハッシュ値は計算できません: {path}"));
     }
+    crate::cloud::allow(std::path::Path::new(path));
     let (mut sha, mut md) = (Sha256::new(), Md5::new());
     let mut buf = vec![0u8; 1 << 20];
     let mut size = 0u64;

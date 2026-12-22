@@ -5,6 +5,7 @@ mod disktools;
 mod eject;
 mod photos;
 mod clipboard;
+mod cloud;
 mod shellmenu;
 mod default_app;
 mod dragout;
@@ -127,6 +128,8 @@ pub fn run() {
             terminal::term_write,
             terminal::term_resize,
             terminal::term_close,
+            cloud::cloud_fetch,
+            cloud::cloud_online,
             fs_ops::list_dir,
             fs_ops::home_dir,
             fs_ops::places,

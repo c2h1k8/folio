@@ -1,5 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Preview as PreviewData } from "../api";
 import { useStore } from "../store";
 import { isSftp, localCopy } from "../sftp";
@@ -66,6 +66,30 @@ function PreviewBody({ entry, dateFormat, large = false }: { entry: Entry; dateF
   const remote = isSftp(entry.path);
   const [local, setLocal] = useState<string | null>(remote ? null : entry.path);
   const [tooBig, setTooBig] = useState(false);
+  // An online-only file (OneDrive, Google Drive…) is downloaded only when asked to.
+  const [fetching, setFetching] = useState<"no" | "busy" | "done" | "failed">("no");
+  // Google Drive's own drive on Windows doesn't tell which files are here.
+  const unsure = useStore((s) => s.places.some((p) => p.kind === "cloud" && /^[A-Z]:\\$/i.test(p.path) && entry.path.startsWith(p.path)));
+  const held = !!entry.online && fetching !== "done";
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const download = () => {
+    setFetching("busy");
+    void api.cloudFetch(entry.path).then(
+      () => {
+        if (alive.current) setFetching("done");
+        // The list still has it as online only.
+        const s = useStore.getState();
+        if (s.ready) void s.refresh(s.tab().id);
+      },
+      () => alive.current && setFetching("failed"),
+    );
+  };
   useEffect(() => {
     if (!remote || !mediaKind) return;
     let alive = true;
@@ -87,25 +111,35 @@ function PreviewBody({ entry, dateFormat, large = false }: { entry: Entry; dateF
   // falls back to HTML for contents it doesn't know, so a page named .pdf would run in Folio.
   const [pdfOk, setPdfOk] = useState<boolean | null>(null);
   useEffect(() => {
-    if (ext !== "pdf" || !local) return;
+    if (ext !== "pdf" || !local || held) return;
     let alive = true;
     void api.isPdf(local).then((ok) => alive && setPdfOk(ok), () => alive && setPdfOk(false));
     return () => {
       alive = false;
     };
-  }, [local, ext]);
+  }, [local, ext, held]);
 
   useEffect(() => {
-    if (mediaKind) return;
+    if (mediaKind || held) return;
     // Small delay so holding j/k doesn't read every file on the way.
     const read = isSftp(entry.path) ? api.sftpPreview : api.readPreview;
     const t = setTimeout(() => void read(entry.path).then(setData).catch(() => setFailed(true)), 120);
     return () => clearTimeout(t);
-  }, [entry.path, mediaKind]);
+  }, [entry.path, mediaKind, held]);
 
   const src = media && local ? convertFileSrc(local) : "";
   let body: React.ReactNode;
-  if (mediaKind && !local)
+  if (held)
+    body = (
+      <div className="preview-icon">
+        <FileIcon entry={entry} />
+        <p className="preview-note">
+          {fetching === "busy" ? "ダウンロード中…" : fetching === "failed" ? "ダウンロードできませんでした" : unsure ? "オンラインのみの可能性があるファイルです" : "オンラインのみのファイルです"}
+        </p>
+        {fetching !== "busy" && <button className="btn small preview-fetch" onClick={download}>{fetching === "failed" ? "もう一度" : "ダウンロードして表示"}</button>}
+      </div>
+    );
+  else if (mediaKind && !local)
     body = (
       <div className="preview-icon">
         <FileIcon entry={entry} />

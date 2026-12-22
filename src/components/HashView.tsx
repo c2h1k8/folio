@@ -12,6 +12,9 @@ export function HashView() {
   const paths = useStore((s) => s.hashes);
   const [res, setRes] = useState<FileHash[] | null>(null);
   const [err, setErr] = useState("");
+  /** Online-only files among them: asked about before they are downloaded. */
+  const [ask, setAsk] = useState<{ count: number; bytes: number } | null>(null);
+  const go = useRef<() => void>(() => {});
   const [clip, setClip] = useState("");
   const ref = useRef<HTMLDivElement>(null);
 
@@ -21,7 +24,15 @@ export function HashView() {
     setRes(null);
     setErr("");
     ref.current?.focus();
-    void api.fileHashes(paths).then((r) => alive && setRes(r), (e) => alive && setErr(errText(e)));
+    setAsk(null);
+    go.current = () => {
+      setAsk(null);
+      void api.fileHashes(paths).then((r) => alive && setRes(r), (e) => alive && setErr(errText(e)));
+    };
+    void api.cloudOnline(paths).then(
+      (o) => alive && (o.paths.length ? setAsk({ count: o.paths.length, bytes: o.bytes }) : go.current()),
+      (e) => alive && setErr(errText(e)),
+    );
     // A checksum on the clipboard (from a download page) is compared with the results.
     void navigator.clipboard.readText().then((t) => alive && setClip(/^[0-9a-f]{32}$|^[0-9a-f]{64}$/.test(cleanHash(t)) ? cleanHash(t) : ""), () => {});
     return () => {
@@ -46,13 +57,17 @@ export function HashView() {
         onKeyDown={(e) => {
           if (e.key === "Escape" || e.key === "Enter") {
             e.stopPropagation();
-            close();
+            if (ask && e.key === "Enter") {
+              e.preventDefault();
+              go.current();
+            } else close();
           }
         }}
       >
         <h3>ハッシュ値（{paths.length} ファイル）</h3>
         {err && <p className="err">{err}</p>}
-        {!res && !err && (
+        {ask && <p>オンラインのみのファイルが {ask.count} 個あります。計算するには {formatSize(ask.bytes)} をダウンロードします。</p>}
+        {!res && !err && !ask && (
           <p className="hash-busy">
             <span className="spin" /> 計算中…
           </p>
@@ -90,7 +105,8 @@ export function HashView() {
           </div>
         )}
         <div className="dialog-buttons">
-          <button className="btn primary" onClick={close}>閉じる</button>
+          <button className={ask ? "btn" : "btn primary"} onClick={close}>{ask ? "キャンセル" : "閉じる"}</button>
+          {ask && <button className="btn primary" onClick={() => go.current()}>ダウンロードして計算</button>}
         </div>
       </div>
     </div>

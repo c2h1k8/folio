@@ -167,7 +167,7 @@ export function Sidebar() {
     places: show("places") && (
       <div className={`side-group${fold("places")}`}>
         <SideTitle id="places" label="よく使う項目" />
-        {places.filter((p) => p.kind !== "volume").map((p) => (
+        {places.filter((p) => p.kind !== "volume" && p.kind !== "cloud").map((p) => (
           <SideItem key={p.path} label={p.name} title={p.path} dot={p.kind} on={activePath === p.path} drop={{ drop: "folder", path: p.path }} onClick={() => showFolder(p.path)} />
         ))}
         <SideItem label="ゴミ箱" title={`ゴミ箱の中を見る（${keyOf("go-trash")}）`} dot="trash" on={activePath === TRASH_URL} onClick={() => showFolder(TRASH_URL)} />
@@ -233,6 +233,14 @@ export function Sidebar() {
               ])
             }
           />
+        ))}
+      </div>
+    ),
+    cloud: show("cloud") && places.some((p) => p.kind === "cloud") && (
+      <div className={`side-group${fold("cloud")}`}>
+        <SideTitle id="cloud" label="クラウド" />
+        {places.filter((p) => p.kind === "cloud").map((p) => (
+          <SideItem key={p.path} label={p.name} title={p.path} dot="cloud" on={activePath === p.path} drop={{ drop: "folder", path: p.path }} onClick={() => showFolder(p.path)} />
         ))}
       </div>
     ),
