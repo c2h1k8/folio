@@ -106,7 +106,7 @@ interface State {
   batchRename: string[] | null;
   pendingKeys: string;
   filterFocus: string | null;
-  menu: { x: number; y: number; items: (MenuItemDef | null)[] } | null;
+  menu: { x: number; y: number; items: (MenuItemDef | null)[]; /** Opened with the keyboard: the first item is chosen. */ keyboard?: boolean } | null;
   dialog: Dialog | null;
   folderPicker: { title: string; onPick: (path: string) => void } | null;
   imageBatch: string[] | null;

@@ -101,19 +101,19 @@ function TabBar({ pane, index }: { pane: PaneT; index: number }) {
         x: e.clientX,
         y: e.clientY,
         items: [
-          { label: t.pinned ? "ピン留めを外す" : "タブをピン留め", keys: "g p", run: () => s().togglePin(index, i) },
+          { label: t.pinned ? "ピン留めを外す" : "タブをピン留め", cmd: "pin", run: () => s().togglePin(index, i) },
           { label: "タブを複製", run: () => s().newTab(index, t.path, undefined, true) },
           { label: "お気に入りに追加", run: () => A.addFavorite(t.path) },
           null,
-          { label: "新しいグループに入れる", keys: "g n", run: () => G.newGroup(index, i) },
+          { label: "新しいグループに入れる", cmd: "tab-group-new", run: () => G.newGroup(index, i) },
           ...pane.groups
             .filter((g) => g.id !== t.group)
             .map((g): MenuItemDef => ({ label: `グループ「${G.groupLabel(pane, g)}」に入れる`, color: G.GROUP_COLORS[g.color], run: () => G.addToGroup(index, i, g.id) })),
           ...(t.group ? [{ label: "グループから外す", run: () => G.ungroup(index, i) }] : []),
           null,
-          { label: "タブを閉じる", keys: "mod+w", disabled: t.pinned, run: () => s().closeTab(index, i) },
-          { label: "ほかのタブを閉じる", disabled: pane.tabs.length < 2, run: () => s().closeOtherTabs(index, i) },
-          { label: "閉じたタブを開き直す", keys: "mod+shift+t", disabled: !s().closedTabs.length, run: () => s().reopenTab() },
+          { label: "タブを閉じる", cmd: "closetab", disabled: t.pinned, run: () => s().closeTab(index, i) },
+          { label: "ほかのタブを閉じる", cmd: "closeothers", disabled: pane.tabs.length < 2, run: () => s().closeOtherTabs(index, i) },
+          { label: "閉じたタブを開き直す", cmd: "reopen", disabled: !s().closedTabs.length, run: () => s().reopenTab() },
         ],
       },
     });

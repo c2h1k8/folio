@@ -34,36 +34,36 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
   const here = s.tab().path;
   const shellPaths = shellMenuPaths(entry);
   return [
-    ...(D.isTrash(here) && entry ? [{ label: many ? `${sel.length} 項目を元の場所に戻す` : "元の場所に戻す", keys: "p b", run: () => void D.restoreFromTrash() }, null] : []),
+    ...(D.isTrash(here) && entry ? [{ label: many ? `${sel.length} 項目を元の場所に戻す` : "元の場所に戻す", cmd: "trash-restore", run: () => void D.restoreFromTrash() }, null] : []),
     ...(D.isDupes(here) ? [{ label: "複製をマーク（各グループの最も古いものを残す）", run: D.markDuplicateCopies }, null] : []),
     ...(entry
       ? [
-          { label: "開く", keys: "enter", run: () => void A.openEntry() },
-          ...(here.startsWith("folio://") && !D.isTrash(here) ? [{ label: "ファイルの場所を開く", keys: "h", run: () => A.openLocation() }] : []),
-          ...(entry.isDir ? [{ label: "新しいタブで開く", keys: "t", run: A.openInNewTab }] : []),
-          { label: "反対側のペインで開く", keys: "o", run: A.openInOtherPane },
-          { label: isMac ? "クイックルック" : "プレビュー", keys: "mod+y", run: A.quickLook },
+          { label: "開く", cmd: "open", run: () => void A.openEntry() },
+          ...(here.startsWith("folio://") && !D.isTrash(here) ? [{ label: "ファイルの場所を開く", cmd: "parent", run: () => A.openLocation() }] : []),
+          ...(entry.isDir ? [{ label: "新しいタブで開く", cmd: "opentab", run: A.openInNewTab }] : []),
+          { label: "反対側のペインで開く", cmd: "other", run: A.openInOtherPane },
+          { label: isMac ? "クイックルック" : "プレビュー", cmd: "quicklook", run: A.quickLook },
           ...(isMac ? [{ label: "プレビュー（Folio）", run: A.togglePreviewModal }] : []),
           null,
         ]
       : []),
-    { label: isMac ? "Finder で表示" : "エクスプローラで表示", run: () => void A.reveal() },
-    { label: "ターミナルで開く", run: () => void A.openTerminal() },
+    { label: isMac ? "Finder で表示" : "エクスプローラで表示", cmd: "reveal", run: () => void A.reveal() },
+    { label: "ターミナルで開く", cmd: "terminal", run: () => void A.openTerminal() },
     ...(shellPaths ? [{ label: "その他のオプション（エクスプローラのメニュー）", run: () => showShellMenu(shellPaths) }] : []),
     null,
     ...(entry
       ? [
-          { label: "コピー", keys: "mod+c", run: () => A.copy("copy") },
-          { label: "切り取り", keys: "mod+x", run: () => A.copy("cut") },
+          { label: "コピー", cmd: "copy", run: () => A.copy("copy") },
+          { label: "切り取り", cmd: "cut", run: () => A.copy("cut") },
         ]
       : []),
-    { label: "貼り付け", keys: "mod+v", disabled: !s.clipboard, run: () => void A.paste() },
+    { label: "貼り付け", cmd: "paste", disabled: !s.clipboard, run: () => void A.paste() },
     ...(entry
       ? [
-          { label: "複製", keys: "mod+d", run: () => void A.duplicate() },
-          { label: "パスをコピー", run: () => void A.copyPath() },
-          { label: "名前を変更", keys: "f2", disabled: many, run: A.startRename },
-          { label: "一括リネーム…", keys: "mod+shift+r", run: A.openBatchRename },
+          { label: "複製", cmd: "duplicate", run: () => void A.duplicate() },
+          { label: "パスをコピー", cmd: "copypath", run: () => void A.copyPath() },
+          { label: "名前を変更", cmd: "rename", disabled: many, run: A.startRename },
+          { label: "一括リネーム…", cmd: "batch-rename", run: A.openBatchRename },
         ]
       : []),
     null,
@@ -71,29 +71,42 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
       ? [null, ...s.settings.tagDefs.map((t, i) => ({
           label: `${entry.tags?.some((x) => x.name === t.name) ? "✓ " : ""}${t.name}`,
           color: TAG_COLORS[t.color],
-          keys: i < 7 ? `alt+${i + 1}` : undefined,
+          cmd: `tag-${i + 1}`,
           run: () => void O.toggleTag(t),
         }))]
       : []),
     null,
-    ...(entry && A.isArchiveFile(entry) ? [{ label: "ここに展開", keys: "z x", run: () => void A.zipExtractHere() }] : []),
-    ...(entry && !entry.isDir && /^(jpe?g|png|webp|gif|bmp|tiff?|heic|heif)$/.test(entry.ext) ? [{ label: "画像を変換・縮小…", keys: "c i", run: () => A.imageBatch() }, { label: "写真を撮影日で整理…", keys: "c p", run: A.photoOrganize }] : []),
-    ...(entry && !entry.isDir && entry.ext === "pdf" ? [{ label: "PDF を結合（マークした順）…", keys: "p m", run: () => A.pdfMerge() }] : []),
-    ...(entry ? [{ label: "zip に圧縮", keys: "z c", run: () => void A.zipCreate() }] : []),
-    ...(entry ? [{ label: "フォルダを選んでコピー…", keys: "shift+f5", run: () => A.transferTo(false) }, { label: "フォルダを選んで移動…", keys: "shift+f6", run: () => A.transferTo(true) }] : []),
-    { label: "フォルダのサイズを計算", keys: "c s", run: () => void A.computeDirSizes() },
-    { label: "容量の内訳", keys: "c u", run: () => void D.showUsage() },
-    { label: "重複ファイルを探す", keys: "c d", run: D.findDuplicates },
+    ...(entry && A.isArchiveFile(entry) ? [{ label: "ここに展開", cmd: "zip-extract", run: () => void A.zipExtractHere() }] : []),
+    ...(entry && !entry.isDir && /^(jpe?g|png|webp|gif|bmp|tiff?|heic|heif)$/.test(entry.ext) ? [{ label: "画像を変換・縮小…", cmd: "image-batch", run: () => A.imageBatch() }, { label: "写真を撮影日で整理…", cmd: "photo-organize", run: A.photoOrganize }] : []),
+    ...(entry && !entry.isDir && entry.ext === "pdf" ? [{ label: "PDF を結合（マークした順）…", cmd: "pdf-merge", run: () => A.pdfMerge() }] : []),
+    ...(entry ? [{ label: "zip に圧縮", cmd: "zip-create", run: () => void A.zipCreate() }] : []),
+    ...(entry ? [{ label: "フォルダを選んでコピー…", cmd: "copy-to", run: () => A.transferTo(false) }, { label: "フォルダを選んで移動…", cmd: "move-to", run: () => A.transferTo(true) }] : []),
+    { label: "フォルダのサイズを計算", cmd: "dir-size", run: () => void A.computeDirSizes() },
+    { label: "容量の内訳", cmd: "usage", run: () => void D.showUsage() },
+    { label: "重複ファイルを探す", cmd: "dupes", run: D.findDuplicates },
     null,
-    { label: "新規フォルダ", keys: "mod+shift+n", run: () => void A.newFolder() },
-    { label: "新規ファイル", keys: "mod+alt+n", run: () => void A.newFile() },
-    { label: entry?.isDir ? "お気に入りに追加" : "このフォルダをお気に入りに追加", run: () => A.addFavorite() },
+    { label: "新規フォルダ", cmd: "mkdir", run: () => void A.newFolder() },
+    { label: "新規ファイル", cmd: "mkfile", run: () => void A.newFile() },
+    { label: entry?.isDir ? "お気に入りに追加" : "このフォルダをお気に入りに追加", cmd: "favorite", run: () => A.addFavorite() },
     ...(entry
       ? [null, D.isTrash(here)
-          ? { label: many ? `${sel.length} 項目を完全に削除` : "完全に削除", keys: "mod+backspace", danger: true, run: () => void A.trash() }
-          : { label: many ? `${sel.length} 項目をゴミ箱に入れる` : "ゴミ箱に入れる", keys: "mod+backspace", danger: true, run: () => void A.trash() }]
+          ? { label: many ? `${sel.length} 項目を完全に削除` : "完全に削除", cmd: "trash", danger: true, run: () => void A.trash() }
+          : { label: many ? `${sel.length} 項目をゴミ箱に入れる` : "ゴミ箱に入れる", cmd: "trash", danger: true, run: () => void A.trash() }]
       : []),
   ];
+}
+
+/** The right-click menu from the keyboard, next to the item under the cursor. Like every command
+ * it's for the marked items when there are any. */
+export function openCursorMenu() {
+  const { entry } = A.current();
+  const pane = document.querySelector(".pane.active");
+  const row = pane?.querySelector(".row.cursor, .col-row.cursor, .cell.cursor");
+  const box = (row ?? pane?.querySelector(".flist"))?.getBoundingClientRect();
+  if (!box) return;
+  const x = box.left + Math.min(row ? 40 : 12, box.width / 2);
+  const y = row ? Math.min(box.bottom, window.innerHeight) : box.top + 12;
+  useStore.getState().set({ menu: { x, y, items: fileMenu(entry), keyboard: true } });
 }
 
 export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; active: boolean }) {
@@ -259,7 +272,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                     {canExpand && (
                       <span
                         className={`disclose${entry.isDir ? "" : " none"}${tab.expanded && entry.path in tab.expanded ? " open" : ""}`}
-                        title={entry.isDir ? "その場で開く / 閉じる（z a）" : undefined}
+                        title={entry.isDir ? "その場で開く / 閉じる" : undefined}
                         onMouseDown={(e) => entry.isDir && e.stopPropagation()}
                         onDoubleClick={(e) => entry.isDir && e.stopPropagation()}
                         onClick={(e) => {
@@ -380,7 +393,7 @@ function GridView(props: {
   const cols = Math.max(1, Math.floor((width - 12) / THUMB));
   A.gridCols.set(tab.id, cols);
   const rows = Math.ceil(entries.length / cols);
-  const virt = useVirtualizer({ count: rows, getScrollElement: () => ref.current, estimateSize: () => THUMB + 22, overscan: 3 });
+  const virt = useVirtualizer({ count: rows, getScrollElement: () => ref.current, estimateSize: () => A.GRID_ROW, overscan: 3 });
   useEffect(() => {
     if (entries.length) virt.scrollToIndex(Math.floor(tab.cursor / cols), { align: "auto" });
   }, [tab.cursor, cols, entries.length, virt]);

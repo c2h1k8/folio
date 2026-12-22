@@ -305,7 +305,8 @@ export interface Dialog {
 
 export interface MenuItemDef {
   label: string;
-  keys?: string;
+  /** The command it does: its shortcut (as set by the user) is shown. */
+  cmd?: string;
   danger?: boolean;
   disabled?: boolean;
   /** A colour dot before the label (tags). */

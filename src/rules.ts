@@ -98,18 +98,21 @@ export async function planRules(rules: Rule[]): Promise<{ plan: RulePlanItem[]; 
 export async function runPlan(plan: RulePlanItem[]): Promise<number> {
   const s = S();
   const undo: (() => Promise<void>)[] = [];
+  const redo: (() => Promise<void>)[] = [];
   let done = 0;
   const moves = plan.filter((p) => p.action === "move" && p.dest);
   if (moves.length) {
     const sep = (p: string) => sepOf(p);
     const moved = await api.moveToPaths(moves.map((m) => ({ from: m.path, to: `${m.dest}${sep(m.dest!)}${m.name}` })), true);
     undo.push(async () => void (await api.moveToPaths(moved.map((m) => ({ from: m.to, to: m.from })))));
+    redo.push(async () => void (await api.moveToPaths(moved)));
     done += moved.length;
   }
   const trash = plan.filter((p) => p.action === "trash").map((p) => p.path);
   if (trash.length) {
-    const items = await api.trashPaths(trash);
+    let items = await api.trashPaths(trash);
     undo.push(() => api.untrash(items));
+    redo.push(async () => void (items = await api.trashPaths(trash)));
     done += trash.length;
   }
   const byTag = new Map<string, string[]>();
@@ -123,9 +126,11 @@ export async function runPlan(plan: RulePlanItem[]): Promise<number> {
     const tag = def;
     await api.setTag(paths, tag, true);
     undo.push(async () => void (await api.setTag(paths, tag, false)));
+    redo.push(async () => void (await api.setTag(paths, tag, true)));
     done += paths.length;
   }
-  if (undo.length) recordUndo("整理ルール", async () => void (await Promise.all(undo.map((u) => u()))));
+  const all = (list: (() => Promise<void>)[]) => async () => void (await Promise.all(list.map((f) => f())));
+  if (undo.length) recordUndo("整理ルール", all(undo), all(redo));
   S().panes.forEach((p) => void S().refresh(p.tabs[p.active].id));
   return done;
 }

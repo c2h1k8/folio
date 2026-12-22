@@ -1,13 +1,13 @@
 import { api, errText, type Choice, type JobDone } from "./api";
 import { runJob } from "./jobs";
 import { runInTerminal } from "./terminal";
-import { recordUndo, undoButton } from "./undo";
+import { recordCreated, recordUndo, undoButton } from "./undo";
 import { isSftp, removeCreated, sftpTransfer } from "./sftp";
 import { isMac } from "./platform";
 import { mountRoot, onTabReloaded, remoteUrl, paneCount, useStore, viewKey, withSizes } from "./store";
 import type { Entry, Layout, SortKey, Tab, ViewMode } from "./types";
 import { depthOf, visibleEntries } from "./view";
-import { sidebarOrderOf } from "./settings";
+import { ROW_HEIGHT, sidebarOrderOf } from "./settings";
 
 const S = () => useStore.getState();
 
@@ -64,7 +64,7 @@ export async function toggleExpand(tabId: string, path: string, open?: boolean) 
   }
 }
 
-/** z a: open / close the folder under the cursor (on an item inside one, close that folder). */
+/** Open / close the folder under the cursor (on an item inside one, close that folder). */
 export function toggleExpandHere() {
   const { tab, entry } = current();
   if (!entry || (tab.view && tab.view !== "list")) return;
@@ -114,6 +114,20 @@ export const moveCursor = (delta: number, extend = false) => {
   const cols = tab.view === "grid" ? (gridCols.get(tab.id) ?? 1) : 1;
   setCursor(tab.cursor + delta * cols, extend);
 };
+
+/** Height of a row of thumbnails. */
+export const GRID_ROW = 154;
+
+/** Moves by screens of the list (0.5 = half a screen), whatever the window and row height. */
+export function movePage(pages: number) {
+  const { s, tab } = current();
+  const el = document.querySelector<HTMLElement>(".pane.active .flist-scroll, .pane.active .col-main");
+  const grid = !!el?.classList.contains("grid-view");
+  const rows = Math.floor((el?.clientHeight ?? 0) / (grid ? GRID_ROW : ROW_HEIGHT[s.settings.density])) || 15;
+  // A whole page keeps one row of the last one in sight.
+  const n = Math.max(1, Math.abs(pages) >= 1 ? rows - 1 : Math.floor(rows / 2));
+  setCursor(tab.cursor + Math.sign(pages) * n * (grid ? (gridCols.get(tab.id) ?? 1) : 1));
+}
 
 export function toggleMark(advance = true) {
   const { tab, entry } = current();
@@ -240,6 +254,15 @@ export function nextTab(delta: number) {
   const s = S();
   const pane = s.panes[s.activePane];
   s.activateTab(s.activePane, (pane.active + delta + pane.tabs.length) % pane.tabs.length);
+}
+
+/** Moves the active tab one place along the tab bar. */
+export function shiftTab(delta: 1 | -1) {
+  const s = S();
+  const { active, tabs } = s.panes[s.activePane];
+  if (active + delta < 0 || active + delta >= tabs.length) return;
+  // The place is counted before the tab is taken out: one further when moving right.
+  s.moveTab(s.activePane, active, s.activePane, delta > 0 ? active + 2 : active - 1);
 }
 
 const LAYOUTS: Layout[] = ["single", "cols", "rows", "quad"];
@@ -398,7 +421,7 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
     if (move) return void s.toast({ kind: "info", text: "zip の中の項目は移動できません（コピーで取り出せます）" });
     try {
       const created = await busy("取り出し", () => api.zipExtract(paths, dest));
-      recordUndo("取り出し", async () => void (await api.trashPaths(created)));
+      recordCreated("取り出し", created);
       s.toast({ kind: "success", text: `${created.length} 項目を取り出しました` });
       return created;
     } catch (e) {
@@ -413,14 +436,17 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
     let op: ReturnType<typeof recordUndo> | undefined;
     if (d.moved.length) {
       if (move) {
-        const back = d.moved.map(([from, to]) => ({ from: to, to: from }));
-        op = recordUndo("移動", async () => {
-          const r = await runJob("移動を元に戻す", () => api.jobRestore(back));
+        const put = async (label: string, pairs: { from: string; to: string }[]) => {
+          const r = await runJob(label, () => api.jobRestore(pairs));
           if (r.error) throw r.error;
-        });
+        };
+        op = recordUndo(
+          "移動",
+          () => put("移動を元に戻す", d.moved.map(([from, to]) => ({ from: to, to: from }))),
+          () => put("移動をやり直す", d.moved.map(([from, to]) => ({ from, to }))),
+        );
       } else {
-        const created = d.created;
-        op = recordUndo("コピー", async () => void (await api.trashPaths(created)));
+        op = recordCreated("コピー", d.created);
       }
     }
     if (d.cancelled) s.toast({ kind: "info", text: `${verb}を中止しました（済んだ分はそのままです）` });
@@ -501,8 +527,12 @@ export async function trash(skipConfirm = false) {
     return;
   }
   try {
-    const items = await api.trashPaths(paths);
-    const op = recordUndo("ゴミ箱に入れる", () => api.untrash(items));
+    let items = await api.trashPaths(paths);
+    const op = recordUndo(
+      "ゴミ箱に入れる",
+      () => api.untrash(items),
+      async () => void (items = await api.trashPaths(paths)),
+    );
     s.toast({ kind: "success", text: `${paths.length} 項目をゴミ箱に移動しました`, action: undoButton(op) });
     s.patchTab(tab.id, { marked: [] });
   } catch (e) {
@@ -579,9 +609,8 @@ export async function commitRename(tabId: string, path: string, newName: string,
     const remote = isSftp(path);
     const to = remote ? await api.sftpRename(path, newName) : await api.renamePath(path, newName);
     const oldName = nameOf(path);
-    const op = recordUndo("名前の変更", async () =>
-      void (remote ? await api.sftpRename(to, oldName) : await api.renameBatch([{ from: to, to: oldName }])),
-    );
+    const rename = async (from: string, name: string) => void (remote ? await api.sftpRename(from, name) : await api.renameBatch([{ from, to: name }]));
+    const op = recordUndo("名前の変更", () => rename(to, oldName), () => rename(path, newName));
     if (report) s.toast({ kind: "success", text: `名前を「${newName}」に変更しました`, action: undoButton(op) });
     await focusName(tabId, newName);
   } catch (e) {
@@ -620,7 +649,8 @@ export async function newFolder() {
   try {
     const remote = isSftp(tab.path);
     const path = remote ? await api.sftpCreate(tab.path, name, true) : await api.createDir(tab.path, name);
-    recordUndo("新規フォルダ", async () => void (remote ? await api.sftpRemove([path]) : await api.trashPaths([path])));
+    if (remote) recordUndo("新規フォルダ", async () => void (await api.sftpRemove([path])));
+    else recordCreated("新規フォルダ", [path]);
     // Like Finder: the new folder is created and its name is ready to type over.
     await focusName(tab.id, name, path);
   } catch (e) {
@@ -635,7 +665,8 @@ export async function newFile() {
   try {
     const remote = isSftp(tab.path);
     const path = remote ? await api.sftpCreate(tab.path, name, false) : await api.createFile(tab.path, name);
-    recordUndo("新規ファイル", async () => void (remote ? await api.sftpRemove([path]) : await api.trashPaths([path])));
+    if (remote) recordUndo("新規ファイル", async () => void (await api.sftpRemove([path])));
+    else recordCreated("新規ファイル", [path]);
     await focusName(tab.id, name, path);
   } catch (e) {
     s.toast({ kind: "error", text: errText(e) });
@@ -686,6 +717,30 @@ export function togglePreview() {
 export function toggleSidebar() {
   const s = S();
   s.updateSettings({ showSidebar: !s.settings.showSidebar });
+}
+
+const focusList = () => document.querySelector<HTMLElement>(".pane.active .flist-scroll")?.focus();
+
+/** To the folder tree in the sidebar (shown and unfolded if needed), or back to the list from it. */
+export function focusTree() {
+  const at = document.activeElement as HTMLElement | null;
+  if (at?.classList.contains("tree-item")) {
+    at.blur();
+    return focusList();
+  }
+  const s = S();
+  if (s.settings.sidebarHidden.includes("tree")) return void s.toast({ kind: "info", text: "フォルダのツリーは、設定でサイドバーに表示しないようになっています" });
+  if (!s.settings.showSidebar) toggleSidebar();
+  if (s.settings.sidebarCollapsed.includes("tree")) toggleSidebarFold("tree");
+  // A sidebar that was hidden reads its folders first: wait a little for the one on screen.
+  const go = (tries: number) => {
+    const row = document.querySelector<HTMLElement>(".tree-item.on") ?? (tries <= 0 ? document.querySelector<HTMLElement>(".tree-item") : null);
+    if (row) {
+      row.focus();
+      row.scrollIntoView({ block: "nearest" });
+    } else if (tries > 0) setTimeout(() => go(tries - 1), 50);
+  };
+  requestAnimationFrame(() => go(8));
 }
 
 export function openInOtherPane() {
@@ -1039,7 +1094,8 @@ export async function applyBatchRename(items: { from: string; to: string }[]) {
     s.toast({ kind: "success", text: `${done.length} 項目の名前を変更しました` });
     if (done.length) {
       const back = done.map(([from, to]) => ({ from: to, to: nameOf(from) }));
-      recordUndo("一括リネーム", async () => void (await api.renameBatch(back)));
+      const again = done.map(([from, to]) => ({ from, to: nameOf(to) }));
+      recordUndo("一括リネーム", async () => void (await api.renameBatch(back)), async () => void (await api.renameBatch(again)));
     }
     refreshPath(current().tab.path);
   } catch (e) {
@@ -1127,7 +1183,7 @@ export async function zipCreate() {
   try {
     const out = await busy("圧縮", () => api.zipCreate(paths, `${tab.path.replace(/[\\/]$/, "")}${sep}${base}.zip`));
     s.toast({ kind: "success", text: `${nameOf(out)} を作りました` });
-    recordUndo("圧縮", async () => void (await api.trashPaths([out])));
+    recordCreated("圧縮", [out]);
     await s.refresh(tab.id);
     s.patchTab(tab.id, { restoreName: nameOf(out) });
   } catch (e) {
@@ -1143,7 +1199,7 @@ export async function zipExtractHere() {
   for (const z of zips) {
     try {
       const out = await busy(`${z.name} を展開`, () => api.zipExtractHere(z.path));
-      recordUndo("展開", async () => void (await api.trashPaths([out])));
+      recordCreated("展開", [out]);
       s.toast({ kind: "success", text: `${nameOf(out)} に展開しました` });
     } catch (e) {
       s.toast({ kind: "error", text: `展開できません: ${errText(e)}` });
@@ -1202,7 +1258,7 @@ export function pdfMerge() {
         const sep = tab.path.includes("\\") ? "\\" : "/";
         void busy("結合", () => api.pdfMerge(paths, `${tab.path.replace(/[\\/]$/, "")}${sep}${file}`))
           .then(async (out) => {
-            recordUndo("PDF の結合", async () => void (await api.trashPaths([out])));
+            recordCreated("PDF の結合", [out]);
             s.toast({ kind: "success", text: `${nameOf(out)} を作りました` });
             await s.refresh(tab.id);
             s.patchTab(tab.id, { restoreName: nameOf(out) });

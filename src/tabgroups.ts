@@ -135,6 +135,14 @@ export function shownInBar(p: Pane, i: number): boolean {
   return !g?.collapsed || i === p.active;
 }
 
+/** The nth tab as the tab bar shows them (-1: the last). */
+export function goToTab(n: number) {
+  const s = S();
+  const p = s.panes[s.activePane];
+  const i = p.tabs.map((_, k) => k).filter((k) => shownInBar(p, k)).at(n);
+  if (i !== undefined) s.activateTab(s.activePane, i);
+}
+
 /* commands: on the active tab */
 const activeTab = () => {
   const s = S();

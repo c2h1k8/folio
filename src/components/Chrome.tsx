@@ -667,6 +667,43 @@ export function ContextMenu() {
   const menu = useStore((s) => s.menu);
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
+  const [sel, setSel] = useState(-1);
+  // Trim separators at the ends and doubled ones.
+  const items = (menu?.items ?? []).filter((it, i, all) => it || (i > 0 && i < all.length - 1 && all[i - 1]));
+
+  // ↑ ↓ (j k) choose, Enter runs, Esc closes. Other keys go on to the shortcuts.
+  useEffect(() => {
+    if (!menu) return;
+    const usable = items.flatMap((it, i) => (it && !it.disabled ? [i] : []));
+    let at = menu.keyboard ? (usable[0] ?? -1) : -1;
+    setSel(at);
+    const move = (i: number | undefined) => {
+      if (i === undefined) return;
+      at = i;
+      setSel(i);
+      ref.current?.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" });
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (composing(e)) return;
+      const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+      const k = usable.indexOf(at);
+      if (!plain) return;
+      if (e.key === "ArrowDown" || e.key === "j") move(usable[(k + 1) % usable.length]);
+      else if (e.key === "ArrowUp" || e.key === "k") move(usable[k <= 0 ? usable.length - 1 : k - 1]);
+      else if (e.key === "Home") move(usable[0]);
+      else if (e.key === "End") move(usable.at(-1));
+      else if (e.key === "Escape") useStore.getState().set({ menu: null });
+      else if (e.key === "Enter" && at >= 0) {
+        useStore.getState().set({ menu: null });
+        items[at]?.run();
+      } else return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menu]);
 
   useEffect(() => {
     if (!menu) return;
@@ -685,15 +722,14 @@ export function ContextMenu() {
   }, [menu]);
 
   if (!menu) return null;
-  // Trim separators at the ends and doubled ones.
-  const items = menu.items.filter((it, i, all) => it || (i > 0 && i < all.length - 1 && all[i - 1]));
   return (
     <div ref={ref} className="ctxmenu" style={{ left: pos.x, top: pos.y }} onMouseDown={(e) => e.stopPropagation()}>
       {items.map((it, i) =>
         it ? (
           <button
             key={i}
-            className={it.danger ? "danger" : ""}
+            data-i={i}
+            className={`${it.danger ? "danger" : ""}${i === sel ? " sel" : ""}`}
             disabled={it.disabled}
             onClick={() => { useStore.getState().set({ menu: null }); it.run(); }}
           >
@@ -701,7 +737,7 @@ export function ContextMenu() {
               {it.color && <span className="tag-dot" style={{ background: it.color }} />}
               {it.label}
             </span>
-            {it.keys && <kbd>{formatBinding(it.keys)}</kbd>}
+            {it.cmd && keyOf(it.cmd) && <kbd>{keyOf(it.cmd)}</kbd>}
           </button>
         ) : (
           <hr key={i} />

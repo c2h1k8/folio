@@ -232,8 +232,8 @@ kbd {
   box-shadow: 0 18px 50px -12px rgba(0,0,0,.7); animation: pop .1s ease-out;
 }
 .ctxmenu button { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 24px; height: 28px; padding: 0 10px; border-radius: 6px; text-align: left; }
-.ctxmenu button:hover { background: var(--accent-soft); }
-.ctxmenu button.danger:hover { background: rgba(255,107,129,.14); color: var(--err); }
+.ctxmenu button:hover, .ctxmenu button.sel { background: var(--accent-soft); }
+.ctxmenu button.danger:hover, .ctxmenu button.danger.sel { background: rgba(255,107,129,.14); color: var(--err); }
 .ctxmenu hr { border: 0; border-top: 1px solid var(--line-2); margin: 4px 6px; }
 
 /* ───── toasts ───── */

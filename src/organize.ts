@@ -55,7 +55,7 @@ export async function toggleTag(tag: TagDef, paths = selection(), force?: boolea
   const on = force ?? !paths.every((p) => byPath.get(p)?.tags?.some((t) => t.name === tag.name));
   try {
     await api.setTag(paths, tag, on);
-    recordUndo(on ? "タグを付ける" : "タグを外す", () => api.setTag(paths, tag, !on));
+    recordUndo(on ? "タグを付ける" : "タグを外す", () => api.setTag(paths, tag, !on), () => api.setTag(paths, tag, on));
     s.toast({ kind: "success", text: `${paths.length} 項目${on ? "に" : "から"}「${tag.name}」${on ? "を付けました" : "を外しました"}` });
   } catch (e) {
     s.toast({ kind: "error", text: errText(e) });
@@ -116,7 +116,8 @@ function otherPaneIdx() {
 }
 
 /** Marks what differs between this folder and the other pane's (by name, size and date). */
-export function compare() {
+/** `hint`: the keys for what can be done next (from commands.ts, which imports this file). */
+export function compare(hint = "") {
   const s = S();
   const o = otherPaneIdx();
   if (o === null) return s.toast({ kind: "info", text: "分割表示にすると、左右のフォルダを比較できます" });
@@ -139,7 +140,7 @@ export function compare() {
   s.patchTab(a.id, { compare: ca });
   s.patchTab(b.id, { compare: cb });
   const diff = Object.values(ca).filter((v) => v === "only" || v === "newer").length;
-  s.toast({ kind: "info", text: `比較: こちらにだけある・新しいもの ${diff} 項目（c y で反対側へ同期、c m でそれらをマーク）` });
+  s.toast({ kind: "info", text: `比較: こちらにだけある・新しいもの ${diff} 項目${hint && `（${hint}）`}` });
 }
 
 export function clearCompare() {
@@ -171,7 +172,7 @@ export async function syncToOther() {
   if (d.error) s.toast({ kind: "error", text: d.error });
   else s.toast({ kind: "success", text: `${d.created.length} 項目を反対側へ同期しました` });
   for (const p of s.panes) void s.refresh(p.tabs[p.active].id);
-  setTimeout(compare, 400);
+  setTimeout(() => compare(), 400);
 }
 
 /* ---------- Migemo in the folder filter ---------- */
