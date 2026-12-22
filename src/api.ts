@@ -181,6 +181,7 @@ export const api = {
   openInEditor: (template: string, path: string, line: number) => invoke<void>("open_in_editor", { template, path, line }),
   showMain: () => invoke<void>("show_main"),
   hideMain: () => invoke<void>("hide_main"),
+  setAppIcon: (small: { size: number; rgba: number[] }, big: { size: number; rgba: number[] }) => invoke<void>("set_app_icon", { small, big }),
   hideQuick: () => invoke<void>("hide_quick"),
   openInMain: (paths: string[]) => invoke<void>("open_in_main", { paths }),
   setQuickHotkey: (accel: string) => invoke<void>("set_quick_hotkey", { accel }),

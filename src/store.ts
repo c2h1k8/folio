@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api, errText } from "./api";
 import { toAccelerator } from "./platform";
 import { loadVisits, recordVisit } from "./frecency";
+import { applyAppIcon } from "./appicon";
 import { applyAppearance, DEFAULT_SETTINGS, mergeSettings } from "./settings";
 import type { Dialog, FolderView, Layout, Listing, MenuItemDef, Pane, Place, RulePlanItem, Server, Settings, SortKey, Tab, TabGroup, Toast, ViewMode } from "./types";
 import { visibleEntries } from "./view";
@@ -228,6 +229,7 @@ export const useStore = create<State>((set, get) => ({
     const settings: Settings = mergeSettings(parse(rawSettings) as Partial<Settings>);
     const saved = settings.startup === "restore" ? (parse(rawSession) as SavedSession | null) : null;
     applyAppearance(settings);
+    applyAppIcon(settings.accent);
 
     const panes = panesFrom(saved, home);
     set({
@@ -435,6 +437,7 @@ export const useStore = create<State>((set, get) => ({
     if (settings.quickHotkey !== s.settings.quickHotkey) applyHotkey(settings);
     if (settings.winSnap !== s.settings.winSnap || settings.winSnapKeys !== s.settings.winSnapKeys) applySnapKeys(settings);
     applyAppearance(settings);
+    applyAppIcon(settings.accent);
     save("settings", settings, 200);
   },
 

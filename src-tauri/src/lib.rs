@@ -1,4 +1,5 @@
 mod appearance;
+mod appicon;
 mod archive;
 mod hashing;
 mod disktools;
@@ -90,6 +91,7 @@ pub fn run() {
         .on_menu_event(|app, event| menu::forward(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             appearance::window_material,
+            appicon::set_app_icon,
             hashing::file_hashes,
             sftp::sftp_login,
             sftp::sftp_rename,

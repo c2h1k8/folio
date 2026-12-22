@@ -108,8 +108,14 @@ pub fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let sep = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(app, &[&open, &search, &sep()?, &settings, &sep()?, &quit])?;
 
-    TrayIconBuilder::with_id("folio")
-        .icon_templated(Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+    // macOS tints a black image to suit the menu bar. Elsewhere it's shown as it is, so it's the
+    // app's icon in the default colour until the page sends one in the accent colour (appicon.rs).
+    let tray = TrayIconBuilder::with_id("folio");
+    #[cfg(target_os = "macos")]
+    let tray = tray.icon_templated(Image::from_bytes(include_bytes!("../icons/tray.png"))?);
+    #[cfg(not(target_os = "macos"))]
+    let tray = tray.icon(Image::from_bytes(include_bytes!("../icons/32x32.png"))?);
+    tray
         .tooltip("Folio")
         .menu(&menu)
         .show_menu_on_left_click(cfg!(target_os = "macos"))
