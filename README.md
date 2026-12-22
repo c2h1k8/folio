@@ -1,4 +1,10 @@
+<img src="src/assets/logo.svg" width="72" alt="">
+
 # Folio
+
+**枝をたどり、葉に届く。**
+
+Folder から生まれた名前に、「葉」を意味するラテン語 *folium* を重ねました。フォルダは枝、ファイルは葉。2 枚の葉は、並んだ 2 つのペインを表しています。
 
 キーボード中心で、見た目も洗練されたクロスプラットフォーム（macOS / Windows）ファイラー。
 Tauri 2（Rust）+ React + TypeScript 製。

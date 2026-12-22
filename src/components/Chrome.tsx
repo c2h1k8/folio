@@ -11,6 +11,7 @@ import { LayoutIcon, PlaceIcon } from "./Icon";
 import * as O from "../organize";
 import { SIDEBAR_GROUPS, TAG_COLORS, sidebarOrderOf } from "../settings";
 import { FavTree } from "./FavTree";
+import logo from "../assets/logo.svg";
 import { FolderTree } from "./FolderTree";
 import { TRASH_URL } from "../disktools";
 import { forgetVisit, frecent } from "../frecency";
@@ -33,7 +34,7 @@ export function TitleBar() {
   return (
     <header className={`titlebar${isMac ? " mac" : ""}`} data-tauri-drag-region>
       <div className="brand" data-tauri-drag-region>
-        <span className="brand-mark">F</span>
+        <img className="brand-mark" src={logo} alt="" draggable={false} />
         <span className="brand-name" data-tauri-drag-region>Folio</span>
         {import.meta.env.DEV && <span className="dev-badge" title="開発版（インストール版とは設定・状態が別です）">DEV</span>}
       </div>

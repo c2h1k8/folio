@@ -1,3 +1,4 @@
+import logo from "../assets/logo.svg";
 import { getVersion } from "@tauri-apps/api/app";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -1160,7 +1161,7 @@ function About() {
     <>
       <h2>情報</h2>
       <div className="about">
-        <span className="brand-mark big">F</span>
+        <img className="brand-mark big" src={logo} alt="" draggable={false} />
         <div>
           <div className="about-name">Folio {import.meta.env.DEV && <span className="dev-badge">DEV</span>}</div>
           <div className="set-desc">バージョン {version}</div>
