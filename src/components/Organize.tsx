@@ -109,7 +109,11 @@ export function PhotoOrganize() {
     const s = useStore.getState();
     try {
       const moved = await api.moveToPaths(plan.filter((p) => p.from !== p.to).map(({ from, to }) => ({ from, to })), true);
-      recordUndo("写真の整理", async () => void (await api.moveToPaths(moved.map((m) => ({ from: m.to, to: m.from })))));
+      recordUndo(
+        "写真の整理",
+        async () => void (await api.moveToPaths(moved.map((m) => ({ from: m.to, to: m.from })))),
+        async () => void (await api.moveToPaths(moved)),
+      );
       s.toast({ kind: "success", text: `${moved.length} 枚を撮影日で整理しました` });
       s.panes.forEach((p) => void s.refresh(p.tabs[p.active].id));
     } catch (e) {

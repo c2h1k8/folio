@@ -48,7 +48,6 @@ export function onKeyDown(e: KeyboardEvent) {
   // Dialogs and text fields handle their own keys.
   if (s.paletteOpen || s.settingsOpen || s.dialog || s.groupEditor || s.folderPicker || s.imageBatch || s.hashes || s.searchOpen || s.batchRename || useJobs.getState().conflicts.length) return;
   if ((e.target as HTMLElement).closest("input, textarea, select")) return;
-  if (s.menu) s.set({ menu: null });
   if (s.previewModal && e.key === "Escape") {
     e.preventDefault();
     s.set({ previewModal: false });
@@ -65,7 +64,18 @@ export function onKeyDown(e: KeyboardEvent) {
 
   const chord = chordOf(e);
   if (!chord) return;
+  // The menu takes ↑ ↓ Enter Esc itself; any other key closes it and does what it always does.
+  if (s.menu) s.set({ menu: null });
+  if (e.key === "ContextMenu") swallowNativeMenu();
   rebuild();
+
+  // Esc half way through a sequence only takes the sequence back (marks and the filter stay).
+  if (pending.length && chord === "escape") {
+    setPending([]);
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
 
   const tryRun = (seq: string[]): boolean => {
     const key = seq.join(" ");
@@ -95,8 +105,22 @@ export function onKeyDown(e: KeyboardEvent) {
   }
 }
 
+/** The menu key also makes the web view send its own contextmenu event as it's let go: ignore that one. */
+function swallowNativeMenu() {
+  const stop = (ev: Event) => {
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+  };
+  const done = () => {
+    window.removeEventListener("keyup", done, true);
+    setTimeout(() => window.removeEventListener("contextmenu", stop, true), 100);
+  };
+  window.addEventListener("contextmenu", stop, true);
+  window.addEventListener("keyup", done, true);
+}
+
 /** Commands that keep the large preview open: it follows the cursor, as Quick Look does. */
-const IN_PREVIEW = new Set(["down", "up", "extend-down", "extend-up", "top", "bottom", "pagedown", "pageup", "mark"]);
+const IN_PREVIEW = new Set(["down", "up", "extend-down", "extend-up", "top", "bottom", "pagedown", "pageup", "halfdown", "halfup", "mark"]);
 
 /** While the large preview is open, only cursor moves, open and close do anything. */
 function runInPreview(id: string) {

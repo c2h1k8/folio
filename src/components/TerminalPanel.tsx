@@ -5,6 +5,7 @@ import type { Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { api } from "../api";
+import { bindingsOf, chordOf } from "../commands";
 import { isMac } from "../platform";
 import { shellQuote, terminalCwd, toggleTerminal, useTerminal } from "../terminal";
 
@@ -102,9 +103,9 @@ function XTerm({ cdTo, run, focusNonce, visible }: { cdTo: string | null; run: s
           t.write("\r\n\x1b[2m[終了しました。閉じて開き直すと新しいシェルになります]\x1b[0m\r\n");
         }),
       );
-      // Ctrl+` closes the panel even while typing in it.
+      // Its shortcut (Ctrl+J, Ctrl+`) closes the panel even while typing in it.
       t.attachCustomKeyEventHandler((ev) => {
-        if (ev.type === "keydown" && ev.ctrlKey && (ev.key === "`" || ev.code === "Backquote")) {
+        if (ev.type === "keydown" && bindingsOf("terminal-panel").includes(chordOf(ev) ?? "")) {
           ev.preventDefault();
           toggleTerminal();
           return false;
