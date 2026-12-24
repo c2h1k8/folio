@@ -80,7 +80,7 @@ struct Conflict {
 #[serde(rename_all = "camelCase")]
 pub struct Done {
     id: u64,
-    /// Top-level items as (source, where it ended up): what undo needs.
+    /// (source, where it ended up), without what was already there: what undo needs.
     moved: Vec<(String, String)>,
     created: Vec<String>,
     skipped: usize,
@@ -214,13 +214,17 @@ impl Run {
         (self.total_bytes, self.total_files) = pairs.iter().map(|(f, _)| tally(f)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
         self.started = Instant::now();
         for (from, to) in pairs {
-            if let Some(dest) = self.put(from, to)? {
-                let dest = dest.to_string_lossy().into_owned();
-                self.out.created.push(dest.clone());
-                self.out.moved.push((from.to_string_lossy().into_owned(), dest));
-            }
+            self.put(from, to, true)?;
         }
         Ok(())
+    }
+
+    fn restore(&mut self, pairs: &[(PathBuf, PathBuf)]) -> R<()> {
+        // A folder merged into another one is gone once everything in it has moved.
+        for dir in pairs.iter().filter_map(|(_, to)| to.parent()) {
+            fs::create_dir_all(dir).map_err(io(dir))?;
+        }
+        self.copy_pairs(pairs)
     }
 
     /// What to do about an existing `to`: from the policy, an earlier "apply to all", or by asking.
@@ -260,7 +264,10 @@ impl Run {
 
     /// Copies (or moves) `from` to exactly `to`, resolving a clash at `to` first.
     /// Returns where it ended up, or None when skipped.
-    fn put(&mut self, from: &Path, to: &Path) -> R<Option<PathBuf>> {
+    ///
+    /// With `record`, notes for undo what is new at the destination: the item itself, or, for a
+    /// folder merged into an existing one, only what was put into it (never what was there).
+    fn put(&mut self, from: &Path, to: &Path, record: bool) -> R<Option<PathBuf>> {
         self.check()?;
         let meta = fs::symlink_metadata(from).map_err(io(from))?;
         let mut to = to.to_path_buf();
@@ -286,6 +293,9 @@ impl Run {
         // Moving on the same volume: a rename, instant whatever the size.
         if self.is_move && !merge && same_device(from, to.parent().unwrap_or(&to)) && fs::rename(from, &to).is_ok() {
             self.count_done(from, &meta);
+            if record {
+                self.note(from, &to);
+            }
             return Ok(Some(to));
         }
         if meta.is_dir() {
@@ -295,7 +305,7 @@ impl Run {
             let mut children: Vec<_> = fs::read_dir(from).map_err(io(from))?.flatten().collect();
             children.sort_by_key(|c| c.file_name());
             for c in children {
-                self.put(&c.path(), &to.join(c.file_name()))?;
+                self.put(&c.path(), &to.join(c.file_name()), record && merge)?;
             }
             let _ = fs::set_permissions(&to, meta.permissions());
             if self.is_move {
@@ -325,7 +335,16 @@ impl Run {
                 fs::remove_file(from).map_err(io(from))?;
             }
         }
+        if record && !merge {
+            self.note(from, &to);
+        }
         Ok(Some(to))
+    }
+
+    fn note(&mut self, from: &Path, to: &Path) {
+        let to = to.to_string_lossy().into_owned();
+        self.out.created.push(to.clone());
+        self.out.moved.push((from.to_string_lossy().into_owned(), to));
     }
 
     fn skip(&mut self, meta: &fs::Metadata) -> R<Option<PathBuf>> {
@@ -545,8 +564,8 @@ pub fn job_transfer(app: AppHandle, jobs: State<Jobs>, sources: Vec<String>, des
 /// Moves items to exact places (undo of a move or rename).
 #[tauri::command]
 pub fn job_restore(app: AppHandle, jobs: State<Jobs>, pairs: Vec<Pair>) -> u64 {
-    let pairs = pairs.into_iter().map(|p| (PathBuf::from(p.from), PathBuf::from(p.to))).collect();
-    start(app, &jobs, true, Choice::Ask, pairs)
+    let pairs: Vec<_> = pairs.into_iter().map(|p| (PathBuf::from(p.from), PathBuf::from(p.to))).collect();
+    spawn(app, &jobs, true, Choice::Ask, move |run| run.restore(&pairs))
 }
 
 #[tauri::command]
@@ -619,6 +638,35 @@ pub fn rename_batch(items: Vec<Pair>) -> Result<Vec<(String, String)>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Undo must leave alone what was in a folder before another one was merged into it.
+    #[test]
+    fn merging_notes_only_what_is_new() {
+        for is_move in [false, true] {
+            let d = std::env::temp_dir().join(format!("folio-merge-{is_move}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&d);
+            let (a, b) = (d.join("from/A"), d.join("to/A"));
+            fs::create_dir_all(a.join("both/new")).unwrap();
+            fs::create_dir_all(b.join("both")).unwrap();
+            for p in [a.join("x.txt"), a.join("both/y.txt"), a.join("both/new/z.txt"), b.join("mine.txt"), b.join("both/mine.txt")] {
+                fs::write(p, "1").unwrap();
+            }
+            let mut run = Run::new(None, 1, Arc::new(Ctl::default()), is_move, Choice::Replace);
+            run.copy_pairs(&[(a.clone(), b.clone())]).unwrap();
+            let p = |n: &str| b.join(n).to_string_lossy().into_owned();
+            assert_eq!(run.out.created, [p("both").clone() + std::path::MAIN_SEPARATOR_STR + "new", p("both").clone() + std::path::MAIN_SEPARATOR_STR + "y.txt", p("x.txt")]);
+            assert_eq!(a.exists(), !is_move);
+            if is_move {
+                // Undo, as the app does it.
+                let back: Vec<_> = run.out.moved.iter().map(|(f, t)| (PathBuf::from(t), PathBuf::from(f))).collect();
+                Run::new(None, 2, Arc::new(Ctl::default()), true, Choice::Ask).restore(&back).unwrap();
+                assert!(a.join("x.txt").exists() && a.join("both/y.txt").exists() && a.join("both/new/z.txt").exists());
+                assert!(!a.join("mine.txt").exists() && !b.join("x.txt").exists());
+            }
+            assert!(b.join("mine.txt").exists() && b.join("both/mine.txt").exists());
+            fs::remove_dir_all(&d).ok();
+        }
+    }
 
     #[test]
     fn batch_rename_swaps_and_chains() {
