@@ -1,4 +1,5 @@
-# Every pull request: build-check on macOS and Windows. (The release label is checked in pr-label.yml.)
+# Every pull request: build-check on Windows. macOS is checked in ci-macos-arm.yml and
+# ci-macos-intel.yml, and the release label in pr-label.yml.
 name: CI
 
 on:
@@ -27,11 +28,8 @@ concurrency:
 
 jobs:
   check:
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.platform }}
+    name: check (windows-latest)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -1,0 +1,82 @@
+# The macOS build-check, called by ci-macos-arm.yml and ci-macos-intel.yml.
+#
+# macOS runners are sometimes so busy that a job waits 10 minutes, or fails after 15 without
+# ever getting one. Apple Silicon and Intel runners wait in separate queues, so a pull request
+# asks for both. The first to finish sets the "macOS の確認" status on the pull request and
+# cancels the other. GitHub can only cancel a whole run, not one job of it, which is why the
+# two are separate workflows.
+name: CI macOS (check)
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      target:
+        description: Rust target to check. Empty = the runner's own.
+        type: string
+        default: ""
+      rival:
+        description: File name of the workflow to cancel once this one has a result
+        type: string
+        required: true
+
+jobs:
+  check:
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The token can write statuses and cancel runs: don't leave it where npm and
+          # cargo build scripts could read it.
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ inputs.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          shared-key: check
+          # Saved from main only, as in ci.yml. The key includes the runner's CPU.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: npm ci
+      - id: build
+        run: npm run build
+      - id: cargo
+        run: cargo check --locked ${TARGET:+--target "$TARGET"}
+        working-directory: src-tauri
+        env:
+          TARGET: ${{ inputs.target }}
+      # Only when the code itself passed or failed. If the setup broke (a download, say), there
+      # is no result, and the other run goes on. Not on main, where both save their cache, nor
+      # for a fork, whose token is read-only: there both simply run to the end.
+      - name: Report the result and cancel the other run
+        if: >-
+          !cancelled()
+          && github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && (success() || steps.build.outcome == 'failure' || steps.cargo.outcome == 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          STATE: ${{ job.status == 'success' && 'success' || 'failure' }}
+          RUNNER_LABEL: ${{ inputs.runner }}
+          RIVAL: ${{ inputs.rival }}
+        run: |
+          # If the status can't be set, stop here and leave the other run alone.
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
+            -f state="$STATE" -f context="macOS の確認" \
+            -f description="$RUNNER_LABEL で確認" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SHA&event=pull_request&per_page=100" \
+            --jq '.workflow_runs[] | select(.status != "completed" and (.path | startswith(".github/workflows/" + $ENV.RIVAL))) | .id' |
+          while read -r id; do
+            echo "Cancelling run $id ($RIVAL)"
+            # It may have finished in the meantime, which is fine.
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/cancel" --silent || true
+          done
