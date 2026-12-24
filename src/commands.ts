@@ -1,6 +1,6 @@
 import * as A from "./actions";
 import { api } from "./api";
-import { isMac } from "./platform";
+import { isMac, isWindows } from "./platform";
 import { useStore } from "./store";
 import type { Layout } from "./types";
 import { checkForUpdate } from "./updater";
@@ -11,7 +11,7 @@ import * as D from "./disktools";
 import { previewRules } from "./rules";
 import * as P from "./power";
 import * as G from "./tabgroups";
-import { openCursorMenu } from "./components/FileList";
+import { openCursorMenu, openShellMenu } from "./components/FileList";
 
 const S = () => useStore.getState();
 
@@ -65,7 +65,9 @@ export const COMMANDS: Command[] = [
   { id: "escape", category: "移動", title: "絞り込み / マークを解除", keys: ["escape"], run: A.escape },
   { id: "connect", category: "移動", title: "サーバへ接続…", keys: ["mod+shift+k"], run: () => A.connectDialog() },
   { id: "tree-focus", category: "移動", title: "サイドバーのフォルダのツリーへ / 一覧へ戻る", keys: ["e"], run: A.focusTree },
-  { id: "context-menu", category: "その他", title: "右クリックメニューを開く", keys: ["shift+f10", "menu"], run: () => openCursorMenu() },
+  { id: "context-menu", category: "その他", title: isWindows ? "Folio メニューを開く" : "右クリックメニューを開く", keys: ["shift+f10", "menu"], run: () => openCursorMenu() },
+  // Explorer's menu, with the entries other apps add (the "show more options" of Windows 11).
+  ...(isWindows ? [{ id: "shell-menu", category: "その他", title: "標準メニューを開く", keys: ["shift+m", "shift+menu"], run: () => openShellMenu() }] : []),
 
   { id: "mark", category: "選択", title: "マーク（選択）して次へ", keys: ["space"], run: () => A.toggleMark() },
   { id: "markall", category: "選択", title: "すべてマーク", keys: ["mod+a"], run: A.markAll },
@@ -82,7 +84,7 @@ export const COMMANDS: Command[] = [
   { id: "paste", category: "ファイル操作", title: "貼り付け", keys: ["p", "mod+v"], run: () => void A.paste() },
   { id: "f5", category: "ファイル操作", title: "反対側のペインへコピー", keys: ["f5"], run: () => void A.transferToOther(false) },
   { id: "f6", category: "ファイル操作", title: "反対側のペインへ移動", keys: ["f6"], run: () => void A.transferToOther(true) },
-  { id: "compare", category: "ペイン", title: "反対側のペインと比較", keys: ["= ="], run: () => O.compare(keyHints([["compare-sync", "反対側へ同期"], ["compare-mark", "それらをマーク"]])) },
+  { id: "compare", category: "ペイン", title: "反対側のペインと比較（サブフォルダの中まで）", keys: ["= ="], run: () => void O.compare(keyHints([["compare-sync", "反対側へ同期"], ["compare-mark", "それらをマーク"]])) },
   { id: "compare-sync", category: "ペイン", title: "新しいもの・こちらにだけあるものを反対側へ同期", keys: ["= s"], run: () => void O.syncToOther() },
   { id: "compare-mark", category: "ペイン", title: "比較で違うものをマーク", keys: ["= m"], run: () => O.markDifferences() },
   { id: "compare-clear", category: "ペイン", title: "比較の表示を消す", keys: ["= x"], run: () => O.clearCompare() },

@@ -7,7 +7,7 @@ import "@xterm/xterm/css/xterm.css";
 import { api } from "../api";
 import { bindingsOf, chordOf } from "../commands";
 import { isMac } from "../platform";
-import { shellQuote, terminalCwd, toggleTerminal, useTerminal } from "../terminal";
+import { cdCommand, terminalCwd, toggleTerminal, useTerminal } from "../terminal";
 
 let counter = 0;
 
@@ -158,8 +158,7 @@ function XTerm({ cdTo, run, focusNonce, visible }: { cdTo: string | null; run: s
   useEffect(() => {
     const cur = term.current;
     if (!cdTo || !cur) return;
-    const win = !isMac && navigator.userAgent.includes("Windows");
-    void api.termWrite(cur.id, `cd ${shellQuote(cdTo, win)}\r`);
+    void api.termWrite(cur.id, `${cdCommand(cdTo, "internal")}\r`);
     useTerminal.setState({ cdTo: null });
   }, [cdTo]);
 

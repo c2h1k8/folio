@@ -77,7 +77,12 @@ export function terminalHere() {
 
 export const terminalCwd = () => realFolder() ?? useStore.getState().home;
 
-/** Quotes a path for the shell (POSIX shells; PowerShell on Windows). */
-export function shellQuote(p: string, windows: boolean) {
-  return windows ? `'${p.replace(/'/g, "''")}'` : `'${p.replace(/'/g, `'\\''`)}'`;
+/**
+ * The command that goes to a folder. On Windows it depends on the shell: the panel runs the
+ * Command Prompt, where `cd` needs /d to change drives and can't go to \\server\share (pushd can).
+ */
+export function cdCommand(p: string, shell: string) {
+  if (isMac || !navigator.userAgent.includes("Windows")) return `cd '${p.replace(/'/g, `'\\''`)}'`;
+  if (shell === "powershell") return `Set-Location -LiteralPath '${p.replace(/'/g, "''")}'`;
+  return p.startsWith("\\\\") ? `pushd "${p}"` : `cd /d "${p}"`;
 }

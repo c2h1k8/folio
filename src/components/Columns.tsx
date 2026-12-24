@@ -7,7 +7,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
-import { dragJustEnded } from "../dnd";
+import { dragJustEnded, dropAttrs } from "../dnd";
 import { ROW_HEIGHT } from "../settings";
 import { useStore } from "../store";
 import type { Entry, Listing, Tab } from "../types";
@@ -120,8 +120,7 @@ function MainColumn({ tab, entries, active, marked, onRowClick, onContext, onRow
                 key={e.path}
                 className={cls}
                 style={{ transform: `translateY(${v.start}px)`, height: row }}
-                data-drop={e.isDir ? "folder" : undefined}
-                data-path={e.isDir ? e.path : undefined}
+                {...dropAttrs(e)}
                 onMouseDown={(ev) => onRowMouseDown(ev, e)}
                 onClick={(ev) => !dragJustEnded() && onRowClick(ev, v.index, e)}
                 onDoubleClick={() => void A.openEntry(e)}
@@ -165,8 +164,7 @@ function SideList(props: { entries: Entry[]; loading: boolean; highlight?: strin
               key={e.path}
               className={`col-row side${v.index === at ? " on-path" : ""}${e.hidden ? " hidden" : ""}`}
               style={{ transform: `translateY(${v.start}px)`, height: row }}
-              data-drop={e.isDir ? "folder" : undefined}
-              data-path={e.isDir ? e.path : undefined}
+              {...dropAttrs(e)}
               onClick={() => !dragJustEnded() && props.onOpen(e)}
             >
               <FileIcon entry={e} />

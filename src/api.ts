@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Listing, Place } from "./types";
+import type { CompareInside, Listing, Place } from "./types";
 
 export interface Preview {
   kind: "text" | "binary" | "dir";
@@ -60,6 +60,15 @@ export interface JobConflict {
   toSize: number;
   toModified: number;
 }
+/** Files on the OS clipboard. */
+export interface ClipFiles {
+  paths: string[];
+  /** Files without a path here (copied in a Remote Desktop session, Outlook attachments…). */
+  isVirtual: boolean;
+  cut: boolean;
+  /** Changes whenever something is put on the clipboard. */
+  seq: number;
+}
 export interface JobDone {
   id: number;
   moved: [string, string][];
@@ -68,6 +77,15 @@ export interface JobDone {
   replaced: number;
   cancelled: boolean;
   error: string | null;
+  /** Result of `jobCompare`. */
+  compared?: { items: ComparedItem[] };
+}
+/** An item of two compared folders, as seen from `a`. */
+export interface ComparedItem extends CompareInside {
+  a: string | null;
+  b: string | null;
+  /** null: the same, or a folder on both sides. */
+  state: "only" | "other" | "newer" | "older" | "differ" | null;
 }
 
 export interface GrepHit {
@@ -145,8 +163,10 @@ export const api = {
   clipSetEnabled: (on: boolean) => invoke<void>("clip_set_enabled", { on }),
   clipRemove: (text: string | null) => invoke<void>("clip_remove", { text }),
   clipWriteText: (text: string) => invoke<void>("clip_write_text", { text }),
-  clipWriteFiles: (paths: string[]) => invoke<void>("clip_write_files", { paths }),
-  clipReadFiles: () => invoke<string[]>("clip_read_files"),
+  clipWriteFiles: (paths: string[], cut: boolean) => invoke<number>("clip_write_files", { paths, cut }),
+  clipReadFiles: () => invoke<ClipFiles>("clip_read_files"),
+  clipHasFiles: () => invoke<boolean>("clip_has_files"),
+  clipClearFiles: (seq: number) => invoke<void>("clip_clear_files", { seq }),
   launcherApps: () => invoke<LauncherApp[]>("launcher_apps"),
   launcherBookmarks: () => invoke<Bookmark[]>("launcher_bookmarks"),
   launcherSystemActions: () => invoke<SysAction[]>("launcher_system_actions"),
@@ -159,8 +179,10 @@ export const api = {
   imageBatch: (paths: string[], opts: { format: string; maxWidth: number; maxHeight: number; quality: number; subfolder: boolean; suffix: string }) =>
     invoke<{ source: string; output: string | null; error: string | null }[]>("image_batch", { paths, opts }),
   pdfMerge: (paths: string[], dest: string) => invoke<string>("pdf_merge", { paths, dest }),
-  showShellMenu: (paths: string[], extended: boolean) => invoke<void>("show_shell_menu", { paths, extended }),
+  showShellMenu: (paths: string[], extended: boolean, at: [number, number] | null) => invoke<void>("show_shell_menu", { paths, extended, at }),
   dragOut: (paths: string[]) => invoke<void>("drag_out", { paths }),
+  dropExts: () => invoke<string[]>("drop_exts"),
+  dropOn: (target: string, paths: string[], ctrl: boolean, shift: boolean) => invoke<void>("drop_on", { target, paths, ctrl, shift }),
   zipExtract: (sources: string[], dest: string) => invoke<string[]>("zip_extract", { sources, dest }),
   zipExtractHere: (path: string) => invoke<string>("zip_extract_here", { path }),
   zipOpen: (path: string) => invoke<void>("zip_open", { path }),
@@ -200,6 +222,9 @@ export const api = {
   trashPaths: (paths: string[]) => invoke<Trashed[]>("trash_paths", { paths }),
   untrash: (items: Trashed[]) => invoke<void>("untrash", { items }),
   jobTransfer: (sources: string[], dest: string, isMove: boolean, policy: Choice) => invoke<number>("job_transfer", { sources, dest, isMove, policy }),
+  jobPasteVirtual: (dest: string, policy: Choice) => invoke<number>("job_paste_virtual", { dest, policy }),
+  jobCompare: (a: string, b: string) => invoke<number>("job_compare", { a, b }),
+  jobSync: (a: string, b: string) => invoke<number>("job_sync", { a, b }),
   jobRestore: (pairs: { from: string; to: string }[]) => invoke<number>("job_restore", { pairs }),
   jobControl: (id: number, action: "pause" | "resume" | "cancel") => invoke<void>("job_control", { id, action }),
   jobResolve: (id: number, choice: Choice, applyAll: boolean) => invoke<void>("job_resolve", { id, choice, applyAll }),

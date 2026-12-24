@@ -10,6 +10,7 @@
  *   data-drop="favs"                     the favorites list
  *   data-drop="favgroup" data-group      a folder in the favorites
  *   data-drop="server" data-index        a saved server under ネットワーク (servers reorder)
+ *   data-drop="onto" data-path=…        a file that takes files itself (a program opens them)
  * Files dragged in from Finder / Explorer arrive through Tauri's drag-drop event and use the
  * same targets.
  */
@@ -18,13 +19,34 @@ import * as A from "./actions";
 import * as O from "./organize";
 import { api } from "./api";
 import { isMac } from "./platform";
+import { isSftp } from "./sftp";
 import { useStore } from "./store";
+import type { Entry } from "./types";
 
 export type DragPayload =
   | { kind: "files"; paths: string[] }
   | { kind: "tab"; pane: number; index: number; label: string }
   | { kind: "fav"; index: number; label: string }
   | { kind: "server"; index: number; label: string };
+
+/** File types that take a drop themselves (Windows: exe, bat, lnk, zip…, as registered). */
+let dropExts = new Set<string>();
+void api.dropExts().then((x) => (dropExts = new Set(x)), () => {});
+
+/** A program, shortcut, zip…: files dropped on it go to it, not into the folder it is in. */
+function takesFiles(path: string) {
+  if (path.startsWith("folio://") || isSftp(path) || inZip(path)) return false;
+  const ext = path.match(/\.([^.\\/]+)$/)?.[1].toLowerCase();
+  return !!ext && (isMac ? ext === "app" : dropExts.has(ext));
+}
+
+const inZip = (p: string) => /\.zip[\\/]/i.test(p);
+
+/** What dropping files on an item of a list does. */
+export function dropAttrs(e: Entry) {
+  if (e.isDir && !(isMac && takesFiles(e.path))) return { "data-drop": "folder", "data-path": e.path };
+  return { "data-drop": "onto", "data-path": e.path };
+}
 
 interface Target {
   el: HTMLElement;
@@ -40,7 +62,9 @@ let hovered: HTMLElement | null = null;
 let suppressClick = false;
 
 function targetAt(x: number, y: number): Target | null {
-  const el = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>("[data-drop]");
+  let el = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>("[data-drop]");
+  // An ordinary file: the folder it is in.
+  if (el?.dataset.drop === "onto" && !takesFiles(el.dataset.path!)) el = el.parentElement?.closest<HTMLElement>("[data-drop]");
   if (!el) return null;
   const d = el.dataset;
   return {
@@ -58,6 +82,7 @@ function accepts(p: DragPayload | "external", t: Target | null): boolean {
   if (p === "external" || p.kind === "files") {
     if (t.drop === "folder" || t.drop === "tab") return !!t.path && (p === "external" || !p.paths.includes(t.path));
     if (t.drop === "tag") return true;
+    if (t.drop === "onto") return p === "external" || (!p.paths.includes(t.path!) && !p.paths.some((x) => x.startsWith("folio://") || isSftp(x) || inZip(x)));
     return t.drop === "fav" || t.drop === "favs" || t.drop === "favgroup";
   }
   if (p.kind === "tab") {
@@ -246,7 +271,8 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
     spring(ok && p.kind === "files" ? t : null);
     // Over a folder: say whether the files will be moved or copied there.
     const op = ok && p.kind === "files" && t?.path && (t.drop === "folder" || t.drop === "tab") ? dropOp(p.paths, t.path, ev) : undefined;
-    S().set({ drag: { x: ev.clientX, y: ev.clientY, label: labelOf(p), copy: wantsCopy(ev), ok, op } });
+    const onto = ok && t?.drop === "onto" ? `${t.path!.split(/[\\/]/).pop()}${/\.(exe|com|bat|cmd|app)$/i.test(t.path!) ? " で開く" : ""}` : undefined;
+    S().set({ drag: { x: ev.clientX, y: ev.clientY, label: labelOf(p), copy: wantsCopy(ev) && !onto, ok, op, onto } });
     last = ev;
   };
   // Pressing or letting go of Option / Ctrl / Shift changes the outcome without moving the mouse.
@@ -305,6 +331,7 @@ function drop(p: DragPayload, t: Target, ev: MouseEvent) {
       if (tag) void O.toggleTag(tag, p.paths, true);
       return;
     }
+    if (t.drop === "onto") return void A.dropOn(t.path!, p.paths, ev.ctrlKey, ev.shiftKey);
     void A.dropInto(p.paths, t.path!, dropOp(p.paths, t.path!, ev) === "move");
   } else if (p.kind === "tab") {
     const folder = tabFolder(p);
@@ -373,6 +400,7 @@ export function listenExternalDrops() {
     if (ev.type === "drop" && ok) {
       if (t!.drop === "favgroup") void addFolders(ev.paths, undefined, t!.group);
       else if (t!.drop === "fav" || t!.drop === "favs") void addFolders(ev.paths, t!.index);
+      else if (t!.drop === "onto") void A.dropOn(t!.path!, ev.paths);
       else void A.dropInto(ev.paths, t!.path!, false); // from another app: copy
     }
   });

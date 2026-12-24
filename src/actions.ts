@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { api, errText, type Choice, type JobDone } from "./api";
 import { runJob } from "./jobs";
 import { runInTerminal } from "./terminal";
@@ -377,6 +378,8 @@ const parentOf = (p: string) =>
 
 /** Files last put on the OS clipboard by Folio, to tell them from files copied elsewhere. */
 let lastOsFiles: string[] = [];
+/** The OS clipboard's sequence number right after Folio's last copy (-1: it couldn't be put there). */
+let lastSeq: Promise<number> = Promise.resolve(-1);
 
 export function copy(mode: "copy" | "cut" = "copy") {
   const paths = selection();
@@ -385,8 +388,17 @@ export function copy(mode: "copy" | "cut" = "copy") {
   // Also on the OS clipboard, so Finder / Explorer, mail or chat can paste the files.
   const real = paths.filter((p) => !p.startsWith("folio://") && !/\.zip[\\/]/i.test(p) && !isSftp(p));
   lastOsFiles = S().settings.osClipboard ? real : [];
-  if (lastOsFiles.length) void api.clipWriteFiles(real).catch(() => {});
+  lastSeq = api.clipWriteFiles(lastOsFiles, mode === "cut").catch(() => -1);
   S().toast({ kind: "info", text: `${paths.length} 項目を${mode === "copy" ? "コピー" : "切り取り"}` });
+}
+
+/** Whether there is something to paste: copied in Folio or, if linked, on the OS clipboard. */
+export const canPaste = (s = S()) => !!s.clipboard || (s.osFiles && s.settings.osClipboard);
+
+/** Keeps `osFiles` up to date with the OS clipboard. */
+export function watchClipboard() {
+  void api.clipHasFiles().then((osFiles) => S().set({ osFiles }), () => {});
+  return listen<boolean>("clip-files", (e) => S().set({ osFiles: e.payload }));
 }
 
 const summary = (d: JobDone, verb: string) =>
@@ -463,28 +475,62 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
 
 export async function paste() {
   const { s, tab } = current();
-  // Files copied in Finder / Explorer (since Folio's last copy) are pasted as a copy.
-  const os = s.settings.osClipboard ? await api.clipReadFiles().catch(() => [] as string[]) : [];
-  const fromElsewhere = os.length > 0 && os.join("\n") !== lastOsFiles.join("\n");
-  if (fromElsewhere) {
-    if (!realFolder()) return;
-    lastOsFiles = os;
-    s.set({ clipboard: null });
-    await transfer(os, tab.path, false);
-    return;
+  const nothing = () => s.toast({ kind: "info", text: "クリップボードにファイルがありません" });
+  if (s.settings.osClipboard) {
+    const seq = await lastSeq;
+    const os = await api.clipReadFiles().catch(() => null);
+    if (os) {
+      // Folio's own copy is used while it is the last thing copied anywhere (a clipboard manager
+      // may put the same files back). Otherwise what was copied elsewhere since counts.
+      const own = s.clipboard && (seq === -1 || os.seq === seq || (lastOsFiles.length > 0 && os.paths.join("\n") === lastOsFiles.join("\n")));
+      if (!own) {
+        lastOsFiles = [];
+        s.set({ clipboard: null });
+        if (!os.paths.length && !os.isVirtual) return void nothing();
+        if (!realFolder()) return;
+        if (os.isVirtual) return void (await pasteVirtual(tab.path));
+        if (os.cut) await api.clipClearFiles(os.seq).catch(() => {});
+        return void (await transfer(os.paths, tab.path, os.cut));
+      }
+      // Cut files are pasted once, here or in Explorer.
+      if (s.clipboard?.mode === "cut" && lastOsFiles.length) {
+        if (!realFolder()) return;
+        await api.clipClearFiles(os.seq).catch(() => {});
+      }
+    }
   }
-  // Something else was copied since (text or an image from another app, a clipboard manager…):
-  // Folio's own copy is no longer what's on the clipboard, so don't paste the old files.
-  if (s.clipboard && s.settings.osClipboard && lastOsFiles.length && os.join("\n") !== lastOsFiles.join("\n")) {
-    lastOsFiles = [];
-    s.set({ clipboard: null });
-    return void s.toast({ kind: "info", text: "クリップボードにファイルがありません" });
-  }
-  if (!s.clipboard) return;
+  if (!s.clipboard) return void nothing();
   const { mode, paths } = s.clipboard;
   if (!realFolder()) return;
   if (mode === "cut") s.set({ clipboard: null });
   await transfer(paths, tab.path, mode === "cut");
+}
+
+/** Files that have no path here (copied in a Remote Desktop session, Outlook attachments…). */
+async function pasteVirtual(dest: string) {
+  const s = S();
+  if (isSftp(dest)) return s.toast({ kind: "info", text: "この項目はサーバーへ直接貼り付けられません。このPCのフォルダに貼り付けてからコピーしてください" });
+  try {
+    const d = await runJob("クリップボードから貼り付け", () => api.jobPasteVirtual(dest, s.settings.conflictPolicy));
+    const op = d.created.length ? recordCreated("貼り付け", d.created) : undefined;
+    const action = op && undoButton(op);
+    if (d.cancelled) s.toast({ kind: "info", text: "貼り付けを中止しました（済んだ分はそのままです）", action });
+    else if (d.error) s.toast({ kind: "error", text: `貼り付けに失敗: ${d.error}`, action });
+    else s.toast({ kind: "success", text: summary(d, "貼り付け"), action });
+  } catch (e) {
+    s.toast({ kind: "error", text: `貼り付けに失敗: ${errText(e)}` });
+  } finally {
+    refreshPath(dest);
+  }
+}
+
+/** Files dropped on a program, a shortcut, a zip…: it opens or takes them, as in Explorer / Finder. */
+export async function dropOn(target: string, paths: string[], ctrl = false, shift = false) {
+  try {
+    await api.dropOn(target, paths, ctrl, shift);
+  } catch (e) {
+    S().toast({ kind: "error", text: `「${nameOf(target)}」に渡せません: ${errText(e)}` });
+  }
 }
 
 export async function dropInto(paths: string[], dest: string, move: boolean) {
@@ -1215,7 +1261,8 @@ export function transferTo(move: boolean) {
   if (move && zipReadOnly(paths)) return;
   S().set({
     folderPicker: {
-      title: `${paths.length} 項目を${move ? "移動" : "コピー"}する先`,
+      move,
+      names: paths.map(nameOf),
       onPick: (dest: string) => void transfer(paths, dest, move).then(() => clearMarks()),
     },
   });

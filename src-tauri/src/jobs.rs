@@ -13,6 +13,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, State};
 
+pub mod compare;
+pub mod virtual_files;
+
 #[derive(Default)]
 pub struct Jobs {
     next: AtomicU64,
@@ -85,10 +88,14 @@ pub struct Done {
     replaced: usize,
     cancelled: bool,
     error: Option<String>,
+    /// The result of comparing two folders.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compared: Option<compare::Compared>,
 }
 
 struct Run {
-    app: AppHandle,
+    /// None in tests.
+    app: Option<AppHandle>,
     id: u64,
     ctl: Arc<Ctl>,
     is_move: bool,
@@ -100,6 +107,8 @@ struct Run {
     started: Instant,
     last_emit: Instant,
     current: String,
+    /// Still finding out what there is to do.
+    scanning: bool,
     out: Done,
 }
 
@@ -145,6 +154,31 @@ fn same_device(a: &Path, b: &Path) -> bool {
 }
 
 impl Run {
+    fn new(app: Option<AppHandle>, id: u64, ctl: Arc<Ctl>, is_move: bool, policy: Choice) -> Self {
+        Run {
+            app,
+            id,
+            ctl,
+            is_move,
+            policy,
+            total_bytes: 0,
+            total_files: 0,
+            done_bytes: 0,
+            done_files: 0,
+            started: Instant::now(),
+            last_emit: Instant::now() - Duration::from_secs(1),
+            current: String::new(),
+            scanning: false,
+            out: Done { id, ..Default::default() },
+        }
+    }
+
+    fn send<T: Serialize + Clone>(&self, event: &str, payload: T) {
+        if let Some(app) = &self.app {
+            let _ = app.emit(event, payload);
+        }
+    }
+
     fn check(&mut self) -> R<()> {
         while self.ctl.pause.load(Ordering::Relaxed) && !self.ctl.cancel.load(Ordering::Relaxed) {
             self.emit(true);
@@ -159,7 +193,7 @@ impl Run {
         }
         self.last_emit = Instant::now();
         let secs = self.started.elapsed().as_secs_f64().max(0.001);
-        let _ = self.app.emit(
+        self.send(
             "job-progress",
             Progress {
                 id: self.id,
@@ -170,27 +204,41 @@ impl Run {
                 current: self.current.clone(),
                 bytes_per_sec: (self.done_bytes as f64 / secs) as u64,
                 paused: self.ctl.pause.load(Ordering::Relaxed),
-                scanning: false,
+                scanning: self.scanning,
             },
         );
     }
 
+    /// Copies (or moves) each item to its place.
+    fn copy_pairs(&mut self, pairs: &[(PathBuf, PathBuf)]) -> R<()> {
+        (self.total_bytes, self.total_files) = pairs.iter().map(|(f, _)| tally(f)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        self.started = Instant::now();
+        for (from, to) in pairs {
+            if let Some(dest) = self.put(from, to)? {
+                let dest = dest.to_string_lossy().into_owned();
+                self.out.created.push(dest.clone());
+                self.out.moved.push((from.to_string_lossy().into_owned(), dest));
+            }
+        }
+        Ok(())
+    }
+
     /// What to do about an existing `to`: from the policy, an earlier "apply to all", or by asking.
-    fn decide(&mut self, from: &Path, to: &Path, from_meta: &fs::Metadata) -> R<Choice> {
+    fn decide(&mut self, from: &Path, to: &Path, is_dir: bool, size: u64, modified: u64) -> R<Choice> {
         if self.policy != Choice::Ask {
             return Ok(self.policy);
         }
         let to_meta = fs::symlink_metadata(to).map_err(io(to))?;
         *self.ctl.answer.lock().unwrap() = None;
-        let _ = self.app.emit(
+        self.send(
             "job-conflict",
             Conflict {
                 id: self.id,
                 from: from.to_string_lossy().into_owned(),
                 to: to.to_string_lossy().into_owned(),
-                is_dir: from_meta.is_dir() && to_meta.is_dir(),
-                from_size: from_meta.len(),
-                from_modified: mtime(from_meta),
+                is_dir: is_dir && to_meta.is_dir(),
+                from_size: size,
+                from_modified: modified,
                 to_size: to_meta.len(),
                 to_modified: mtime(&to_meta),
             },
@@ -221,7 +269,7 @@ impl Run {
             if self.is_move && from == to {
                 return Ok(Some(to));
             }
-            let choice = self.decide(from, &to, &meta)?;
+            let choice = self.decide(from, &to, meta.is_dir(), meta.len(), mtime(&meta))?;
             let to_meta = fs::symlink_metadata(&to).map_err(io(&to))?;
             let both_dirs = meta.is_dir() && to_meta.is_dir();
             match choice {
@@ -369,6 +417,13 @@ fn tally(path: &Path) -> (u64, u64) {
 }
 
 fn start(app: AppHandle, jobs: &Jobs, is_move: bool, policy: Choice, pairs: Vec<(PathBuf, PathBuf)>) -> u64 {
+    spawn(app, jobs, is_move, policy, move |run| {
+        run.copy_pairs(&pairs)
+    })
+}
+
+/// Runs `work` as a job on its own thread and reports how it ended.
+fn spawn(app: AppHandle, jobs: &Jobs, is_move: bool, policy: Choice, work: impl FnOnce(&mut Run) -> R<()> + Send + 'static) -> u64 {
     let id = jobs.next.fetch_add(1, Ordering::SeqCst) + 1;
     let ctl = Arc::new(Ctl::default());
     jobs.map.lock().unwrap().insert(id, ctl.clone());
@@ -377,39 +432,11 @@ fn start(app: AppHandle, jobs: &Jobs, is_move: bool, policy: Choice, pairs: Vec<
             "job-progress",
             Progress { id, total_bytes: 0, done_bytes: 0, total_files: 0, done_files: 0, current: String::new(), bytes_per_sec: 0, paused: false, scanning: true },
         );
-        let (total_bytes, total_files) = pairs.iter().map(|(f, _)| tally(f)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
-        let mut run = Run {
-            app: app.clone(),
-            id,
-            ctl,
-            is_move,
-            policy,
-            total_bytes,
-            total_files,
-            done_bytes: 0,
-            done_files: 0,
-            started: Instant::now(),
-            last_emit: Instant::now() - Duration::from_secs(1),
-            current: String::new(),
-            out: Done { id, ..Default::default() },
-        };
-        for (from, to) in &pairs {
-            match run.put(from, to) {
-                Ok(Some(dest)) => {
-                    let dest = dest.to_string_lossy().into_owned();
-                    run.out.created.push(dest.clone());
-                    run.out.moved.push((from.to_string_lossy().into_owned(), dest));
-                }
-                Ok(None) => {}
-                Err(Stop::Cancelled) => {
-                    run.out.cancelled = true;
-                    break;
-                }
-                Err(Stop::Fail(e)) => {
-                    run.out.error = Some(e);
-                    break;
-                }
-            }
+        let mut run = Run::new(Some(app.clone()), id, ctl, is_move, policy);
+        match work(&mut run) {
+            Ok(()) => {}
+            Err(Stop::Cancelled) => run.out.cancelled = true,
+            Err(Stop::Fail(e)) => run.out.error = Some(e),
         }
         run.emit(true);
         let _ = app.emit("job-done", run.out.clone());
@@ -484,7 +511,7 @@ impl Outside {
     pub fn finish(mut self, cancelled: bool, error: Option<String>) {
         self.emit(true);
         let created = self.moved.iter().map(|(_, to)| to.clone()).collect();
-        let done = Done { id: self.id, moved: std::mem::take(&mut self.moved), created, skipped: 0, replaced: 0, cancelled, error };
+        let done = Done { id: self.id, moved: std::mem::take(&mut self.moved), created, skipped: 0, replaced: 0, cancelled, error, compared: None };
         let _ = self.app.emit("job-done", done);
         use tauri::Manager;
         self.app.state::<Jobs>().map.lock().unwrap().remove(&self.id);

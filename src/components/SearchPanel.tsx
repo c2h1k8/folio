@@ -3,7 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type GrepDone, type GrepHit, type SearchHit, type SearchResult, type SearchSort } from "../api";
 import { formatBinding } from "../commands";
-import { composing, isMac, mod } from "../platform";
+import { composing, isMac, mod, mouseMoved, pageStep, stepIn } from "../platform";
 import type { Settings } from "../types";
 import { formatDate, formatSize } from "../view";
 import { highlightTerms, readPattern, readQuery, smartCase, tokens as queryTerms } from "../searchSyntax";
@@ -283,7 +283,9 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
             if (composing(e)) return;
             const down = e.key === "ArrowDown" || (e.ctrlKey && e.key === "n");
             const up = e.key === "ArrowUp" || (e.ctrlKey && e.key === "p");
-            if (down) { e.preventDefault(); setSel((x) => Math.min(x + 1, hits.length - 1)); }
+            const page = pageStep(e, listRef.current);
+            if (page) { e.preventDefault(); setSel(stepIn(hits.length, page)); }
+            else if (down) { e.preventDefault(); setSel((x) => Math.min(x + 1, hits.length - 1)); }
             else if (up) { e.preventDefault(); setSel((x) => Math.max(x - 1, 0)); }
             else if (e.key === "o" && mod(e) && q.trim()) { e.preventDefault(); actions.openInPane?.({ query: text, kind, regex, caseSensitive, literal, nameOnly }); }
             else if (e.key === "Enter") choose(hits[sel], mod(e) ? "open" : "show");
@@ -377,7 +379,7 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
                 key={h.path}
                 className={`search-item${v.index === sel ? " on" : ""}`}
                 style={{ transform: `translateY(${v.start}px)`, height: 44 }}
-                onMouseMove={() => setSel(v.index)}
+                onMouseMove={(e) => mouseMoved(e) && setSel(v.index)}
                 onClick={() => choose(h, "show")}
                 onDoubleClick={() => choose(h, "open")}
               >
@@ -535,6 +537,16 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
     if (i >= 0 && i < rows.length) setSel(i);
   };
 
+  /** A page on, to a result (not a file header) at or near that row. */
+  const movePage = (d: number) => {
+    const to = stepIn(rows.length, d)(sel);
+    const isHit = (i: number) => rows[i]?.kind === "hit";
+    for (let n = 0; n < rows.length; n++) {
+      const near = [to - Math.sign(d) * n, to + Math.sign(d) * n].find(isHit);
+      if (near !== undefined) return setSel(near);
+    }
+  };
+
   const openHit = (r: Row | undefined, how: "edit" | "show" | "open") => {
     if (!r) return;
     const path = r.kind === "file" ? r.path : r.hit.path;
@@ -549,7 +561,9 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
 
   const keys = (e: React.KeyboardEvent) => {
     if (composing(e)) return;
-    if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) { e.preventDefault(); move(1); }
+    const page = pageStep(e, listRef.current);
+    if (page) { e.preventDefault(); movePage(page); }
+    else if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) { e.preventDefault(); move(1); }
     else if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) { e.preventDefault(); move(-1); }
     else if (e.key === "Enter") {
       e.preventDefault();
@@ -632,7 +646,7 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
                 key={`h:${r.hit.path}:${r.hit.line}`}
                 className={`grep-hit${v.index === sel ? " on" : ""}`}
                 style={style}
-                onMouseMove={() => setSel(v.index)}
+                onMouseMove={(e) => mouseMoved(e) && setSel(v.index)}
                 onClick={() => setSel(v.index)}
                 onDoubleClick={() => openHit(r, "edit")}
               >

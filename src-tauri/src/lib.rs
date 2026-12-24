@@ -9,6 +9,7 @@ mod cloud;
 mod shellmenu;
 mod default_app;
 mod dragout;
+mod dropon;
 mod fs_ops;
 mod git;
 mod grep;
@@ -71,7 +72,7 @@ pub fn run() {
             resident::build_tray(app.handle())?;
             persist::init(app.handle());
             tauri::Manager::state::<migemo::Migemo>(app).load(app.handle());
-            tauri::Manager::state::<clipboard::ClipHistory>(app).start();
+            tauri::Manager::state::<clipboard::ClipHistory>(app).start(app.handle().clone());
             // Launched at login: stay in the menu bar / tray until asked for.
             if std::env::args().any(|a| a == "--background") {
                 #[cfg(target_os = "macos")]
@@ -111,6 +112,8 @@ pub fn run() {
             clipboard::clip_write_text,
             clipboard::clip_write_files,
             clipboard::clip_read_files,
+            clipboard::clip_has_files,
+            clipboard::clip_clear_files,
             launcher::launcher_apps,
             launcher::launcher_bookmarks,
             launcher::launcher_system_actions,
@@ -118,6 +121,8 @@ pub fn run() {
             launcher::launcher_run,
             launcher::open_url,
             dragout::drag_out,
+            dropon::drop_exts,
+            dropon::drop_on,
             shellmenu::show_shell_menu,
             archive::zip_extract,
             archive::zip_extract_here,
@@ -178,6 +183,9 @@ pub fn run() {
             tags::set_tag,
             jobs::job_transfer,
             jobs::job_restore,
+            jobs::virtual_files::job_paste_virtual,
+            jobs::compare::job_compare,
+            jobs::compare::job_sync,
             jobs::job_control,
             jobs::job_resolve,
             jobs::rename_batch,

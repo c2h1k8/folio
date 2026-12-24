@@ -216,7 +216,7 @@ function General() {
       </Row>
       <DefaultFiler />
       {isWindows && (
-        <Row label="右クリックでエクスプローラのメニュー" desc="「VSCode で開く」など他のアプリが追加した項目も出ます。Shift + 右クリックで Folio のメニュー（オフのときは逆）">
+        <Row label="右クリックで標準メニューを開く" desc="「VSCode で開く」など他のアプリが追加した項目も出ます。オンのときは Shift + 右クリックで Folio メニュー（オフのときは逆）。キーでは Shift+M で標準メニュー">
           <Toggle value={s.shellMenuFirst} onChange={(v) => set({ shellMenuFirst: v })} />
         </Row>
       )}
@@ -717,7 +717,7 @@ function LauncherSettingsView() {
     <>
       <h2>ランチャー</h2>
       <p className="set-note">
-        クイック検索のショートカット（{s.quickHotkey ? formatBinding(s.quickHotkey) : "未設定"}）で開くランチャーです。アプリ・ファイル・ブックマーク・計算・Web 検索・クリップボード履歴などを一か所から使えます。Tab で選んだ項目の操作の一覧、{isMac ? "⌘" : "Ctrl+"}F でファイル検索に切り替えます。
+        クイック検索のショートカット（{s.quickHotkey ? formatBinding(s.quickHotkey) : "未設定"}）で開くランチャーです。アプリ・ファイル・ブックマーク・計算・Web 検索・クリップボード履歴などを一か所から使えます。フォルダを選んで → か Tab で中に入って絞り込み（空欄で ← か Backspace を押すと戻る）、Shift+Tab で選んだ項目の操作の一覧、{isMac ? "⌘" : "Ctrl+"}F でファイル検索に切り替えます。
       </p>
       <Row label="ランチャーを使う" desc="オフにするとクイック検索はファイル検索だけになります">
         <Toggle value={L.enabled} onChange={(v) => setL({ enabled: v })} />

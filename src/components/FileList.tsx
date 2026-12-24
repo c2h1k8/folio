@@ -2,13 +2,13 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as A from "../actions";
 import * as O from "../organize";
-import { beginDrag, dragJustEnded } from "../dnd";
+import { beginDrag, dragJustEnded, dropAttrs } from "../dnd";
 import { api } from "../api";
 import { composing, isMac, isWindows, mod } from "../platform";
 import { ROW_HEIGHT, TAG_COLORS } from "../settings";
 import { useStore } from "../store";
 import { isSftp } from "../sftp";
-import type { ColumnKey, Entry, MenuItemDef, Settings, SortKey, Tab } from "../types";
+import type { CompareInside, ColumnKey, Entry, MenuItemDef, Settings, SortKey, Tab } from "../types";
 import { depthOf, formatDate, formatSize, visibleEntries } from "../view";
 import * as D from "../disktools";
 import { FileIcon, iconUrl, thumbUrl, useThumbSource } from "./Icon";
@@ -22,12 +22,31 @@ function shellMenuPaths(entry: Entry | undefined): string[] | null {
   return paths.length && paths.every((p) => !p.startsWith("folio://") && !/\.zip[\\/]/i.test(p)) ? paths : null;
 }
 
-function showShellMenu(paths: string[]) {
-  void api.showShellMenu(paths, true).catch((err) => useStore.getState().toast({ kind: "error", text: String(err) }));
+/** At the mouse, or (from the keyboard) next to the item under the cursor. */
+function showShellMenu(paths: string[], keyboard = false) {
+  const p = keyboard ? cursorSpot() : null;
+  const at: [number, number] | null = p && [Math.round(p.x * devicePixelRatio), Math.round(p.y * devicePixelRatio)];
+  void api.showShellMenu(paths, true, at).catch((err) => useStore.getState().toast({ kind: "error", text: String(err) }));
+}
+
+/** Explorer's own menu straight from the keyboard. */
+export function openShellMenu() {
+  const paths = shellMenuPaths(A.current().entry);
+  if (paths) return showShellMenu(paths, true);
+  useStore.getState().toast({ kind: "info", text: "ここでは標準メニューを使えません" });
+}
+
+/** Where a menu opened from the keyboard goes. */
+function cursorSpot() {
+  const pane = document.querySelector(".pane.active");
+  const row = pane?.querySelector(".row.cursor, .col-row.cursor, .cell.cursor");
+  const box = (row ?? pane?.querySelector(".flist"))?.getBoundingClientRect();
+  if (!box) return null;
+  return { x: box.left + Math.min(row ? 40 : 12, box.width / 2), y: row ? Math.min(box.bottom, window.innerHeight) : box.top + 12 };
 }
 
 /** Right-click menu for files (also used for empty space when `entry` is undefined). */
-export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
+export function fileMenu(entry: Entry | undefined, keyboard = false): (MenuItemDef | null)[] {
   const s = useStore.getState();
   const sel = A.selection();
   const many = sel.length > 1;
@@ -49,7 +68,6 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
       : []),
     { label: isMac ? "Finder で表示" : "エクスプローラで表示", cmd: "reveal", run: () => void A.reveal() },
     { label: "ターミナルで開く", cmd: "terminal", run: () => void A.openTerminal() },
-    ...(shellPaths ? [{ label: "その他のオプション（エクスプローラのメニュー）", run: () => showShellMenu(shellPaths) }] : []),
     null,
     ...(entry
       ? [
@@ -57,7 +75,7 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
           { label: "切り取り", cmd: "cut", run: () => A.copy("cut") },
         ]
       : []),
-    { label: "貼り付け", cmd: "paste", disabled: !s.clipboard, run: () => void A.paste() },
+    { label: "貼り付け", cmd: "paste", disabled: !A.canPaste(s), run: () => void A.paste() },
     ...(entry
       ? [
           { label: "複製", cmd: "duplicate", run: () => void A.duplicate() },
@@ -93,6 +111,7 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
           ? { label: many ? `${sel.length} 項目を完全に削除` : "完全に削除", cmd: "trash", danger: true, run: () => void A.trash() }
           : { label: many ? `${sel.length} 項目をゴミ箱に入れる` : "ゴミ箱に入れる", cmd: "trash", danger: true, run: () => void A.trash() }]
       : []),
+    ...(shellPaths ? [null, { label: "標準メニュー", cmd: "shell-menu", run: () => showShellMenu(shellPaths, keyboard) }] : []),
   ];
 }
 
@@ -100,18 +119,14 @@ export function fileMenu(entry: Entry | undefined): (MenuItemDef | null)[] {
  * it's for the marked items when there are any. */
 export function openCursorMenu() {
   const { entry } = A.current();
-  const pane = document.querySelector(".pane.active");
-  const row = pane?.querySelector(".row.cursor, .col-row.cursor, .cell.cursor");
-  const box = (row ?? pane?.querySelector(".flist"))?.getBoundingClientRect();
-  if (!box) return;
-  const x = box.left + Math.min(row ? 40 : 12, box.width / 2);
-  const y = row ? Math.min(box.bottom, window.innerHeight) : box.top + 12;
-  useStore.getState().set({ menu: { x, y, items: fileMenu(entry), keyboard: true } });
+  const at = cursorSpot();
+  if (at) useStore.getState().set({ menu: { ...at, items: fileMenu(entry, true), keyboard: true } });
 }
 
 export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; active: boolean }) {
   const settings = useStore((s) => s.settings);
   const clipboard = useStore((s) => s.clipboard);
+  const canPaste = useStore((s) => A.canPaste(s));
   const entries = visibleEntries(tab, settings);
   const row = ROW_HEIGHT[settings.density];
   // ▸ to open folders in place: real folders only (not search results, tag views, zip contents…).
@@ -230,7 +245,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
         {!tab.listing ? (
           tab.loading ? <Skeleton row={row} /> : null
         ) : entries.length === 0 ? (
-          <EmptyState tab={tab} canPaste={!!clipboard} />
+          <EmptyState tab={tab} canPaste={canPaste} />
         ) : (
           <div style={{ height: virt.getTotalSize(), position: "relative" }} className={settings.smoothCursor ? "glide-on" : undefined}>
             {settings.smoothCursor && entries.length > 0 && (
@@ -261,8 +276,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                   key={entry.path}
                   className={cls}
                   style={{ transform: `translateY(${v.start}px)`, height: row }}
-                  data-drop={entry.isDir ? "folder" : undefined}
-                  data-path={entry.isDir ? entry.path : undefined}
+                  {...dropAttrs(entry)}
                   onMouseDown={(e) => onRowMouseDown(e, entry)}
                   onClick={(e) => !dragJustEnded() && onRowClick(e, v.index, entry)}
                   onDoubleClick={() => void A.openEntry(entry)}
@@ -294,7 +308,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                     {entry.group && <span className="dup-badge" title="同じ中身のファイルのグループ">#{entry.group}</span>}
                     {entry.dir && <span className="row-dir" title={entry.dir}>{entry.dir}</span>}
                     {tab.git?.items[entry.name] && <span className={`git-mark git-${GIT_CLASS[tab.git.items[entry.name]]}`} title={GIT_LABEL[tab.git.items[entry.name]]}>{tab.git.items[entry.name]}</span>}
-                    {tab.compare?.[entry.path] && tab.compare[entry.path] !== "same" && <span className={`cmp-badge cmp-${tab.compare[entry.path]}`}>{CMP_LABEL[tab.compare[entry.path]]}</span>}
+                    {tab.compare?.[entry.path] && tab.compare[entry.path] !== "same" && <span className={`cmp-badge cmp-${tab.compare[entry.path]}`} title={insideTitle(tab.compareInside?.[entry.path])}>{CMP_LABEL[tab.compare[entry.path]]}{tab.compare[entry.path] === "inside" && ` ${insideCount(tab.compareInside?.[entry.path])}`}</span>}
                   </span>
                   {layout.cols.map((c) => cell(c.key, entry))}
                   {usageMax > 0 && entry.size > 0 && <span className="usage-bar" style={{ width: `calc((100% - 12px) * ${entry.size / usageMax})` }} title={`${Math.round((entry.size / usageTotal) * 1000) / 10}%`} />}
@@ -356,7 +370,15 @@ function EmptyState({ tab, canPaste }: { tab: Tab; canPaste: boolean }) {
 const GIT_CLASS: Record<string, string> = { M: "mod", A: "add", "?": "new", D: "del", U: "conflict" };
 const GIT_LABEL: Record<string, string> = { M: "Git: 変更あり", A: "Git: 追加（ステージ済み）", "?": "Git: 未追跡", D: "Git: 削除", U: "Git: 競合" };
 
-const CMP_LABEL: Record<string, string> = { only: "こちらだけ", newer: "新しい", older: "古い", differ: "違う" };
+const CMP_LABEL: Record<string, string> = { only: "こちらだけ", newer: "新しい", older: "古い", differ: "違う", other: "反対側だけ", inside: "中に違い", error: "読めない" };
+
+const insideCount = (x?: CompareInside) => (x ? x.only + x.other + x.newer + x.older + x.differ : 0);
+/** What differs inside a compared folder, for the tooltip of its badge. */
+function insideTitle(x?: CompareInside) {
+  if (!x) return undefined;
+  const n = insideCount(x) + x.errors - x.examples.length;
+  return [...x.examples.map(([p, v]) => `${CMP_LABEL[v]}: ${p || "このフォルダ"}`), ...(n > 0 ? [`ほか ${n} 項目`] : [])].join("\n");
+}
 
 export function TagDots({ tags }: { tags: { name: string; color: number }[] }) {
   return (
@@ -410,8 +432,7 @@ function GridView(props: {
                   key={entry.path}
                   className={cls}
                   style={{ width: THUMB - 8 }}
-                  data-drop={entry.isDir ? "folder" : undefined}
-                  data-path={entry.isDir ? entry.path : undefined}
+                  {...dropAttrs(entry)}
                   onMouseDown={(e) => props.onRowMouseDown(e, entry)}
                   onClick={(e) => !dragJustEnded() && props.onRowClick(e, i, entry)}
                   onDoubleClick={() => void A.openEntry(entry)}

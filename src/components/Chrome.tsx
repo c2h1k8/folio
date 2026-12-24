@@ -4,7 +4,7 @@ import { api } from "../api";
 import { beginDrag, dragJustEnded } from "../dnd";
 import { COMMANDS, bindingsOf, formatBinding } from "../commands";
 import { formatDate, formatSize, visibleEntries } from "../view";
-import { composing, isMac } from "../platform";
+import { composing, isMac, mouseMoved, pageStep, stepIn } from "../platform";
 import { mountRoot, paneCount, sessionOfState, useStore } from "../store";
 import type { Layout, MenuItemDef } from "../types";
 import { LayoutIcon, PlaceIcon } from "./Icon";
@@ -383,6 +383,7 @@ export function DragGhost() {
   return (
     <div className={`drag-ghost${drag.ok ? "" : " no"}`} style={{ left: drag.x + 14, top: drag.y + 10 }}>
       {drag.op ? <span className={`drag-op ${drag.op}`}>{drag.op === "copy" ? "コピー" : "移動"}</span> : drag.ok && drag.copy && <span className="drag-plus">+</span>}
+      {drag.onto && <span className="drag-onto">{drag.onto} ←</span>}
       {drag.label}
     </div>
   );
@@ -620,7 +621,9 @@ export function Palette() {
             if (composing(e)) return;
             const down = e.key === "ArrowDown" || (e.ctrlKey && e.key === "n");
             const up = e.key === "ArrowUp" || (e.ctrlKey && e.key === "p");
-            if (down) { e.preventDefault(); setSel((s) => Math.min(s + 1, items.length - 1)); }
+            const page = pageStep(e, listRef.current);
+            if (page) { e.preventDefault(); setSel(stepIn(items.length, page)); }
+            else if (down) { e.preventDefault(); setSel((s) => Math.min(s + 1, items.length - 1)); }
             else if (up) { e.preventDefault(); setSel((s) => Math.max(s - 1, 0)); }
             else if (e.key === "Enter") run(sel);
             else if (e.key === "Delete" && e.shiftKey && items[sel]?.onForget) {
@@ -635,7 +638,7 @@ export function Palette() {
           {items.map((c, i) => (
             <Fragment key={`${c.group ?? ""}:${c.id}`}>
               {c.group && c.group !== items[i - 1]?.group && <div className="palette-group">{c.group}</div>}
-              <div data-i={i} className={`palette-item${i === sel ? " on" : ""}`} onMouseMove={() => setSel(i)} onClick={() => run(i)}>
+              <div data-i={i} className={`palette-item${i === sel ? " on" : ""}`} onMouseMove={(e) => mouseMoved(e) && setSel(i)} onClick={() => run(i)}>
                 <span className="palette-title">
                   {c.title}
                   {c.sub && c.sub !== c.group && <span className="palette-sub">{c.sub}</span>}

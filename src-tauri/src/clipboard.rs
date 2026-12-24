@@ -2,11 +2,12 @@
 //! history of copied text for the launcher. Items marked by password managers as concealed
 //! or transient are never recorded.
 
-use clipboard_rs::{Clipboard, ClipboardContext, ClipboardHandler, ClipboardWatcher, ClipboardWatcherContext, ContentFormat};
+use clipboard_rs::{Clipboard, ClipboardContent, ClipboardContext, ClipboardHandler, ClipboardWatcher, ClipboardWatcherContext, ContentFormat};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter};
 
 const MAX: usize = 300;
 
@@ -57,16 +58,18 @@ impl ClipHistory {
         self.save();
     }
 
-    /// Starts watching the clipboard (a thread that lives as long as the app).
-    pub fn start(&self) {
+    /// Starts watching the clipboard (a thread that lives as long as the app). Also tells the
+    /// windows whether there are files to paste ("clip-files").
+    pub fn start(&self, app: AppHandle) {
         if let Some(list) = crate::persist::read_json_file("clipboard").and_then(|s| serde_json::from_str(&s).ok()) {
             *self.items.lock().unwrap() = list;
         }
         let me = self.clone();
         std::thread::spawn(move || {
-            struct H(ClipHistory, ClipboardContext);
+            struct H(ClipHistory, ClipboardContext, AppHandle);
             impl ClipboardHandler for H {
                 fn on_clipboard_change(&mut self) {
+                    let _ = self.2.emit("clip-files", has_files(&self.1));
                     if !self.0.enabled.load(Ordering::Relaxed) {
                         return;
                     }
@@ -84,7 +87,7 @@ impl ClipHistory {
             }
             let Ok(ctx) = ClipboardContext::new() else { return };
             let Ok(mut w) = ClipboardWatcherContext::new() else { return };
-            w.add_handler(H(me, ctx));
+            w.add_handler(H(me, ctx, app));
             w.start_watch();
         });
     }
@@ -94,15 +97,48 @@ impl ClipHistory {
 /// (each `has` would open and close it, holding up other clipboard tools on every copy).
 #[cfg(windows)]
 fn skip(_ctx: &ClipboardContext) -> bool {
+    has_paths() || SECRET_FORMATS.iter().any(|f| has_format(f))
+}
+
+#[cfg(windows)]
+fn has_format(name: &str) -> bool {
     use windows_sys::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
+    let w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let id = unsafe { RegisterClipboardFormatW(w.as_ptr()) };
+    id != 0 && unsafe { IsClipboardFormatAvailable(id) } != 0
+}
+
+/// Files that are on this computer (or a share): given as paths.
+#[cfg(windows)]
+fn has_paths() -> bool {
     const CF_HDROP: u32 = 15;
-    let has = |name: &str| {
-        let w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        let id = unsafe { RegisterClipboardFormatW(w.as_ptr()) };
-        id != 0 && unsafe { IsClipboardFormatAvailable(id) } != 0
-    };
-    let files = unsafe { IsClipboardFormatAvailable(CF_HDROP) } != 0;
-    files || SECRET_FORMATS.iter().any(|f| has(f))
+    unsafe { windows_sys::Win32::System::DataExchange::IsClipboardFormatAvailable(CF_HDROP) != 0 }
+}
+
+/// Files without a path here (copied in a Remote Desktop session, Outlook attachments…).
+#[cfg(windows)]
+fn has_virtual() -> bool {
+    has_format("FileGroupDescriptorW") && has_format("FileContents")
+}
+
+#[cfg(windows)]
+fn has_files(_ctx: &ClipboardContext) -> bool {
+    has_paths() || has_virtual()
+}
+
+#[cfg(not(windows))]
+fn has_files(ctx: &ClipboardContext) -> bool {
+    ctx.has(ContentFormat::Files)
+}
+
+/// A number that changes whenever anything is put on the clipboard.
+fn sequence() -> i64 {
+    #[cfg(windows)]
+    return unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() } as i64;
+    #[cfg(target_os = "macos")]
+    return objc2_app_kit::NSPasteboard::generalPasteboard().changeCount() as i64;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    return 0;
 }
 
 #[cfg(not(windows))]
@@ -134,16 +170,71 @@ pub fn clip_write_text(text: String) -> Result<(), String> {
     ClipboardContext::new().and_then(|c| c.set_text(text)).map_err(|e| e.to_string())
 }
 
-/// Puts files on the clipboard so Finder / Explorer (or mail, chat…) can paste them.
+/// How Explorer marks copied and cut files (a DROPEFFECT: 1 copy, 2 move, 4 link).
+const DROP_EFFECT: &str = "Preferred DropEffect";
+
+/// Puts files on the clipboard so Finder / Explorer (or mail, chat…) can paste them. Files cut
+/// in Folio are moved when pasted in Explorer. Without files the clipboard is left as it is.
+/// Returns the clipboard's sequence number, to tell later whether something else was copied.
 #[tauri::command]
-pub fn clip_write_files(paths: Vec<String>) -> Result<(), String> {
-    let c = ClipboardContext::new().map_err(|e| e.to_string())?;
-    c.set_files(paths).map_err(|e| e.to_string())
+pub fn clip_write_files(paths: Vec<String>, cut: bool) -> Result<i64, String> {
+    if !paths.is_empty() {
+        let c = ClipboardContext::new().map_err(|e| e.to_string())?;
+        if cfg!(windows) {
+            let effect: u32 = if cut { 2 } else { 1 | 4 };
+            c.set(vec![ClipboardContent::Files(paths), ClipboardContent::Other(DROP_EFFECT.into(), effect.to_le_bytes().to_vec())])
+        } else {
+            c.set_files(paths)
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(sequence())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipFiles {
+    paths: Vec<String>,
+    /// Files that have no path here; pasted with `job_paste_virtual`.
+    is_virtual: bool,
+    /// The files were cut: pasting moves them.
+    cut: bool,
+    seq: i64,
 }
 
 /// Files copied in Finder / Explorer, to paste in Folio.
 #[tauri::command]
-pub fn clip_read_files() -> Vec<String> {
+pub fn clip_read_files() -> ClipFiles {
+    let seq = sequence();
+    let paths = read_paths();
+    #[cfg(windows)]
+    let (is_virtual, cut) = (
+        paths.is_empty() && has_virtual(),
+        !paths.is_empty()
+            && has_format(DROP_EFFECT)
+            && ClipboardContext::new()
+                .and_then(|c| c.get_buffer(DROP_EFFECT))
+                .is_ok_and(|b| b.first().is_some_and(|e| e & 3 == 2)),
+    );
+    #[cfg(not(windows))]
+    let (is_virtual, cut) = (false, false);
+    ClipFiles { paths, is_virtual, cut, seq }
+}
+
+#[tauri::command]
+pub fn clip_has_files() -> bool {
+    ClipboardContext::new().is_ok_and(|c| has_files(&c))
+}
+
+/// Cut files were pasted: they are no longer where the clipboard says (Explorer does the same).
+#[tauri::command]
+pub fn clip_clear_files(seq: i64) {
+    if sequence() == seq {
+        let _ = ClipboardContext::new().and_then(|c| c.clear());
+    }
+}
+
+fn read_paths() -> Vec<String> {
     let Ok(c) = ClipboardContext::new() else { return Vec::new() };
     if !c.has(ContentFormat::Files) {
         return Vec::new();

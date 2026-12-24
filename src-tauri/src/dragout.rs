@@ -85,7 +85,7 @@ mod imp {
 }
 
 #[cfg(windows)]
-mod imp {
+pub mod imp {
     use std::path::PathBuf;
     use windows::core::{implement, BOOL, HRESULT, HSTRING, PCWSTR};
     use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK};
@@ -113,35 +113,36 @@ mod imp {
         }
     }
 
-    /// Must run on the window's (OLE-initialised) thread.
-    pub fn start(files: Vec<PathBuf>) -> Result<(), String> {
+    /// The files as Explorer would hand them over in a drag.
+    pub fn data_object(files: &[PathBuf]) -> windows::core::Result<IDataObject> {
         unsafe {
-            let mut pidls: Vec<*mut ITEMIDLIST> = Vec::new();
-            for f in &files {
+            let mut pidls: Vec<*const ITEMIDLIST> = Vec::new();
+            for f in files {
                 let mut p: *mut ITEMIDLIST = std::ptr::null_mut();
                 let name = HSTRING::from(f.as_os_str());
                 if SHParseDisplayName(PCWSTR(name.as_ptr()), None, &mut p, 0, None).is_ok() && !p.is_null() {
-                    pidls.push(p);
+                    pidls.push(p as *const _);
                 }
             }
-            let result = (|| -> windows::core::Result<()> {
-                let list: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| *p as *const _).collect();
-                let arr = SHCreateShellItemArrayFromIDLists(&list)?;
-                let data: IDataObject = arr.BindToHandler(None, &BHID_DataObject)?;
-                let source: IDropSource = Source.into();
-                // Every effect is allowed, as in Explorer's own drags (some apps, Google Chat among
-                // them, refuse a drag that offers only "copy"); the target picks one from the drive
-                // and the keys held, as it would for a drag from Explorer.
-                let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
-                let mut effect = DROPEFFECT(0);
-                let _ = DoDragDrop(&data, &source, allowed, &mut effect);
-                Ok(())
-            })();
+            let data = SHCreateShellItemArrayFromIDLists(&pidls).and_then(|arr| arr.BindToHandler(None, &BHID_DataObject));
             for p in pidls {
                 CoTaskMemFree(Some(p as *const _));
             }
-            result.map_err(|e| e.to_string())
+            data
         }
+    }
+
+    /// Must run on the window's (OLE-initialised) thread.
+    pub fn start(files: Vec<PathBuf>) -> Result<(), String> {
+        let data = data_object(&files).map_err(|e| e.to_string())?;
+        let source: IDropSource = Source.into();
+        // Every effect is allowed, as in Explorer's own drags (some apps, Google Chat among
+        // them, refuse a drag that offers only "copy"); the target picks one from the drive
+        // and the keys held, as it would for a drag from Explorer.
+        let allowed = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+        let mut effect = DROPEFFECT(0);
+        let _ = unsafe { DoDragDrop(&data, &source, allowed, &mut effect) };
+        Ok(())
     }
 }
 
