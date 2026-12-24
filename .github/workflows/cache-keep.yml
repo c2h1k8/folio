@@ -33,9 +33,22 @@ jobs:
           v0-rust-check-intel-Darwin-x64- ci-macos-intel.yml
           v0-rust-release-Windows_NT-x64- release-cache.yml
           v0-rust-release-Darwin-x64- release-cache.yml
+          v0-rust-release-Darwin-arm64- release-mac-arm.yml
+          v0-rust-check-intel-Darwin-arm64- ci-macos-arm.yml
           LIST
           touch start.txt
-          sort -u start.txt | while read -r workflow; do
+          arm=""
+          # Not sorted: the order of the list decides which Apple Silicon one goes first.
+          awk '!seen[$0]++' start.txt | while read -r workflow; do
+            args=()
+            case "$workflow" in
+              release-mac-arm.yml | ci-macos-arm.yml)
+                # These often fail for want of a runner, so at most one a day. The other can
+                # wait until tomorrow.
+                if [ -n "$arm" ]; then echo "Leaving $workflow for tomorrow"; continue; fi
+                arm=1 ;;
+            esac
+            if [ "$workflow" = release-mac-arm.yml ]; then args=(-f ref=main -f id=cache); fi
             echo "Starting $workflow"
-            gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref main
+            gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref main "${args[@]}"
           done

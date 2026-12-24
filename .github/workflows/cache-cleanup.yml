@@ -12,7 +12,7 @@ on:
     types: [closed]
   # The workflows that save caches on main: once one is done, drop the caches it replaced.
   workflow_run:
-    workflows: ["CI", "CI macOS (Intel)", "Release", "Release cache"]
+    workflows: ["CI", "CI macOS (arm64)", "CI macOS (Intel)", "Release", "Release cache", "Release build (Apple Silicon)"]
     types: [completed]
     branches: [main]
 

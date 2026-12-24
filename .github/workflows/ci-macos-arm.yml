@@ -6,7 +6,9 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths-ignore: ["**.md", "docs/**", ".github/ISSUE_TEMPLATE/**"]
-  # Not on main: there it would only save a cache, and it often fails for want of a runner.
+  # Not on every change on main, as it often fails for want of a runner. cache-keep.yml starts it
+  # there when its cache has not been used for some days.
+  workflow_dispatch:
 
 concurrency:
   group: ci-macos-arm-${{ github.event.pull_request.number || github.ref }}
