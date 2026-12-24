@@ -1,8 +1,12 @@
-# Opens a pull request when a newer Rust than the pinned one is out.
+# Opens a pull request when a newer Rust than the pinned one is out. cache-keep.yml merges it once
+# its checks have passed.
 version: 2
 updates:
   - package-ecosystem: rust-toolchain
     directory: /.github/rust
     schedule:
       interval: weekly
+    # Leaves time for a quick fix release, should a new version turn out to have a problem.
+    cooldown:
+      default-days: 7
     labels: [no-release]

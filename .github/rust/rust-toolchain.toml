@@ -1,6 +1,7 @@
 # The Rust version GitHub Actions builds with (see .github/actions/rust). Pinned because a new
 # version makes every build cache useless at once, and could break a release unannounced.
-# Dependabot opens a pull request when there is a newer one: merge it to update.
+# Dependabot opens a pull request when there is a newer one, and cache-keep.yml merges it once its
+# checks have passed.
 # In this folder rather than at the top, where rustup would apply it to local builds too and the
 # cache keys would change with every edit of this file.
 [toolchain]
