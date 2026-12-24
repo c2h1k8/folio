@@ -39,7 +39,7 @@ export function JobsPanel() {
             </div>
             <div className="job-meta">
               {!p || p.scanning ? (
-                "準備中…"
+                p?.doneFiles ? `確認中… ${p.doneFiles.toLocaleString()} 項目` : "準備中…"
               ) : (
                 <>
                   <span>{formatSize(p.doneBytes)} / {formatSize(p.totalBytes)} · {p.doneFiles}/{p.totalFiles} 項目</span>

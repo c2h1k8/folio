@@ -6,15 +6,18 @@
  *   g 東京 天気   web search by keyword       = 1+2*3   calculator (also without "=")
  *   > ls -la      run in the terminal (>> : and close it when done)
  *                     cb 会議   clipboard history
- *   sn            snippets                    Tab       more actions for the selected item
+ *   sn            snippets                    Shift+Tab more actions for the selected item
+ *   Tab on a folder goes into it (as in GitHub's command palette): what is typed then searches
+ *   there. Backspace in the empty box goes back out.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Bookmark, type ClipItem, type LauncherApp, type SearchHit, type SysAction } from "../api";
 import { calculate, formatNumber, looksLikeMath } from "../calc";
-import { composing, isMac } from "../platform";
+import { composing, isMac, mouseMoved, pageStep, sideways, stepIn } from "../platform";
 import type { Entry, Settings } from "../types";
 import { iconUrl } from "./Icon";
 import { SNAP_ACTIONS } from "../settings";
+import { cdCommand } from "../terminal";
 
 const SHELL_NAMES: Record<string, string> = { internal: "Folio の内蔵ターミナル", cmd: "コマンドプロンプト", powershell: "PowerShell", system: "ターミナル" };
 
@@ -33,6 +36,19 @@ interface Item {
   glyph?: string;
   score: number;
   actions: Action[];
+  /** A folder Tab can go into. */
+  folder?: { path: string; name: string };
+}
+
+/** A folder gone into with Tab. */
+interface Scope {
+  path: string;
+  name: string;
+  /** null while reading. */
+  entries: Entry[] | null;
+  error?: string;
+  /** What was on screen before, to go back to. */
+  back: { q: string; sel: number; files: SearchHit[] };
 }
 
 interface Props {
@@ -149,6 +165,10 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
   const [sys, setSys] = useState<SysAction[]>([]);
   const [clips, setClips] = useState<ClipItem[]>([]);
   const [files, setFiles] = useState<SearchHit[]>([]);
+  const [scopes, setScopes] = useState<Scope[]>([]);
+  const scope = scopes[scopes.length - 1] as Scope | undefined;
+  /** The row to select once the list has gone back to an earlier one. */
+  const backTo = useRef<number | null>(null);
   const [output, setOutput] = useState<{ title: string; text: string } | null>(null);
   const [usage, setUsage] = useState<Usage>(loadUsage);
   const [migemoRe, setMigemoRe] = useState<RegExp | null>(null);
@@ -162,6 +182,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
   useEffect(() => {
     setQ("");
     setSel(0);
+    setScopes([]);
     setPanel(null);
     setOutput(null);
     setConfirm(null);
@@ -178,11 +199,13 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
   const plain = q.trim();
   useEffect(() => {
     setMigemoRe(null);
-    if (!L.files || plain.length < 2 || /^[>=]/.test(plain)) return setFiles([]);
+    if (scope ? plain.length < 2 : !L.files || plain.length < 2 || /^[>=]/.test(plain)) return setFiles([]);
+    let alive = true;
     const t = setTimeout(() => {
-      void api.searchQuery(plain, "all", null, 12, false, false, settings.migemo).then((r) => setFiles(r.hits)).catch(() => setFiles([]));
+      void api.searchQuery(plain, "all", scope?.path ?? null, scope ? 60 : 12, false, false, settings.migemo).then((r) => alive && setFiles(r.hits)).catch(() => alive && setFiles([]));
       if (settings.migemo && /^[a-z]{2,}$/i.test(plain))
         void api.migemoQuery(plain).then((p) => {
+          if (!alive) return;
           try {
             setMigemoRe(p ? new RegExp(p, "i") : null);
           } catch {
@@ -190,8 +213,32 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
           }
         });
     }, 120);
-    return () => clearTimeout(t);
-  }, [plain, L.files, settings.migemo]);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [plain, scope?.path, L.files, settings.migemo]);
+
+  /** Tab on a folder: its contents, and what is typed next searches in it. */
+  const enter = (folder: { path: string; name: string }) => {
+    setScopes((x) => [...x, { ...folder, entries: null, back: { q, sel, files } }]);
+    setQ("");
+    setFiles([]);
+    setConfirm(null);
+    const fill = (p: Partial<Scope>) => setScopes((x) => x.map((s) => (s.path === folder.path ? { ...s, ...p } : s)));
+    api.listDir(folder.path).then(
+      (l) => fill({ entries: l.entries.filter((e) => settings.showHidden || !e.hidden).sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name, "ja", { numeric: true })) }),
+      (e) => fill({ entries: [], error: String(e) }),
+    );
+  };
+  /** Back to the list the folder was chosen from, with the folder selected again. */
+  const leave = () => {
+    if (!scope) return;
+    backTo.current = scope.back.sel;
+    setQ(scope.back.q);
+    setFiles(scope.back.files);
+    setScopes((x) => x.slice(0, -1));
+  };
 
   const run = async (it: Item, a: Action = it.actions[0]) => {
     if (!a || launched.current) return;
@@ -229,6 +276,27 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
     const out: Item[] = [];
     const [first, ...restWords] = plain.split(/\s+/);
     const rest = restWords.join(" ");
+
+    // In a folder: its own items first, then what the index finds deeper inside.
+    if (scope) {
+      const hint = (title: string, sub?: string) => out.push({ id: "hint:scope", kind: "hint", title, sub, glyph: "⌕", score: 0, actions: [] });
+      const own = new Set(scope.entries?.map((e) => e.path));
+      scope.entries?.forEach((e, i) => {
+        const m = plain ? Math.max(match(e.name, plain), migemoRe?.test(e.name) ? 60 : 0) : 1;
+        if (m) out.push(fileItem(e, undefined, plain ? 1000 + m + usageBoost(usage, `file:${e.path}`) : -i, e));
+      });
+      if (plain) {
+        const below = scope.path.replace(/[\\/]+$/, "").length + 1;
+        files.forEach((h, i) => !own.has(h.path) && out.push(fileItem(h, h.parent.slice(below), 500 - i)));
+      }
+      out.sort((a, b) => b.score - a.score);
+      if (!out.length) {
+        if (!scope.entries) hint("読み込み中…");
+        else if (scope.error) hint("フォルダを開けません", scope.error);
+        else hint(plain ? `「${plain}」に一致する項目はありません` : "空のフォルダ", "Backspace で戻る");
+      }
+      return out.slice(0, 200);
+    }
 
     // > command: run it in the terminal; >> command: and close the terminal when it ends
     if (plain.startsWith(">")) {
@@ -332,7 +400,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
           id: "hint:start",
           kind: "hint",
           title: "アプリ、ファイル、ブックマーク、計算、Web 検索…",
-          sub: `「g 天気」で Google、「=1+2」で計算、「cb」でクリップボード履歴、「sn」でスニペット、「>」でコマンド、Tab で操作の一覧`,
+          sub: `「g 天気」で Google、「=1+2」で計算、「cb」でクリップボード履歴、「sn」でスニペット、「>」でコマンド、Tab でフォルダの中へ・操作の一覧`,
           glyph: "⌘",
           score: 0,
           actions: [],
@@ -382,24 +450,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
       }
     }
     // Files
-    files.forEach((h, i) => {
-      const id = `file:${h.path}`;
-      out.push({
-        id,
-        kind: h.isDir ? "folder" : "file",
-        title: h.name,
-        sub: h.parent,
-        icon: iconUrl(fileEntry(h)),
-        score: 30 - i + match(h.name, plain) * 0.3,
-        actions: [
-          { label: h.isDir ? "Folio で開く" : "開く", run: () => (h.isDir ? void api.openInMain([h.path]) : launch(() => api.openPath(h.path))) },
-          { label: "Folio で表示", keys: "mod+enter", run: () => void api.openInMain([h.path]) },
-          { label: "パスをコピー", keys: "mod+c", run: () => copyText(h.path) },
-          { label: "ファイルをコピー（ほかのアプリに貼り付け）", run: () => void api.clipWriteFiles([h.path]).then(hide) },
-          ...(h.isDir ? [{ label: "ターミナルで開く", run: () => void api.openInMain([`folio://shell?${new URLSearchParams({ cmd: `cd ${shq(h.path)}` })}`]) }] : []),
-        ],
-      });
-    });
+    files.forEach((h, i) => out.push(fileItem(h, h.parent, 30 - i + match(h.name, plain) * 0.3)));
     // Web search fallbacks (the first ones) at the bottom.
     L.webSearches.slice(0, 2).forEach((w, i) => {
       const url = w.url.replace(/\{q\}/g, encodeURIComponent(plain));
@@ -414,6 +465,24 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
     const seen = new Set<string>();
     return out.filter((it) => !seen.has(it.id) && !!seen.add(it.id)).slice(0, 60);
 
+    function fileItem(h: { path: string; name: string; isDir: boolean }, sub: string | undefined, score: number, entry = fileEntry(h)): Item {
+      return {
+        id: `file:${h.path}`,
+        kind: h.isDir ? "folder" : "file",
+        title: h.name,
+        sub,
+        icon: iconUrl(entry),
+        score,
+        folder: h.isDir ? { path: h.path, name: h.name } : undefined,
+        actions: [
+          { label: h.isDir ? "Folio で開く" : "開く", run: () => (h.isDir ? void api.openInMain([h.path]) : launch(() => api.openPath(h.path))) },
+          { label: "Folio で表示", keys: "mod+enter", run: () => void api.openInMain([h.path]) },
+          { label: "パスをコピー", keys: "mod+c", run: () => copyText(h.path) },
+          { label: "ファイルをコピー（ほかのアプリに貼り付け）", run: () => void api.clipWriteFiles([h.path], false).then(hide) },
+          ...(h.isDir ? [{ label: "ターミナルで開く", run: () => void api.openInMain([`folio://shell?${new URLSearchParams({ cmd: cdCommand(h.path, settings.shellTarget) })}`]) }] : []),
+        ],
+      };
+    }
     function appItem(a: LauncherApp, m: number): Item {
       return {
         id: `app:${a.path}`,
@@ -469,9 +538,12 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
         ],
       };
     }
-  }, [plain, apps, marks, sys, clips, files, usage, migemoRe, L]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [plain, apps, marks, sys, clips, files, usage, migemoRe, L, scope]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => setSel(0), [plain]);
+  useEffect(() => {
+    setSel(backTo.current ?? 0);
+    backTo.current = null;
+  }, [plain, scope?.path]);
   useEffect(() => {
     list.current?.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   }, [sel, panelSel]);
@@ -509,18 +581,31 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
     }
     const down = e.key === "ArrowDown" || (e.ctrlKey && e.key === "n");
     const up = e.key === "ArrowUp" || (e.ctrlKey && e.key === "p");
-    if (down) {
+    const page = pageStep(e, list.current);
+    const side = sideways(e, input.current);
+    if (page) {
+      e.preventDefault();
+      setSel(stepIn(items.length, page));
+    } else if (down) {
       e.preventDefault();
       setSel((x) => Math.min(x + 1, items.length - 1));
     } else if (up) {
       e.preventDefault();
       setSel((x) => Math.max(x - 1, 0));
+    } else if (side === "in" && cur?.folder) {
+      e.preventDefault();
+      enter(cur.folder);
     } else if (e.key === "Tab") {
       e.preventDefault();
-      if (cur?.actions.length) {
+      if (cur?.folder && !e.shiftKey) enter(cur.folder);
+      else if (cur?.actions.length) {
         setPanel(cur);
         setPanelSel(0);
       }
+    } else if ((side === "out" || (e.key === "Backspace" && !q)) && scope) {
+      e.preventDefault();
+      // Held down to clear the text: stop here, not all the way out.
+      if (!e.repeat) leave();
     } else if (e.key === "Enter" && cur) {
       e.preventDefault();
       const alt = mod(e) ? cur.actions.find((a) => a.keys === "mod+enter") ?? cur.actions[1] : undefined;
@@ -546,9 +631,8 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
       if (it) void run(it);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      if (confirm) setConfirm(null);
-      else if (q) setQ("");
-      else hide();
+      // Always closes: Backspace goes back, and the window opens empty anyway.
+      hide();
     }
   };
 
@@ -558,8 +642,14 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
         <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden>
           <path d="M7 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM10.3 10.3l3.4 3.4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
-        <input ref={input} value={q} spellCheck={false} placeholder="アプリ、ファイル、計算、g 検索ワード、cb、sn、> コマンド" onChange={(e) => { setQ(e.target.value); setConfirm(null); }} />
-        <kbd title="操作の一覧">Tab</kbd>
+        {scopes.length > 0 && (
+          <span className="launcher-scope" title={scope!.path}>
+            {scopes.length > 2 && <span className="launcher-crumb">… /</span>}
+            {scopes.slice(-2).map((x) => <span key={x.path} className="launcher-crumb"><b>{x.name}</b> /</span>)}
+          </span>
+        )}
+        <input ref={input} value={q} spellCheck={false} placeholder={scope ? "この中を検索" : "アプリ、ファイル、計算、g 検索ワード、cb、sn、> コマンド"} onChange={(e) => { setQ(e.target.value); setConfirm(null); }} />
+        <kbd title={cur?.folder ? "フォルダの中へ" : "操作の一覧"}>Tab</kbd>
       </div>
       {output ? (
         <div className="launcher-output">
@@ -570,7 +660,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
       ) : (
         <div className="launcher-list" ref={list}>
           {items.map((it, i) => (
-            <div key={it.id} className={`launcher-item${i === sel ? " on" : ""}${it.kind === "hint" ? " hint" : ""}`} onMouseMove={() => !panel && setSel(i)} onClick={() => void run(it)}>
+            <div key={it.id} className={`launcher-item${i === sel ? " on" : ""}${it.kind === "hint" ? " hint" : ""}`} onMouseMove={(e) => !panel && mouseMoved(e) && setSel(i)} onClick={() => void run(it)}>
               <span className="launcher-icon">{it.icon ? <img src={it.icon} alt="" draggable={false} /> : <span className="launcher-glyph">{it.glyph}</span>}</span>
               <span className="launcher-text">
                 <span className="launcher-title">{confirm?.id === it.id ? `${it.title} … もう一度 Enter で実行` : it.title}</span>
@@ -602,9 +692,7 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
           )}
         </div>
       )}
-      {!output && <div className="launcher-foot">↩ 実行 ・ {isMac ? "⌘" : "Ctrl+"}↩ 別の操作 ・ Tab 操作の一覧 ・ {isMac ? "⌘" : "Ctrl+"}F ファイル検索 ・ Esc 閉じる</div>}
+      {!output && <div className="launcher-foot">↩ 実行 ・ {isMac ? "⌘" : "Ctrl+"}↩ 別の操作 ・ {cur?.folder ? "→ / Tab 中へ ・ Shift+Tab" : "Tab"} 操作の一覧{scope ? " ・ ← / Backspace 戻る" : ""} ・ {isMac ? "⌘" : "Ctrl+"}F ファイル検索 ・ Esc 閉じる</div>}
     </div>
   );
 }
-
-const shq = (p: string) => (navigator.userAgent.includes("Windows") ? `'${p.replace(/'/g, "''")}'` : `'${p.replace(/'/g, `'\\''`)}'`);

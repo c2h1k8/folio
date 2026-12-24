@@ -91,6 +91,8 @@ interface State {
   activePane: number;
   settings: Settings;
   clipboard: { mode: "copy" | "cut"; paths: string[] } | null;
+  /** The OS clipboard has files (copied in Explorer, a Remote Desktop session…). */
+  osFiles: boolean;
   closedTabs: string[];
   toasts: Toast[];
   paletteOpen: boolean;
@@ -108,7 +110,8 @@ interface State {
   filterFocus: string | null;
   menu: { x: number; y: number; items: (MenuItemDef | null)[]; /** Opened with the keyboard: the first item is chosen. */ keyboard?: boolean } | null;
   dialog: Dialog | null;
-  folderPicker: { title: string; onPick: (path: string) => void } | null;
+  /** Choosing where to copy / move to. */
+  folderPicker: { move: boolean; names: string[]; onPick: (path: string) => void } | null;
   imageBatch: string[] | null;
   /** "Organize photos by date" dialog: the files. */
   photoOrganize: string[] | null;
@@ -120,7 +123,7 @@ interface State {
   hashes: string[] | null;
   /** Large preview of the item under the cursor (follows the cursor while open). */
   previewModal: boolean;
-  drag: { x: number; y: number; label: string; copy: boolean; ok: boolean; inBar?: boolean; op?: "move" | "copy" } | null;
+  drag: { x: number; y: number; label: string; copy: boolean; ok: boolean; inBar?: boolean; op?: "move" | "copy"; onto?: string } | null;
   /** A tab being dragged over the tab bars: where it would land (the bars show it there already). */
   tabDrag: { from: { pane: number; index: number }; tab: Tab; to: { pane: number; index: number; group: string | null } | null } | null;
   /** The tab group whose name-and-colour bubble is open. */
@@ -191,6 +194,7 @@ export const useStore = create<State>((set, get) => ({
   activePane: 0,
   settings: DEFAULT_SETTINGS,
   clipboard: null,
+  osFiles: false,
   closedTabs: [],
   toasts: [],
   paletteOpen: false,
@@ -629,6 +633,7 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
         listing: t.dirSizes && listing.path === t.path ? withSizes(listing, t.dirSizes) : listing,
         dirSizes: listing.path === t.path ? t.dirSizes : undefined,
         compare: listing.path === t.path ? t.compare : undefined,
+        compareInside: listing.path === t.path ? t.compareInside : undefined,
         usage: listing.path === t.path ? t.usage : undefined,
         loading: false,
         error: null,

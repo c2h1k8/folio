@@ -7,6 +7,7 @@ mod imp {
     use std::path::PathBuf;
     use windows::core::{Interface, HSTRING, PCSTR, PCWSTR};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
@@ -46,9 +47,9 @@ mod imp {
         unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
     }
 
-    /// Shows the menu at the mouse pointer and runs the chosen entry. All items must be in one
+    /// Shows the menu at `at` (pixels in the window; the mouse pointer when None) and runs the chosen entry. All items must be in one
     /// folder. Runs on the window's (OLE-initialised) thread.
-    pub fn show(hwnd: HWND, files: Vec<PathBuf>, extended: bool) -> Result<(), String> {
+    pub fn show(hwnd: HWND, files: Vec<PathBuf>, extended: bool, at: Option<(i32, i32)>) -> Result<(), String> {
         unsafe {
             let mut pidls: Vec<*mut ITEMIDLIST> = Vec::new();
             for f in &files {
@@ -79,7 +80,15 @@ mod imp {
                     MENU.with(|m| *m.borrow_mut() = (cm.cast().ok(), cm.cast().ok()));
                     let _ = SetWindowSubclass(hwnd, Some(menu_proc), SUBCLASS_ID, 0);
                     let mut pt = POINT::default();
-                    let _ = GetCursorPos(&mut pt);
+                    match at {
+                        Some((x, y)) => {
+                            pt = POINT { x, y };
+                            let _ = ClientToScreen(hwnd, &mut pt);
+                        }
+                        None => {
+                            let _ = GetCursorPos(&mut pt);
+                        }
+                    }
                     let _ = SetForegroundWindow(hwnd);
                     let cmd = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, pt.x, pt.y, hwnd, None).0;
                     let _ = RemoveWindowSubclass(hwnd, Some(menu_proc), SUBCLASS_ID);
@@ -114,9 +123,10 @@ mod imp {
     }
 }
 
-/// Shift + right-click: the OS context menu for these items (Windows only).
+/// Shift + right-click, or the keyboard (then with a place to show it): the OS context menu for
+/// these items (Windows only).
 #[tauri::command]
-pub fn show_shell_menu(window: tauri::WebviewWindow, paths: Vec<String>, extended: bool) -> Result<(), String> {
+pub fn show_shell_menu(window: tauri::WebviewWindow, paths: Vec<String>, extended: bool, at: Option<(i32, i32)>) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::path::PathBuf;
@@ -127,13 +137,13 @@ pub fn show_shell_menu(window: tauri::WebviewWindow, paths: Vec<String>, extende
         let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
         window
             .run_on_main_thread(move || {
-                let _ = imp::show(windows::Win32::Foundation::HWND(hwnd as *mut _), files, extended);
+                let _ = imp::show(windows::Win32::Foundation::HWND(hwnd as *mut _), files, extended, at);
             })
             .map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
     {
-        let _ = (window, paths, extended);
+        let _ = (window, paths, extended, at);
         Err("この OS では使えません".into())
     }
 }

@@ -77,7 +77,19 @@ export interface Workspace {
   session: unknown;
 }
 
-export type CompareState = "only" | "newer" | "older" | "same" | "differ";
+/** "inside": a folder on both sides with differences in it; "error": one that couldn't be read. */
+export type CompareState = "only" | "newer" | "older" | "same" | "differ" | "inside" | "error";
+/** What differs inside a folder that is on both sides. */
+export interface CompareInside {
+  only: number;
+  other: number;
+  newer: number;
+  older: number;
+  differ: number;
+  errors: number;
+  /** A few of them: path below the folder, and how it differs. */
+  examples: [string, string][];
+}
 
 export interface Crumb {
   name: string;
@@ -145,6 +157,8 @@ export interface Tab {
   dirSizes?: Record<string, number>;
   /** Result of comparing with the other pane (name → state). */
   compare?: Record<string, CompareState>;
+  /** Path of a folder → what differs inside it. */
+  compareInside?: Record<string, CompareInside>;
   view?: ViewMode;
   /** Folders opened in place in the list (▸): path → its entries (null while loading). */
   expanded?: Record<string, Entry[] | null>;

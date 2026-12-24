@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect } from "react";
 import { ContextMenu, DialogView, DragGhost, Palette, Sidebar, StatusBar, TitleBar, Toasts } from "./components/Chrome";
-import { openExternal } from "./actions";
+import { openExternal, watchClipboard } from "./actions";
 import { api } from "./api";
 import { listenExternalDrops } from "./dnd";
 import { Pane } from "./components/Pane";
@@ -63,6 +63,7 @@ export default function App() {
       listen("main-shown", () => setWindowShown(true)),
       listen<string>("menu", (e) => onMenu(e.payload)),
       listenExternalDrops(),
+      watchClipboard(),
       listen("open-paths", () => void openExternal()),
       // Save the session before the window goes away, so the next launch continues from here.
       getCurrentWindow().onCloseRequested(async (e) => {

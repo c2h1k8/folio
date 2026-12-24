@@ -4,10 +4,11 @@
  */
 import { api, errText } from "./api";
 import { current, selection } from "./actions";
+import { isSftp } from "./sftp";
 import { recordUndo } from "./undo";
 import { runJob } from "./jobs";
 import { paneCount, sessionOfState, useStore } from "./store";
-import type { CompareState, SavedSearch, TagDef } from "./types";
+import type { CompareInside, CompareState, SavedSearch, TagDef } from "./types";
 import { setFilterMatcher } from "./view";
 
 const S = () => useStore.getState();
@@ -115,64 +116,109 @@ function otherPaneIdx() {
   return s.activePane === 0 ? 1 : s.activePane === 1 ? 0 : s.activePane === 2 ? 3 : 2;
 }
 
-/** Marks what differs between this folder and the other pane's (by name, size and date). */
-/** `hint`: the keys for what can be done next (from commands.ts, which imports this file). */
-export function compare(hint = "") {
+/** Folders the comparison can look into: on this computer or a share, not on a server or in a zip. */
+const onDisk = (p: string) => !isVirtual(p) && !isSftp(p) && !/\.zip([\\/]|$)/i.test(p);
+
+const mirrored = { only: "other", other: "only", newer: "older", older: "newer", differ: "differ", error: "error" } as const;
+const total = (x: CompareInside) => x.only + x.other + x.newer + x.older + x.differ;
+
+/**
+ * Marks what differs between this folder and the other pane's, subfolders included (by name,
+ * size and date). `hint`: the keys for what can be done next (from commands.ts, which imports
+ * this file). Returns how many items this side has that the other lacks / has older; null when
+ * it didn't get that far.
+ */
+export async function compare(hint = ""): Promise<{ only: number; newer: number } | null> {
   const s = S();
   const o = otherPaneIdx();
-  if (o === null) return s.toast({ kind: "info", text: "分割表示にすると、左右のフォルダを比較できます" });
+  if (o === null) return s.toast({ kind: "info", text: "分割表示にすると、左右のフォルダを比較できます" }), null;
   const a = s.tab();
   const b = s.tab(o);
-  if (!a.listing || !b.listing) return;
-  const left = new Map(a.listing.entries.map((e) => [e.name.normalize("NFC"), e]));
-  const right = new Map(b.listing.entries.map((e) => [e.name.normalize("NFC"), e]));
-  const state = (x: typeof a.listing.entries[number], y?: typeof x): CompareState => {
-    if (!y) return "only";
-    if (x.isDir && y.isDir) return "same";
-    // 2 s tolerance: FAT / SMB store times coarsely.
-    if (Math.abs(x.modified - y.modified) < 2000) return x.size === y.size ? "same" : "differ";
-    return x.modified > y.modified ? "newer" : "older";
-  };
-  const ca: Record<string, CompareState> = {};
-  const cb: Record<string, CompareState> = {};
-  for (const [n, e] of left) ca[e.path] = state(e, right.get(n));
-  for (const [n, e] of right) cb[e.path] = state(e, left.get(n));
-  s.patchTab(a.id, { compare: ca });
-  s.patchTab(b.id, { compare: cb });
-  const diff = Object.values(ca).filter((v) => v === "only" || v === "newer").length;
-  s.toast({ kind: "info", text: `比較: こちらにだけある・新しいもの ${diff} 項目${hint && `（${hint}）`}` });
+  if (!a.listing || !b.listing) return null;
+  if (!onDisk(a.path) || !onDisk(b.path)) return s.toast({ kind: "info", text: "サーバー・zip・検索結果などは比較できません。このPCか共有フォルダのフォルダを開いてください" }), null;
+  let done;
+  try {
+    done = await runJob("フォルダを比較", () => api.jobCompare(a.path, b.path));
+  } catch (e) {
+    return s.toast({ kind: "error", text: `比較できません: ${errText(e)}` }), null;
+  }
+  if (done.cancelled) return s.toast({ kind: "info", text: "比較を中止しました" }), null;
+  if (done.error || !done.compared) return s.toast({ kind: "error", text: `比較できません: ${done.error ?? ""}` }), null;
+
+  const sides = { a: { state: {} as Record<string, CompareState>, inside: {} as Record<string, CompareInside> }, b: { state: {} as Record<string, CompareState>, inside: {} as Record<string, CompareInside> } };
+  const n = { only: 0, newer: 0, other: 0, older: 0, differ: 0, errors: 0 };
+  for (const it of done.compared.items) {
+    const { only, other, newer, older, differ, errors, examples } = it;
+    const inside: CompareInside = { only, other, newer, older, differ, errors, examples };
+    const state = it.state ?? (total(inside) ? "inside" : errors ? "error" : "same");
+    if (it.a && state !== "other") {
+      sides.a.state[it.a] = state;
+      if (state === "inside" || state === "error") sides.a.inside[it.a] = inside;
+    }
+    if (it.b && state !== "only") {
+      sides.b.state[it.b] = state === "inside" || state === "same" ? state : (mirrored[state] as CompareState);
+      if (state === "inside" || state === "error")
+        sides.b.inside[it.b] = { only: other, other: only, newer: older, older: newer, differ, errors, examples: examples.map(([p, v]) => [p, mirrored[v as keyof typeof mirrored]]) };
+    }
+    for (const k of ["only", "newer", "other", "older", "differ"] as const) n[k] += it[k] + (it.state === k ? 1 : 0);
+    n.errors += errors;
+  }
+  // The panes may have gone elsewhere meanwhile.
+  if (s.findTab(a.id)?.path !== a.path || s.findTab(b.id)?.path !== b.path) return null;
+  s.patchTab(a.id, { compare: sides.a.state, compareInside: sides.a.inside });
+  s.patchTab(b.id, { compare: sides.b.state, compareInside: sides.b.inside });
+  const parts = [n.only && `こちらだけ ${n.only}`, n.newer && `こちらが新しい ${n.newer}`, n.other && `反対側だけ ${n.other}`, n.older && `反対側が新しい ${n.older}`, n.differ && `サイズや種類が違う ${n.differ}`].filter(Boolean);
+  const unread = n.errors ? `・読めないフォルダ ${n.errors}（中は比べていません）` : "";
+  s.toast({ kind: n.errors ? "error" : parts.length ? "info" : "success", text: `比較: ${parts.join("・") || "違いはありません（サブフォルダの中を含む）"}${unread}${parts.length && hint ? `（${hint}）` : ""}` });
+  return { only: n.only, newer: n.newer };
 }
 
 export function clearCompare() {
   const s = S();
-  s.panes.forEach((p) => p.tabs.forEach((t) => t.compare && s.patchTab(t.id, { compare: undefined })));
+  s.panes.forEach((p) => p.tabs.forEach((t) => t.compare && s.patchTab(t.id, { compare: undefined, compareInside: undefined })));
 }
 
 const syncable = () => {
   const { tab } = current();
-  return Object.entries(tab.compare ?? {}).filter(([, v]) => v === "only" || v === "newer").map(([p]) => p);
+  const inside = (p: string) => (tab.compareInside?.[p]?.only ?? 0) + (tab.compareInside?.[p]?.newer ?? 0) > 0;
+  return Object.entries(tab.compare ?? {}).filter(([p, v]) => v === "only" || v === "newer" || (v === "inside" && inside(p))).map(([p]) => p);
 };
 
-export function markDifferences() {
+export async function markDifferences() {
+  if (!current().tab.compare && !(await compare())) return;
   const { s, tab } = current();
-  if (!tab.compare) compare();
   s.patchTab(tab.id, { marked: syncable() });
 }
 
-/** Copies what's missing or newer here to the other pane (one-way sync). */
+/** Copies what's missing or newer here, at any depth, to the other pane (one-way sync). */
 export async function syncToOther() {
   const s = S();
-  if (!current().tab.compare) compare();
   const o = otherPaneIdx();
-  if (o === null) return;
-  const paths = syncable();
-  if (!paths.length) return s.toast({ kind: "info", text: "反対側と同じです" });
-  const dest = s.tab(o).path;
-  const d = await runJob(`${paths.length} 項目を同期`, () => api.jobTransfer(paths, dest, false, "newer"));
-  if (d.error) s.toast({ kind: "error", text: d.error });
-  else s.toast({ kind: "success", text: `${d.created.length} 項目を反対側へ同期しました` });
-  for (const p of s.panes) void s.refresh(p.tabs[p.active].id);
-  setTimeout(() => compare(), 400);
+  const from = s.tab().path;
+  const dest = o === null ? "" : s.tab(o).path;
+  const n = await compare();
+  if (!n) return;
+  if (!n.only && !n.newer) return s.toast({ kind: "info", text: "反対側へコピーするものはありません" });
+  s.set({
+    dialog: {
+      title: "反対側へ同期しますか？",
+      message: `${[n.only && `反対側にないもの ${n.only} 項目`, n.newer && `こちらが新しいもの ${n.newer} 項目`].filter(Boolean).join("と、")}をコピーします（サブフォルダの中を含む）。\n${dest}\n反対側だけにあるものは消しません。置き換えた古いファイルはゴミ箱に入ります。`,
+      confirmLabel: "同期",
+      onConfirm: () => void run(),
+    },
+  });
+  const run = async () => {
+    try {
+      const d = await runJob("反対側へ同期", () => api.jobSync(from, dest));
+      if (d.cancelled) s.toast({ kind: "info", text: "同期を中止しました（済んだ分はそのままです）" });
+      else if (d.error) s.toast({ kind: "error", text: `同期に失敗: ${d.error}` });
+      else s.toast({ kind: "success", text: `${d.created.length} 項目を反対側へ同期しました${d.replaced ? `・置き換えた ${d.replaced} 項目はゴミ箱へ` : ""}` });
+      clearCompare(); // no longer true
+    } catch (e) {
+      s.toast({ kind: "error", text: `同期に失敗: ${errText(e)}` });
+    }
+    for (const p of s.panes) void s.refresh(p.tabs[p.active].id);
+  };
 }
 
 /* ---------- Migemo in the folder filter ---------- */
