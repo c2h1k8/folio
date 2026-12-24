@@ -1,20 +1,27 @@
-# Deletes a pull request's caches once it is closed. They are kept to that pull request
-# (refs/pull/<number>/merge), so nothing reads them after it is merged or closed, and they
-# would only take space from the caches on main within the repository's 10 GB.
+# Keeps the repository's caches within its 10 GB: past that, GitHub drops the least recently
+# used, which may be ones still needed.
 name: Cache cleanup
 
 on:
+  # A closed pull request's caches are kept to that pull request (refs/pull/<number>/merge),
+  # so nothing reads them any more.
   # Not pull_request_target: GitHub blocks it on public repositories by default. For a pull
   # request from a fork the token is read-only, so its caches stay until GitHub drops them
   # (7 days unused, or the oldest first past 10 GB).
   pull_request:
     types: [closed]
+  # The workflows that save caches on main: once one is done, drop the caches it replaced.
+  workflow_run:
+    workflows: ["CI", "CI macOS (arm64)", "CI macOS (Intel)", "Release"]
+    types: [completed]
+    branches: [main]
 
 permissions:
   actions: write
 
 jobs:
   cleanup:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Delete the pull request's caches
@@ -23,3 +30,26 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REF: refs/pull/${{ github.event.pull_request.number }}/merge
         run: gh cache delete --all --ref "$REF" --succeed-on-no-caches
+
+  stale:
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    steps:
+      # Keys end in hashes of the lock file and, for Rust, the compiler before it. Without
+      # those, what is left names the use, OS and CPU: keep only the newest of each. An old
+      # one stays until its replacement has been saved, as builds start from it until then.
+      - name: Delete main's caches that a newer one replaced
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" > caches.json
+          jq -rs '
+            [.[].actions_caches[]]
+            | group_by(.key | if startswith("v0-rust-") then sub("-[0-9a-f]+-[0-9a-f]+$"; "") else sub("-[0-9a-f]+$"; "") end)[]
+            | sort_by(.created_at) | reverse | .[1:][]
+            | "\(.id) \(.key)"' caches.json > stale.txt
+          while read -r id key; do
+            echo "Deleting $key"
+            # Another run of this job may have deleted it already.
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" --silent || echo "::warning::Could not delete $key"
+          done < stale.txt
