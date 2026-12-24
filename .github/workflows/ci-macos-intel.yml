@@ -1,0 +1,38 @@
+# macOS build-check on an Intel runner. Runs next to ci-macos-arm.yml, and the first to finish cancels the
+# other: see ci-macos-check.yml.
+name: CI macOS (Intel)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths-ignore: ["**.md", "docs/**", ".github/ISSUE_TEMPLATE/**"]
+  # On main only to keep a build cache there, as in ci.yml.
+  push:
+    branches: [main]
+    paths:
+      - src-tauri/Cargo.lock
+      - src-tauri/Cargo.toml
+      - .github/workflows/ci-macos-intel.yml
+      - .github/workflows/ci-macos-check.yml
+  schedule:
+    - cron: "0 18 * * 0"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-macos-intel-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  # To cancel the other run, and to set the "macOS の確認" status.
+  actions: write
+  statuses: write
+
+jobs:
+  macos:
+    uses: ./.github/workflows/ci-macos-check.yml
+    with:
+      runner: macos-26-intel
+      rival: ci-macos-arm.yml
+      # Checks the same code as the Apple Silicon runner, so either result means the same.
+      target: aarch64-apple-darwin
