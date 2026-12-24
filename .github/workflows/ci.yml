@@ -16,10 +16,11 @@ on:
       - src-tauri/Cargo.lock
       - src-tauri/Cargo.toml
       - .github/workflows/ci.yml
-  # Weekly, so a new stable Rust (which changes the cache key) gets a cache too, and an
-  # unused cache isn't dropped after GitHub's 7 days.
+  # Twice a week, so a new stable Rust (which changes the cache key) gets a cache too, and an
+  # unused cache isn't dropped after GitHub's 7 days. Once a week is too tight: scheduled runs
+  # start hours late, by a different amount each time.
   schedule:
-    - cron: "0 18 * * 0"
+    - cron: "0 18 * * 0,3"
   workflow_dispatch:
 
 concurrency:
