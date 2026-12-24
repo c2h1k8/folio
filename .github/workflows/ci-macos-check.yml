@@ -41,7 +41,8 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-          shared-key: check
+          # Not "check": the caches under that name were built for Apple Silicon.
+          shared-key: check-intel
           # Saved from main only, as in ci.yml. The key includes the runner's CPU.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci

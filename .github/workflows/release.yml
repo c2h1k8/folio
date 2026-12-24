@@ -1,6 +1,6 @@
 # Releases are driven by pull request labels:
 #   release:major / release:minor / release:patch → on merge to main, bump the version,
-#   tag it, build macOS (Universal) + Windows installers and publish a GitHub Release
+#   tag it, build macOS (Intel) + Windows installers and publish a GitHub Release
 #   with latest.json, which the in-app updater picks up on the next launch.
 #   no-release (or no label) → nothing is built.
 # It can also be started by hand from the Actions tab.
@@ -25,6 +25,11 @@ permissions:
   contents: write
   pull-requests: read
 
+env:
+  # Whether to build for Apple Silicon too. "true" makes the macOS app Universal again (Intel and
+  # Apple Silicon, built one after the other). Off because every Mac in use is an Intel one.
+  APPLE_SILICON: "false"
+
 jobs:
   version:
     runs-on: ubuntu-latest
@@ -36,6 +41,8 @@ jobs:
     outputs:
       tag: ${{ steps.bump.outputs.tag }}
       release_id: ${{ steps.release.outputs.id }}
+      # The build matrix can't read env, so the choice is passed on from here.
+      mac_target: ${{ env.APPLE_SILICON == 'true' && 'universal-apple-darwin' || 'x86_64-apple-darwin' }}
     steps:
       - name: Decide level
         id: level
@@ -162,12 +169,30 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            args: --target universal-apple-darwin
+          # Not macos-latest (Apple Silicon): it is often so busy that the job fails after 15
+          # minutes without getting a runner.
+          - platform: macos-26-intel
+            args: --target ${{ needs.version.outputs.mac_target }}
+            # Races this build against one on Apple Silicon. Only for the Intel app: a Universal
+            # one is built here alone.
+            script: ${{ needs.version.outputs.mac_target == 'x86_64-apple-darwin' && 'bash .github/scripts/tauri-mac.sh' || '' }}
           - platform: windows-latest
             args: ""
     runs-on: ${{ matrix.platform }}
+    permissions:
+      contents: write
+      actions: write # To start, read and cancel the build on Apple Silicon.
+    env:
+      RACE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      # If this can't be started, the build below is enough by itself.
+      - name: Start the same build on Apple Silicon
+        if: matrix.script
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh workflow run release-mac-arm.yml --repo "$GITHUB_REPOSITORY" --ref main -f ref="$TAG" -f id="$RACE_ID"
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.version.outputs.tag }}
@@ -177,8 +202,9 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos-26-intel' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: swatinem/rust-cache@v2
+        id: cache
         with:
           workspaces: src-tauri -> target
           shared-key: release
@@ -189,6 +215,7 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
@@ -200,6 +227,7 @@ jobs:
           prerelease: false
           includeUpdaterJson: true
           args: ${{ matrix.args }}
+          tauriScript: ${{ matrix.script }}
 
   # Both builds have uploaded their installers and latest.json: make the release public.
   # Until then it stays a draft, and the in-app updater still sees the previous release.

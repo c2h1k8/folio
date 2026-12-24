@@ -1,0 +1,53 @@
+# Started by release.yml: builds the Intel macOS app on an Apple Silicon runner as well, and the
+# release takes whichever build is ready first (see .github/scripts/tauri-mac.sh). Apple Silicon
+# is faster, but often no runner is free. Being a run of its own, it can fail or be cancelled
+# without failing the release, which does all the signing and uploading itself.
+# cache-keep.yml also starts it, with the id "cache", only to keep its cache or make a new one.
+name: Release build (Apple Silicon)
+run-name: Release build (Apple Silicon) ${{ inputs.id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Tag to build
+        required: true
+      id:
+        description: Marks this run, so that the release that started it can find it
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      # The key includes the runner's CPU, so this cache is separate from the Intel runner's.
+      - uses: swatinem/rust-cache@v2
+        id: cache
+        with:
+          workspaces: src-tauri -> target
+          shared-key: release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: npm ci
+        if: inputs.id != 'cache' || steps.cache.outputs.cache-hit != 'true'
+      - run: npm run tauri -- build --target x86_64-apple-darwin --no-bundle
+        if: inputs.id != 'cache' || steps.cache.outputs.cache-hit != 'true'
+      - uses: actions/upload-artifact@v4
+        if: inputs.id != 'cache'
+        with:
+          name: folio-x86_64
+          path: src-tauri/target/x86_64-apple-darwin/release/folio
+          if-no-files-found: error
+          retention-days: 1

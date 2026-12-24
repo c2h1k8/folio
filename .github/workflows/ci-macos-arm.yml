@@ -6,16 +6,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths-ignore: ["**.md", "docs/**", ".github/ISSUE_TEMPLATE/**"]
-  # On main only to keep a build cache there, as in ci.yml.
-  push:
-    branches: [main]
-    paths:
-      - src-tauri/Cargo.lock
-      - src-tauri/Cargo.toml
-      - .github/workflows/ci-macos-arm.yml
-      - .github/workflows/ci-macos-check.yml
-  schedule:
-    - cron: "0 18 * * 0,3"
+  # Not on every change on main, as it often fails for want of a runner. cache-keep.yml starts it
+  # there when its cache has not been used for some days.
   workflow_dispatch:
 
 concurrency:
@@ -34,3 +26,5 @@ jobs:
     with:
       runner: macos-latest
       rival: ci-macos-intel.yml
+      # Checks the same code as the Intel runner, the one released, so either result means the same.
+      target: x86_64-apple-darwin

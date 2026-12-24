@@ -119,7 +119,7 @@ PR には次のラベルのどれか 1 つが必須です（CI がチェック�
 | `release:patch` | 1.2.3 → 1.2.**4** でビルド・公開 |
 | `no-release` | ビルドしない |
 
-マージ後、GitHub Actions がバージョンを上げてコミット・タグ付けし、macOS（Universal）/ Windows のインストーラと `latest.json` を Release に公開します。インストール済みのアプリは次回起動時に自動で更新されます。
+マージ後、GitHub Actions がバージョンを上げてコミット・タグ付けし、macOS（Intel）/ Windows のインストーラと `latest.json` を Release に公開します。インストール済みのアプリは次回起動時に自動で更新されます。
 手動でリリースする場合は Actions → Release → Run workflow。
 
 署名鍵 `~/.tauri/folio.key` は GitHub の Secrets（`TAURI_SIGNING_PRIVATE_KEY`）に登録済み。

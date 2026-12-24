@@ -1,0 +1,59 @@
+# Keeps the caches release.yml builds from. Started by cache-keep.yml when they have not been
+# used for some days. GitHub drops a cache unused for 7 days, and releases
+# can be further apart than that; building without one takes several times as long.
+# Restoring a cache is enough to keep it. If there is none for the current dependencies and Rust
+# version, this builds the app the way a release does, publishing nothing, and saves one.
+name: Release cache
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release-cache.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-cache
+  cancel-in-progress: false
+
+jobs:
+  keep:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos-26-intel, windows-latest]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      # From here to the cache, the same as in release.yml: the cache key depends on it.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-26-intel' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: swatinem/rust-cache@v2
+        id: cache
+        with:
+          workspaces: src-tauri -> target
+          shared-key: release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: npm ci
+        if: steps.cache.outputs.cache-hit != 'true'
+      - name: Build without publishing
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          args=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            # The same target as release.yml.
+            if grep -qE '^  APPLE_SILICON: "true"' .github/workflows/release.yml; then
+              args=(--target universal-apple-darwin)
+            else
+              args=(--target x86_64-apple-darwin)
+            fi
+          fi
+          npm run tauri -- build --no-bundle "${args[@]}"
