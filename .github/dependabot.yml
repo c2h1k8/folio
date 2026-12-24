@@ -1,0 +1,8 @@
+# Opens a pull request when a newer Rust than the pinned one is out.
+version: 2
+updates:
+  - package-ecosystem: rust-toolchain
+    directory: /.github/rust
+    schedule:
+      interval: weekly
+    labels: [no-release]

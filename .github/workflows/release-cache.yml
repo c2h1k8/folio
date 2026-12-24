@@ -8,7 +8,10 @@ name: Release cache
 on:
   push:
     branches: [main]
-    paths: [.github/workflows/release-cache.yml]
+    paths:
+      - .github/workflows/release-cache.yml
+      - .github/rust/**
+      - .github/actions/rust/**
   workflow_dispatch:
 
 permissions:
@@ -32,7 +35,7 @@ jobs:
           node-version: lts/*
           cache: npm
       # From here to the cache, the same as in release.yml: the cache key depends on it.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
         with:
           targets: ${{ matrix.platform == 'macos-26-intel' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: swatinem/rust-cache@v2
