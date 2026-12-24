@@ -35,7 +35,7 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
         with:
           targets: ${{ inputs.target }}
       - uses: swatinem/rust-cache@v2

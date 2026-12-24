@@ -16,6 +16,8 @@ on:
       - src-tauri/Cargo.lock
       - src-tauri/Cargo.toml
       - .github/workflows/ci.yml
+      - .github/rust/**
+      - .github/actions/rust/**
   # Also started by cache-keep.yml, when the cache has not been used for some days.
   workflow_dispatch:
 
@@ -33,7 +35,7 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target

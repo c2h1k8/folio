@@ -1,6 +1,10 @@
 # Once a day, looks for build caches on main that have not been used for 5 days (or are missing)
 # and starts the workflow that uses and saves them. GitHub drops a cache unused for 7 days, so a
 # run that is late or fails still leaves another day to try again. Most days this starts nothing.
+#
+# It first merges Dependabot's update of the pinned Rust, if its checks passed, and then starts all
+# of them: a new Rust can't use the old caches. They have to be started from here, as a merge made
+# with GITHUB_TOKEN doesn't start the workflows that run on a push.
 name: Keep caches
 
 on:
@@ -10,14 +14,29 @@ on:
 
 permissions:
   actions: write
+  checks: read
+  contents: write
+  pull-requests: write
+  statuses: read
 
 jobs:
   keep:
     runs-on: ubuntu-latest
     steps:
-      - name: Start the workflows whose caches are getting old
+      - uses: actions/checkout@v4
+      - name: Merge the Rust update
+        id: rust
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          merged=$(.github/scripts/merge-rust-update.sh)
+          echo "merged=$merged" >> "$GITHUB_OUTPUT"
+      # Even if the merge went wrong, the caches still need looking after.
+      - name: Start the workflows whose caches are getting old
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MERGED: ${{ steps.rust.outputs.merged }}
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" > caches.json
           # Start of the cache key, and the workflow to run for it.
@@ -27,7 +46,7 @@ jobs:
                 | .last_accessed_at | sub("\\.[0-9]+Z$"; "Z") | fromdate]
               | if length == 0 then "none" else ((now - max) / 86400 | floor) end' caches.json)
             echo "$prefix: last used $days days ago"
-            if [ "$days" = none ] || [ "$days" -ge 5 ]; then echo "$workflow" >> start.txt; fi
+            if [ "$MERGED" = true ] || [ "$days" = none ] || [ "$days" -ge 5 ]; then echo "$workflow" >> start.txt; fi
           done <<'LIST'
           v0-rust-check-Windows_NT-x64- ci.yml
           v0-rust-check-intel-Darwin-x64- ci-macos-intel.yml

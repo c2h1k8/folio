@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: lts/*
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       # The key includes the runner's CPU, so this cache is separate from the Intel runner's.
