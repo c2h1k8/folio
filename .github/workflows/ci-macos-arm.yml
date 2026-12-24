@@ -6,17 +6,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
     paths-ignore: ["**.md", "docs/**", ".github/ISSUE_TEMPLATE/**"]
-  # On main only to keep a build cache there, as in ci.yml.
-  push:
-    branches: [main]
-    paths:
-      - src-tauri/Cargo.lock
-      - src-tauri/Cargo.toml
-      - .github/workflows/ci-macos-arm.yml
-      - .github/workflows/ci-macos-check.yml
-  schedule:
-    - cron: "0 18 * * 0,3"
-  workflow_dispatch:
+  # Not on main: there it would only save a cache, and it often fails for want of a runner.
 
 concurrency:
   group: ci-macos-arm-${{ github.event.pull_request.number || github.ref }}
@@ -34,3 +24,5 @@ jobs:
     with:
       runner: macos-latest
       rival: ci-macos-intel.yml
+      # Checks the same code as the Intel runner, the one released, so either result means the same.
+      target: x86_64-apple-darwin

@@ -1,6 +1,6 @@
 # Releases are driven by pull request labels:
 #   release:major / release:minor / release:patch → on merge to main, bump the version,
-#   tag it, build macOS (Universal) + Windows installers and publish a GitHub Release
+#   tag it, build macOS (Intel) + Windows installers and publish a GitHub Release
 #   with latest.json, which the in-app updater picks up on the next launch.
 #   no-release (or no label) → nothing is built.
 # It can also be started by hand from the Actions tab.
@@ -25,6 +25,11 @@ permissions:
   contents: write
   pull-requests: read
 
+env:
+  # Whether to build for Apple Silicon too. "true" makes the macOS app Universal again (Intel and
+  # Apple Silicon, built one after the other). Off because every Mac in use is an Intel one.
+  APPLE_SILICON: "false"
+
 jobs:
   version:
     runs-on: ubuntu-latest
@@ -36,6 +41,8 @@ jobs:
     outputs:
       tag: ${{ steps.bump.outputs.tag }}
       release_id: ${{ steps.release.outputs.id }}
+      # The build matrix can't read env, so the choice is passed on from here.
+      mac_target: ${{ env.APPLE_SILICON == 'true' && 'universal-apple-darwin' || 'x86_64-apple-darwin' }}
     steps:
       - name: Decide level
         id: level
@@ -162,8 +169,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            args: --target universal-apple-darwin
+          # Not macos-latest (Apple Silicon): it is often so busy that the job fails after 15
+          # minutes without getting a runner.
+          - platform: macos-26-intel
+            args: --target ${{ needs.version.outputs.mac_target }}
           - platform: windows-latest
             args: ""
     runs-on: ${{ matrix.platform }}
@@ -177,7 +186,7 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos-26-intel' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target

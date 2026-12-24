@@ -34,5 +34,3 @@ jobs:
     with:
       runner: macos-26-intel
       rival: ci-macos-arm.yml
-      # Checks the same code as the Apple Silicon runner, so either result means the same.
-      target: aarch64-apple-darwin
