@@ -1,12 +1,11 @@
-# Keeps the caches release.yml builds from. GitHub drops a cache unused for 7 days, and releases
+# Keeps the caches release.yml builds from. Started by cache-keep.yml when they have not been
+# used for some days. GitHub drops a cache unused for 7 days, and releases
 # can be further apart than that; building without one takes several times as long.
 # Restoring a cache is enough to keep it. If there is none for the current dependencies and Rust
 # version, this builds the app the way a release does, publishing nothing, and saves one.
 name: Release cache
 
 on:
-  schedule:
-    - cron: "0 18 * * 0,3"
   push:
     branches: [main]
     paths: [.github/workflows/release-cache.yml]

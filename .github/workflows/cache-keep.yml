@@ -1,0 +1,41 @@
+# Once a day, looks for build caches on main that have not been used for 5 days (or are missing)
+# and starts the workflow that uses and saves them. GitHub drops a cache unused for 7 days, so a
+# run that is late or fails still leaves another day to try again. Most days this starts nothing.
+name: Keep caches
+
+on:
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start the workflows whose caches are getting old
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" > caches.json
+          # Start of the cache key, and the workflow to run for it.
+          while read -r prefix workflow; do
+            days=$(jq -rs --arg p "$prefix" '
+              [.[].actions_caches[] | select(.key | startswith($p))
+                | .last_accessed_at | sub("\\.[0-9]+Z$"; "Z") | fromdate]
+              | if length == 0 then "none" else ((now - max) / 86400 | floor) end' caches.json)
+            echo "$prefix: last used $days days ago"
+            if [ "$days" = none ] || [ "$days" -ge 5 ]; then echo "$workflow" >> start.txt; fi
+          done <<'LIST'
+          v0-rust-check-Windows_NT-x64- ci.yml
+          v0-rust-check-intel-Darwin-x64- ci-macos-intel.yml
+          v0-rust-release-Windows_NT-x64- release-cache.yml
+          v0-rust-release-Darwin-x64- release-cache.yml
+          LIST
+          touch start.txt
+          sort -u start.txt | while read -r workflow; do
+            echo "Starting $workflow"
+            gh workflow run "$workflow" --repo "$GITHUB_REPOSITORY" --ref main
+          done

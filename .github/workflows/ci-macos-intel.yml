@@ -14,8 +14,6 @@ on:
       - src-tauri/Cargo.toml
       - .github/workflows/ci-macos-intel.yml
       - .github/workflows/ci-macos-check.yml
-  schedule:
-    - cron: "0 18 * * 0,3"
   workflow_dispatch:
 
 concurrency:
