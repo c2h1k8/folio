@@ -1,6 +1,7 @@
 /**
  * Selection by pattern, the folder menus of the path bar, and checksums.
  */
+import { pathKey } from "./platform";
 import { api, errText } from "./api";
 import { current } from "./actions";
 import { useStore } from "./store";
@@ -126,7 +127,7 @@ export async function crumbMenu(e: React.MouseEvent, paneIdx: number, folder: st
 /** The folder one level below `folder` on the way to `path` (to tick it in the menu). */
 export function childOnPath(folder: string, path: string): string | undefined {
   const base = folder.replace(/[\\/]+$/, "");
-  if (!path.startsWith(base) || path.length <= base.length) return undefined;
+  if (!pathKey(path).startsWith(pathKey(base)) || path.length <= base.length) return undefined;
   const rest = path.slice(base.length).replace(/^[\\/]+/, "");
   const first = rest.split(/[\\/]/)[0];
   return first ? `${base}${sepOf(path)}${first}` : undefined;

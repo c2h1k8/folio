@@ -4,7 +4,7 @@
  */
 import * as A from "../actions";
 import { beginDrag, dragJustEnded } from "../dnd";
-import { useStore } from "../store";
+import { useStore, samePath } from "../store";
 import type { Favorite, MenuItemDef } from "../types";
 import { PlaceIcon } from "./Icon";
 
@@ -80,7 +80,7 @@ export function FavTree({ activePath, onOpen }: { activePath: string; onOpen: (p
       {n.items.map(({ fav: f, index: i }) => (
         <button
           key={f.path}
-          className={`side-item${activePath === f.path ? " on" : ""}`}
+          className={`side-item${samePath(activePath, f.path) ? " on" : ""}`}
           style={{ paddingLeft: 10 + depth * 14 + (depth ? 12 : 0) }}
           title={f.path}
           data-drop="fav"

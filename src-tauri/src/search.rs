@@ -8,6 +8,7 @@
 use notify::{EventKind, RecursiveMode, Watcher};
 use rayon::prelude::*;
 use serde::Serialize;
+use crate::casing::{fold, folded, real_case};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -29,13 +30,30 @@ struct Item {
     size: u64,
 }
 
+/// A folder path that is the same whatever its case where the system ignores it. Compared as
+/// it goes, so a second spelling of every path needn't be kept in memory.
+struct DirKey(Arc<str>);
+
+impl PartialEq for DirKey {
+    fn eq(&self, o: &DirKey) -> bool {
+        self.0 == o.0 || folded(&self.0).eq(folded(&o.0))
+    }
+}
+impl Eq for DirKey {}
+impl std::hash::Hash for DirKey {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        let mut buf = [0u8; 4];
+        folded(&self.0).for_each(|c| h.write(c.encode_utf8(&mut buf).as_bytes()));
+    }
+}
+
 #[derive(Default)]
 struct Index {
     items: Vec<Item>,
     names: String,
     /// Folder paths (NFC); None once removed.
     dirs: Vec<Option<Arc<str>>>,
-    dir_ids: HashMap<Arc<str>, u32>,
+    dir_ids: HashMap<DirKey, u32>,
     /// Bytes in `names` no longer used by any item.
     garbage: usize,
 }
@@ -46,13 +64,13 @@ impl Index {
     }
 
     fn dir_id(&mut self, path: &str) -> u32 {
-        if let Some(&id) = self.dir_ids.get(path) {
+        let a: Arc<str> = Arc::from(path);
+        if let Some(&id) = self.dir_ids.get(&DirKey(a.clone())) {
             return id;
         }
-        let a: Arc<str> = Arc::from(path);
         let id = self.dirs.len() as u32;
         self.dirs.push(Some(a.clone()));
-        self.dir_ids.insert(a, id);
+        self.dir_ids.insert(DirKey(a), id);
         id
     }
 
@@ -147,6 +165,29 @@ impl Config {
     }
 }
 
+/// Leaves out roots given twice, or inside another root that covers them: their items would be
+/// in the index twice. A root in a folder the outer one skips (hidden, excluded, a link) stays.
+fn distinct_roots(cfg: &Config) -> Vec<PathBuf> {
+    let parts = |p: &Path| p.components().map(|c| fold(&nfc(&c.as_os_str().to_string_lossy()))).collect::<Vec<_>>();
+    let covers = |outer: &Path, inner: &Path| {
+        let n = outer.components().count();
+        if !parts(inner).starts_with(&parts(outer)) {
+            return false;
+        }
+        let mut at: PathBuf = inner.components().take(n).collect();
+        inner.components().skip(n).all(|c| {
+            at.push(c);
+            let name = c.as_os_str().to_string_lossy();
+            (cfg.hidden || !name.starts_with('.')) && !cfg.excludes.contains(name.as_ref()) && !at.is_symlink()
+        })
+    };
+    let r = &cfg.roots;
+    (0..r.len())
+        .filter(|&i| !(0..r.len()).any(|j| j != i && covers(&r[j], &r[i]) && (j < i || !covers(&r[i], &r[j]))))
+        .map(|i| r[i].clone())
+        .collect()
+}
+
 /// One found entry, before it goes into the index.
 struct Found {
     parent: Arc<Path>,
@@ -222,7 +263,10 @@ pub struct Status {
 pub fn search_configure(state: State<SearchIndex>, roots: Vec<String>, excludes: Vec<String>, hidden: bool) -> Status {
     let roots: Vec<PathBuf> = if roots.is_empty() { default_roots() } else { roots.into_iter().map(PathBuf::from).collect() };
     let roots: Vec<PathBuf> = roots.into_iter().filter(|r| r.is_dir()).collect();
-    let cfg = Config { roots: roots.clone(), excludes: excludes.into_iter().collect(), hidden };
+    let mut known = Default::default();
+    let roots = roots.iter().map(|r| real_case(r, &mut known)).collect();
+    let mut cfg = Config { roots, excludes: excludes.into_iter().collect(), hidden };
+    cfg.roots = distinct_roots(&cfg);
     *state.config.write().unwrap() = cfg.clone();
 
     let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -314,13 +358,17 @@ fn apply_changes(index: &RwLock<Index>, cfg: &Config, changed: HashMap<PathBuf, 
     if changed.is_empty() {
         return;
     }
-    let keys: Vec<(String, bool)> = changed.iter().map(|(p, s)| (nfc(&p.to_string_lossy()), *s)).collect();
+    let keys: Vec<(String, bool)> = changed.iter().map(|(p, s)| (fold(&nfc(&p.to_string_lossy())), *s)).collect();
     let subtree: HashSet<&str> = keys.iter().filter(|(_, s)| *s).map(|(k, _)| k.as_str()).collect();
 
     // Look at the disk before taking the lock.
     let mut fresh: Vec<Found> = Vec::new();
+    let mut known = Default::default();
     for (p, structural) in &changed {
         let Ok(meta) = std::fs::symlink_metadata(p) else { continue };
+        // Changes can be reported in another case than the name has, or (after a rename that
+        // only changes the case) under the old name too.
+        let p = &real_case(p, &mut known);
         let (Some(parent), Some(name)) = (p.parent(), p.file_name()) else { continue };
         fresh.push(Found { parent: Arc::from(parent), name: name.to_owned(), is_dir: meta.is_dir(), meta: Meta::of(&meta) });
         if *structural && meta.is_dir() {
@@ -330,7 +378,7 @@ fn apply_changes(index: &RwLock<Index>, cfg: &Config, changed: HashMap<PathBuf, 
     // A new folder and the files in it often come in the same batch (an unzip, a download):
     // the folder's walk finds those files again. Each path goes in once.
     let mut fresh_paths: HashSet<(String, String)> = HashSet::new();
-    fresh.retain(|f| fresh_paths.insert((nfc(&f.parent.to_string_lossy()), nfc(&f.name.to_string_lossy()))));
+    fresh.retain(|f| fresh_paths.insert((fold(&nfc(&f.parent.to_string_lossy())), fold(&nfc(&f.name.to_string_lossy())))));
 
     let mut idx = index.write().unwrap();
     // Folders at or below a structurally changed path go away entirely.
@@ -339,7 +387,8 @@ fn apply_changes(index: &RwLock<Index>, cfg: &Config, changed: HashMap<PathBuf, 
         .iter()
         .enumerate()
         .filter_map(|(i, d)| {
-            let d = d.as_deref()?;
+            let d = fold(d.as_deref()?);
+            let d = d.as_str();
             let hit = subtree.contains(d)
                 || d.char_indices().filter(|(_, c)| *c == '/' || *c == '\\').any(|(j, _)| j > 0 && subtree.contains(&d[..j]));
             hit.then_some(i as u32)
@@ -351,13 +400,14 @@ fn apply_changes(index: &RwLock<Index>, cfg: &Config, changed: HashMap<PathBuf, 
         .iter()
         .filter_map(|(k, _)| split_parent(k))
         .chain(fresh_paths.iter().map(|(p, n)| (p.as_str(), n.as_str())))
-        .filter_map(|(parent, name)| Some((*idx.dir_ids.get(parent)?, name)))
+        .filter_map(|(parent, name)| Some((*idx.dir_ids.get(&DirKey(Arc::from(parent)))?, name)))
         .collect();
+    let own_dirs: HashSet<u32> = own.iter().map(|(d, _)| *d).collect();
     let mut garbage = 0;
     let Index { items, names, .. } = &mut *idx;
     items.retain(|it| {
         let name = &names[it.name_off as usize..it.name_off as usize + it.name_len as usize];
-        let keep = !dead.contains(&it.dir) && !own.contains(&(it.dir, name));
+        let keep = !dead.contains(&it.dir) && !(own_dirs.contains(&it.dir) && own.contains(&(it.dir, fold(name).as_str())));
         if !keep {
             garbage += it.name_len as usize;
         }
@@ -366,7 +416,7 @@ fn apply_changes(index: &RwLock<Index>, cfg: &Config, changed: HashMap<PathBuf, 
     idx.garbage += garbage;
     for d in dead {
         if let Some(path) = idx.dirs[d as usize].take() {
-            idx.dir_ids.remove(&path);
+            idx.dir_ids.remove(&DirKey(path));
         }
     }
     drop(idx);
@@ -720,7 +770,7 @@ fn run_query(index: &RwLock<Index>, migemo: &crate::migemo::Migemo, opts: QueryO
     };
     let path_re = whole.contains('/');
     let q = if case_sensitive { nfc(&whole) } else { nfc(&whole.to_lowercase()) };
-    let scope = scope.map(|s| nfc(&s));
+    let scope = scope.map(|s| fold(&nfc(&s)));
     // Otherwise each term on its own: a word, a wildcard, a path or a regex, all of them required.
     let terms: Vec<Term> = if re.is_some() { Vec::new() } else { toks.iter().map(|t| Term::new(t, case_sensitive, literal)).collect::<Result<_, _>>()? };
     // Migemo alternatives for romaji terms.
@@ -744,7 +794,7 @@ fn run_query(index: &RwLock<Index>, migemo: &crate::migemo::Migemo, opts: QueryO
     let in_scope: Option<Vec<bool>> = scope.as_ref().map(|sc| {
         idx.dirs
             .iter()
-            .map(|d| d.as_deref().is_some_and(|d| d == sc || (d.starts_with(sc.as_str()) && (sc.ends_with(['/', '\\']) || matches!(d.as_bytes().get(sc.len()), Some(b'/' | b'\\'))))))
+            .map(|d| d.as_deref().map(fold).is_some_and(|d| d == *sc || (d.starts_with(sc.as_str()) && (sc.ends_with(['/', '\\']) || matches!(d.as_bytes().get(sc.len()), Some(b'/' | b'\\'))))))
             .collect()
     });
     let first = match terms.first() {
@@ -943,6 +993,40 @@ mod tests {
         paths.sort();
         assert_eq!(paths, [format!("{root}/b.txt"), format!("{root}/new"), format!("{root}/new/a.txt")]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_path_in_another_case_is_the_same_item() {
+        let dir = std::env::temp_dir().join(format!("folio-case-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Sub")).unwrap();
+        std::fs::write(dir.join("Sub/A.txt"), "x").unwrap();
+        let root = nfc(&dir.to_string_lossy());
+        // Known under other spellings; the disk has "Sub" and "A.txt".
+        let lock = RwLock::new(build(&[(&format!("{root}/sub"), true), (&format!("{root}/SUB/a.TXT"), false), (&format!("{root}/sub/other.txt"), false)]));
+        let cfg = Config { roots: vec![dir.clone()], ..Default::default() };
+        let names = || {
+            let idx = lock.read().unwrap();
+            let mut v: Vec<String> = idx.items.iter().map(|it| idx.name(it).to_string()).collect();
+            v.sort();
+            v
+        };
+        apply_changes(&lock, &cfg, HashMap::from([(dir.join("Sub/A.txt"), false)]));
+        assert_eq!(names(), ["A.txt", "other.txt", "sub"]);
+        apply_changes(&lock, &cfg, HashMap::from([(dir.join("Sub"), true)]));
+        assert_eq!(names(), ["A.txt", "Sub"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn overlapping_roots_are_indexed_once() {
+        let of = |roots: &[&str]| {
+            let cfg = Config { roots: roots.iter().map(PathBuf::from).collect(), excludes: ["skip".to_string()].into(), hidden: false };
+            distinct_roots(&cfg).iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(of(&["/w/a", "/W/A", "/w/ab", "/w/a/b"]), ["/w/a", "/w/ab"]);
+        assert_eq!(of(&["/w/a/b", "/w"]), ["/w"]);
+        // Not reached from /w, so they stay.
+        assert_eq!(of(&["/w", "/w/.hidden/x", "/w/skip/y"]), ["/w", "/w/.hidden/x", "/w/skip/y"]);
     }
 
     fn run(lock: &RwLock<Index>, query: &str, regex: bool) -> Vec<String> {

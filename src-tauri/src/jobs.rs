@@ -273,8 +273,20 @@ impl Run {
         let mut to = to.to_path_buf();
         let mut merge = false;
         if fs::symlink_metadata(&to).is_ok() {
-            if self.is_move && from == to {
-                return Ok(Some(to));
+            // Onto itself: never "replace", which would throw the only copy away.
+            if crate::casing::same_item(from, &to) {
+                if self.is_move {
+                    if from.file_name() != to.file_name() {
+                        fs::rename(from, &to).map_err(io(from))?; // only the case changes
+                        if record {
+                            self.note(from, &to);
+                        }
+                    }
+                    self.count_done(&to, &meta);
+                    return Ok(Some(to));
+                }
+                let to = unique_target(to.parent().unwrap(), to.file_name().unwrap());
+                return self.put(from, &to, record);
             }
             let choice = self.decide(from, &to, meta.is_dir(), meta.len(), mtime(&meta))?;
             let to_meta = fs::symlink_metadata(&to).map_err(io(&to))?;
@@ -457,6 +469,9 @@ fn spawn(app: AppHandle, jobs: &Jobs, is_move: bool, policy: Choice, work: impl 
             Err(Stop::Cancelled) => run.out.cancelled = true,
             Err(Stop::Fail(e)) => run.out.error = Some(e),
         }
+        if is_move {
+            crate::tags::moved(&run.out.moved);
+        }
         run.emit(true);
         let _ = app.emit("job-done", run.out.clone());
         use tauri::Manager;
@@ -548,14 +563,15 @@ pub fn job_transfer(app: AppHandle, jobs: State<Jobs>, sources: Vec<String>, des
     for src in sources {
         let from = PathBuf::from(&src);
         let Some(name) = from.file_name() else { continue };
-        if dest_dir.starts_with(&from) {
+        if crate::casing::is_within(&dest_dir, &from) {
             return Err(format!("フォルダをそれ自身の中に入れることはできません: {src}"));
         }
-        if is_move && from.parent() == Some(dest_dir.as_path()) {
+        let here = from.parent().is_some_and(|p| crate::casing::same_dir(p, &dest_dir));
+        if is_move && here {
             continue; // already there
         }
         // Copying into the same folder is "duplicate": always a new name.
-        let to = if from.parent() == Some(dest_dir.as_path()) { unique_target(&dest_dir, name) } else { dest_dir.join(name) };
+        let to = if here { unique_target(&dest_dir, name) } else { dest_dir.join(name) };
         pairs.push((from, to));
     }
     Ok(start(app, &jobs, is_move, policy, pairs))
@@ -595,7 +611,7 @@ pub fn job_resolve(jobs: State<Jobs>, id: u64, choice: Choice, apply_all: bool) 
 #[tauri::command]
 pub fn rename_batch(items: Vec<Pair>) -> Result<Vec<(String, String)>, String> {
     let mut plan = Vec::new();
-    let sources: std::collections::HashSet<PathBuf> = items.iter().map(|p| PathBuf::from(&p.from)).collect();
+    let sources: std::collections::HashSet<String> = items.iter().map(|p| crate::casing::fold(&p.from)).collect();
     let mut targets = std::collections::HashSet::new();
     for p in &items {
         crate::fs_ops::validate_name(&p.to)?;
@@ -608,7 +624,7 @@ pub fn rename_batch(items: Vec<Pair>) -> Result<Vec<(String, String)>, String> {
         if !targets.insert(to.to_string_lossy().to_lowercase()) {
             return Err(format!("同じ名前が重なります: {}", p.to));
         }
-        if to.exists() && !case_only && !sources.contains(&to) {
+        if to.exists() && !case_only && !sources.contains(&crate::casing::fold(&to.to_string_lossy())) {
             return Err(format!("同じ名前の項目がすでにあります: {}", p.to));
         }
         plan.push((from, to));
@@ -628,10 +644,12 @@ pub fn rename_batch(items: Vec<Pair>) -> Result<Vec<(String, String)>, String> {
     for (from, tmp, to) in &staged {
         if let Err(e) = fs::rename(tmp, to) {
             let _ = fs::rename(tmp, from);
+            crate::tags::moved(&done);
             return Err(format!("{}: {e}", to.display()));
         }
         done.push((from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned()));
     }
+    crate::tags::moved(&done);
     Ok(done)
 }
 
@@ -666,6 +684,34 @@ mod tests {
             assert!(b.join("mine.txt").exists() && b.join("both/mine.txt").exists());
             fs::remove_dir_all(&d).ok();
         }
+    }
+
+    /// The same place under another spelling (or through a link) is still the same item.
+    #[test]
+    fn never_replaces_an_item_with_itself() {
+        let d = std::env::temp_dir().join(format!("folio-self-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("Work/sub")).unwrap();
+        fs::write(d.join("Work/a.txt"), "only copy").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(d.join("Work"), d.join("link")).unwrap();
+        assert!(crate::casing::is_within(&d.join("work/SUB"), &d.join("Work")));
+        assert!(!crate::casing::is_within(&d.join("Work"), &d.join("Work/sub")));
+        for other in ["Work", "work", "link"] {
+            let to = d.join(other).join("a.txt");
+            if !to.exists() {
+                continue; // a disk that tells upper and lower case apart
+            }
+            for is_move in [true, false] {
+                let mut run = Run::new(None, 1, Arc::new(Ctl::default()), is_move, Choice::Replace);
+                run.copy_pairs(&[(d.join("Work/a.txt"), to.clone())]).unwrap();
+                assert_eq!(run.out.replaced, 0);
+                assert_eq!(fs::read_to_string(d.join("Work/a.txt")).unwrap(), "only copy");
+                assert_eq!(d.join("Work/a 2.txt").exists(), !is_move);
+                let _ = fs::remove_file(d.join("Work/a 2.txt"));
+            }
+        }
+        fs::remove_dir_all(&d).ok();
     }
 
     #[test]

@@ -3,6 +3,7 @@
  * recent visits count more. Kept in visits.json in the config folder, separate from the settings.
  */
 import { api } from "./api";
+import { pathKey } from "./platform";
 
 interface Visit {
   /** Number of visits. */
@@ -69,7 +70,9 @@ export function clearVisits() {
 /** Visited folders, best first. */
 export function frecent(): { path: string; score: number }[] {
   const now = Date.now();
+  const seen = new Set<string>();
   return Object.entries(visits)
     .map(([path, v]) => ({ path, score: score(v, now) }))
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => b.score - a.score)
+    .filter(({ path }) => !seen.has(pathKey(path)) && !!seen.add(pathKey(path)));
 }

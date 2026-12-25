@@ -5,6 +5,7 @@ mod disktools;
 mod eject;
 mod photos;
 mod clipboard;
+mod casing;
 mod cloud;
 mod shellmenu;
 mod default_app;
@@ -25,6 +26,8 @@ mod resident;
 mod search;
 mod sftp;
 mod tags;
+#[cfg(any(not(target_os = "macos"), test))]
+mod tagstore;
 mod terminal;
 mod watcher;
 mod winmgmt;
@@ -36,6 +39,15 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             default_app::deliver(app, args.into_iter().skip(1).collect());
         }))
+        // As a plugin, because those are set up before the windows are made.
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("folio-config")
+                .setup(|app, _| {
+                    persist::init(app);
+                    Ok(())
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -70,7 +82,6 @@ pub fn run() {
         })
         .setup(|app| {
             resident::build_tray(app.handle())?;
-            persist::init(app.handle());
             tauri::Manager::state::<migemo::Migemo>(app).load(app.handle());
             tauri::Manager::state::<clipboard::ClipHistory>(app).start(app.handle().clone());
             // Launched at login: stay in the menu bar / tray until asked for.

@@ -103,10 +103,20 @@ function SimpleIcon({ entry }: { entry: Entry }) {
   );
 }
 
-export function LayoutIcon({ layout }: { layout: string }) {
+/** `pane`: fills that pane's place in the layout. */
+export function LayoutIcon({ layout, pane }: { layout: string; pane?: number }) {
   const r = { fill: "none", stroke: "currentColor", strokeWidth: 1.2, rx: 1.5 };
   return (
     <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden>
+      {pane !== undefined && (
+        <rect
+          x={(layout === "cols" || layout === "quad") && pane % 2 ? 8 : 1.5}
+          y={(layout === "rows" && pane === 1) || (layout === "quad" && pane > 1) ? 8 : 2.5}
+          width={layout === "cols" || layout === "quad" ? 6.5 : 13}
+          height={layout === "rows" || layout === "quad" ? 5.5 : 11}
+          fill="currentColor"
+        />
+      )}
       <rect x="1.5" y="2.5" width="13" height="11" {...r} />
       {(layout === "cols" || layout === "quad") && <line x1="8" y1="2.5" x2="8" y2="13.5" stroke="currentColor" strokeWidth="1.2" />}
       {(layout === "rows" || layout === "quad") && <line x1="1.5" y1="8" x2="14.5" y2="8" stroke="currentColor" strokeWidth="1.2" />}
