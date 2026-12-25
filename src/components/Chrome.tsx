@@ -5,7 +5,7 @@ import { beginDrag, dragJustEnded } from "../dnd";
 import { COMMANDS, bindingsOf, formatBinding } from "../commands";
 import { formatDate, formatSize, visibleEntries } from "../view";
 import { composing, isMac, mouseMoved, pageStep, stepIn } from "../platform";
-import { mountRoot, paneCount, sessionOfState, useStore } from "../store";
+import { mountRoot, paneCount, sessionOfState, useStore, samePath } from "../store";
 import type { Layout, MenuItemDef } from "../types";
 import { LayoutIcon, PlaceIcon } from "./Icon";
 import * as O from "../organize";
@@ -122,7 +122,7 @@ export function showFolder(path: string) {
   const visible = paneCount(s.layout);
   const order = [s.activePane, ...Array.from({ length: visible }, (_, i) => i).filter((i) => i !== s.activePane)];
   for (const pi of order) {
-    const ti = s.panes[pi].tabs.findIndex((t) => t.path === path);
+    const ti = s.panes[pi].tabs.findIndex((t) => samePath(t.path, path));
     if (ti >= 0) return s.activateTab(pi, ti);
   }
   void s.navigate(s.activePane, path);
@@ -169,7 +169,7 @@ export function Sidebar() {
       <div className={`side-group${fold("places")}`}>
         <SideTitle id="places" label="よく使う項目" />
         {places.filter((p) => p.kind !== "volume" && p.kind !== "cloud").map((p) => (
-          <SideItem key={p.path} label={p.name} title={p.path} dot={p.kind} on={activePath === p.path} drop={{ drop: "folder", path: p.path }} onClick={() => showFolder(p.path)} />
+          <SideItem key={p.path} label={p.name} title={p.path} dot={p.kind} on={samePath(activePath, p.path)} drop={{ drop: "folder", path: p.path }} onClick={() => showFolder(p.path)} />
         ))}
         <SideItem label="ゴミ箱" title={`ゴミ箱の中を見る（${keyOf("go-trash")}）`} dot="trash" on={activePath === TRASH_URL} onClick={() => showFolder(TRASH_URL)} />
       </div>
@@ -241,7 +241,7 @@ export function Sidebar() {
       <div className={`side-group${fold("cloud")}`}>
         <SideTitle id="cloud" label="クラウド" />
         {places.filter((p) => p.kind === "cloud").map((p) => (
-          <SideItem key={p.path} label={p.name} title={p.path} dot="cloud" on={activePath === p.path} drop={{ drop: "folder", path: p.path }} onClick={() => showFolder(p.path)} />
+          <SideItem key={p.path} label={p.name} title={p.path} dot="cloud" on={samePath(activePath, p.path)} drop={{ drop: "folder", path: p.path }} onClick={() => showFolder(p.path)} />
         ))}
       </div>
     ),
@@ -254,7 +254,7 @@ export function Sidebar() {
             label={p.name}
             title={p.path}
             dot={remoteRoots.has(mountRoot(p.path) ?? "") ? "network" : "volume"}
-            on={activePath === p.path}
+            on={samePath(activePath, p.path)}
             drop={{ drop: "folder", path: p.path }}
             onClick={() => showFolder(p.path)}
             action={p.ejectable ? { label: "⏏", title: `${p.name} を取り出す`, run: () => void A.ejectVolume(p.path, p.name) } : undefined}
@@ -523,7 +523,7 @@ function jumpItems(): PaletteItem[] {
   const s = useStore.getState();
   const here = s.tab().path;
   return frecent()
-    .filter((f) => f.path !== here)
+    .filter((f) => !samePath(f.path, here))
     .map((f) => ({
       id: `jump:${f.path}`,
       title: baseName(f.path),

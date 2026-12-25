@@ -158,10 +158,14 @@ fn read_listing(path: &Path) -> Result<Listing, String> {
                 .map(|e| e.to_string_lossy().to_lowercase())
                 .unwrap_or_default()
         };
+        let tags = if with_tags { crate::tags::read(&p) } else { Vec::new() };
+        if !tags.is_empty() {
+            crate::tags::seen(&p);
+        }
         entries.push(Entry {
             hidden: is_hidden(&name, &meta),
             name,
-            tags: if with_tags { crate::tags::read(&p) } else { Vec::new() },
+            tags,
             path: s(&p),
             is_dir,
             is_symlink,
@@ -176,6 +180,7 @@ fn read_listing(path: &Path) -> Result<Listing, String> {
             online: crate::cloud::online_only(&item.path(), &meta),
         });
     }
+    crate::tags::keep_seen();
     Ok(Listing {
         path: s(path),
         parent: path.parent().map(s),
@@ -235,7 +240,8 @@ pub async fn list_dir(
             }
             return Err(format!("フォルダが見つかりません: {path}"));
         }
-        read_listing(&p)
+        // However it was typed or saved, a folder has one path: the one on disk.
+        read_listing(&crate::casing::real_case(&p, &mut Default::default()))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -527,6 +533,7 @@ pub fn rename_path(path: String, new_name: String) -> Result<String, String> {
         return Err(format!("同じ名前の項目がすでにあります: {new_name}"));
     }
     fs::rename(&from, &to).map_err(|e| e.to_string())?;
+    crate::tags::moved(&[(path, s(&to))]);
     Ok(s(&to))
 }
 

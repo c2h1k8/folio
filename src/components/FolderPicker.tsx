@@ -1,17 +1,18 @@
 /**
- * Choose a folder to copy / move to. Starts with the likely ones (other panes, favourites, often
- * used, open tabs); typing finds any folder, or completes a path. Tab goes into the selected
+ * Choose a folder to copy / move to. Starts with the likely ones (the tabs of each pane, the
+ * opposite pane first; favourites; often used); typing finds any folder, or completes a path. Tab goes into the selected
  * folder, as in the quick search. The full path of the choice is always shown at the bottom.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { otherPane } from "../actions";
 import { api, errText, type SearchHit } from "../api";
 import { frecent } from "../frecency";
-import { composing, isMac, pageStep, sideways, stepIn } from "../platform";
+import { composing, isMac, pageStep, pathKey, sideways, stepIn } from "../platform";
 import { isSftp } from "../sftp";
 import { paneCount, useStore } from "../store";
-import type { Crumb, Entry } from "../types";
+import type { Crumb, Entry, Layout } from "../types";
 import { recordCreated } from "../undo";
-import { iconUrl } from "./Icon";
+import { iconUrl, LayoutIcon } from "./Icon";
 
 interface Item {
   path: string;
@@ -21,6 +22,8 @@ interface Item {
   createIn?: string;
   /** The folder being looked at itself: nothing to go into. */
   here?: boolean;
+  /** The tab this row stands for, in the list of a pane's tabs. */
+  place?: Place;
 }
 
 interface Folder {
@@ -35,6 +38,89 @@ const nameOf = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 const real = (p: string) => !p.startsWith("folio://") && !/\.zip([\\/]|$)/i.test(p);
 const join = (dir: string, name: string) => (/[\\/]$/.test(dir) ? dir + name : dir + (dir.includes("\\") ? "\\" : "/") + name);
 const trimEnd = (p: string) => (p.length > 3 ? p.replace(/[\\/]+$/, "") : p);
+const same = (p: string) => pathKey(trimEnd(p));
+
+/** A tab a folder is open in. */
+interface Place {
+  /** Number of its pane, from 0. */
+  index: number;
+  /** Its pane; undefined when the layout doesn't show that pane now. */
+  pane?: number;
+  where: string;
+  /** The tab in front in its pane. */
+  front: boolean;
+  tab: string;
+}
+
+const PANE_NAMES: Record<Layout, string[]> = { single: [""], cols: ["左", "右"], rows: ["上", "下"], quad: ["左上", "右上", "左下", "右下"] };
+
+/** Every tab with a folder, pane by pane: the opposite pane, the others on screen, this one, then those not on screen. */
+function openTabs(): { path: string; heading: string; place: Place }[] {
+  const s = useStore.getState();
+  const shown = paneCount(s.layout);
+  const opposite = otherPane();
+  const rank = (pi: number) => (pi === opposite ? 0 : pi >= shown ? 3 : pi === s.activePane ? 2 : 1);
+  return s.panes
+    .map((p, pi) => ({ p, pi }))
+    .sort((a, b) => rank(a.pi) - rank(b.pi) || a.pi - b.pi)
+    .flatMap(({ p, pi }) => {
+      const visible = pi < shown;
+      const name = visible ? PANE_NAMES[s.layout][pi] : `隠れているペイン${pi + 1}`;
+      const here = visible && pi === s.activePane;
+      const heading = !visible ? name : !name ? "今のペイン" : `${name}のペイン${here ? "（今のペイン）" : ""}`;
+      return p.tabs.flatMap((t, ti) => {
+        if (!real(t.path)) return [];
+        const group = p.groups.find((g) => g.id === t.group)?.name;
+        const place: Place = {
+          index: pi,
+          pane: visible ? pi : undefined,
+          where: here && name ? `${name}（今のペイン）` : name,
+          front: ti === p.active,
+          tab: `${group ? `${group} · ` : ""}${visible && ti === p.active ? "表示中" : `${ti + 1}番目のタブ`}`,
+        };
+        return [{ path: t.path, heading, place }];
+      });
+    });
+}
+
+/**
+ * Folder → where it is open. A folder is listed under its first place: a tab selected in a pane
+ * on screen (the opposite pane's before others), else a tab of this pane, else the lowest pane.
+ */
+function placesOf(tabs: ReturnType<typeof openTabs>): Map<string, Place[]> {
+  const out = new Map<string, Place[]>();
+  for (const t of tabs) out.set(same(t.path), [...(out.get(same(t.path)) ?? []), t.place]);
+  const here = useStore.getState().activePane;
+  const opposite = otherPane();
+  const rank = (x: Place) => (x.pane === undefined ? 4 : x.front ? (x.pane === opposite ? 0 : 1) : x.pane === here ? 2 : 3);
+  for (const list of out.values()) list.sort((a, b) => rank(a) - rank(b) || a.index - b.index);
+  return out;
+}
+
+/** Each folder once, where it comes first. */
+function once(items: Item[]): Item[] {
+  const seen = new Set<string>();
+  return items.filter((it) => !seen.has(same(it.path)) && !!seen.add(same(it.path)));
+}
+
+/** Which pane and tab a folder is open in. */
+function Places({ places, own, layout }: { places: Place[]; own?: Place; layout: Layout }) {
+  const text = (p: Place) => [p.where, p.tab].filter(Boolean).join(" · ");
+  // Under a pane's heading, the tab in that pane comes first and needs no pane name.
+  const list = own ? [own, ...places.filter((p) => p !== own)] : places;
+  return (
+    <span className="picker-places" title={`開いている場所:\n${places.map(text).join("\n")}`}>
+      {list.slice(0, 2).map((p, i) => (
+        <span key={i} className={`picker-place${p.front && p.pane !== undefined ? " front" : ""}`}>
+          {p !== own && p.pane !== undefined && <LayoutIcon layout={layout} pane={p.pane} />}
+          <span>{p === own ? p.tab : text(p)}</span>
+        </span>
+      ))}
+      {places.length > 2 && <span className="picker-place">ほか {places.length - 2}</span>}
+    </span>
+  );
+}
+
 const folderIcon = iconUrlOf();
 function iconUrlOf() {
   let url: string | undefined;
@@ -80,8 +166,31 @@ export function FolderPicker() {
 }
 
 function Picker({ picker }: { picker: NonNullable<ReturnType<typeof useStore.getState>["folderPicker"]> }) {
+  const tabs = useMemo(openTabs, []);
+  const places = useMemo(() => placesOf(tabs), [tabs]);
+  // The likely folders, gathered once.
+  const likely = useMemo<Item[]>(() => {
+    const s = useStore.getState();
+    const from = same(s.tab().path);
+    const out: Item[] = tabs.filter((t) => same(t.path) !== from && places.get(same(t.path))![0] === t.place).map((t) => ({ path: t.path, label: nameOf(t.path), group: t.heading, place: t.place }));
+    const favs = s.settings.favorites.filter((f) => real(f.path) && same(f.path) !== from);
+    out.push(...favs.map((f) => ({ path: f.path, label: f.name, group: "お気に入り" })));
+    const seen = new Set([from, ...out.map((it) => same(it.path))]);
+    frecent().slice(0, 200).forEach((f, i) => {
+      if (!real(f.path) || seen.has(same(f.path))) return;
+      seen.add(same(f.path));
+      out.push({ path: f.path, label: nameOf(f.path), group: i < 12 ? "よく使うフォルダ" : "開いたことのあるフォルダ" });
+    });
+    return out;
+  }, [tabs, places]);
+  /** Selected at first: the folder shown in the opposite pane. */
+  const start = useMemo(() => {
+    const opposite = otherPane();
+    const front = tabs.find((t) => opposite !== null && t.place.pane === opposite && t.place.front);
+    return Math.max(0, front ? once(likely).findIndex((it) => same(it.path) === same(front.path)) : 0);
+  }, [likely, tabs]);
   const [q, setQ] = useState("");
-  const [sel, setSel] = useState(0);
+  const [sel, setSel] = useState(start);
   /** Folders gone into, to go back from. */
   const [stack, setStack] = useState<{ path: string; back: { q: string; sel: number } }[]>([]);
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -90,6 +199,7 @@ function Picker({ picker }: { picker: NonNullable<ReturnType<typeof useStore.get
   const listRef = useRef<HTMLDivElement>(null);
   const home = useStore((s) => s.home);
   const migemo = useStore((s) => s.settings.migemo);
+  const layout = useStore((s) => s.layout);
   const verb = picker.move ? "移動" : "コピー";
   const inside = stack[stack.length - 1]?.path ?? null;
   const typed = q.trim();
@@ -104,23 +214,6 @@ function Picker({ picker }: { picker: NonNullable<ReturnType<typeof useStore.get
   }, [typed, home]);
   const looking = typedPath ? (typedPath.dir.length > 3 ? trimEnd(typedPath.dir) : typedPath.dir) : inside;
   const folder = useFolder(looking, typedPath ? 150 : 0);
-
-  // The likely folders, gathered once.
-  const likely = useMemo<Item[]>(() => {
-    const s = useStore.getState();
-    const out: Item[] = [];
-    const seen = new Set<string>([s.tab().path]);
-    const add = (path: string, group: string, label = nameOf(path)) => {
-      if (!real(path) || seen.has(path)) return;
-      seen.add(path);
-      out.push({ path, label, group });
-    };
-    s.panes.slice(0, paneCount(s.layout)).forEach((p, i) => i !== s.activePane && add(p.tabs[p.active].path, "ほかのペイン"));
-    s.settings.favorites.forEach((f) => add(f.path, "お気に入り", f.name));
-    frecent().slice(0, 200).forEach((f, i) => add(f.path, i < 12 ? "よく使うフォルダ" : "開いたことのあるフォルダ"));
-    s.panes.forEach((p) => p.tabs.forEach((t) => add(t.path, "開いているタブ")));
-    return out;
-  }, []);
 
   // Any other folder, from the search index.
   useEffect(() => {
@@ -138,11 +231,13 @@ function Picker({ picker }: { picker: NonNullable<ReturnType<typeof useStore.get
     const words = typed.toLowerCase().normalize("NFC").split(/\s+/).filter(Boolean);
     const has = (text: string) => words.every((w) => text.normalize("NFC").toLowerCase().includes(w));
     const found = (known: Item[]) => {
-      const seen = new Set(known.map((k) => k.path));
-      return hits.filter((h) => !seen.has(h.path)).map((h) => ({ path: h.path, label: h.name, group: inside ? "さらに下の階層" : "見つかったフォルダ" }));
+      const seen = new Set(known.map((k) => same(k.path)));
+      return hits.filter((h) => !seen.has(same(h.path))).map((h) => ({ path: h.path, label: h.name, group: inside ? "さらに下の階層" : "見つかったフォルダ" }));
     };
     if (!looking) {
-      const known = likely.filter((it) => (words.length ? has(`${it.label} ${it.path}`) : it.group !== "開いたことのあるフォルダ"));
+      const known = words.length
+        ? once(likely.filter((it) => has(`${it.label} ${it.path}`))).map((it) => (it.place ? { ...it, group: "開いているタブ", place: undefined } : it))
+        : once(likely).filter((it) => it.group !== "開いたことのあるフォルダ");
       return [...known, ...found(known)].slice(0, 100);
     }
     const name = typedPath ? typedPath.rest : typed;
@@ -165,7 +260,7 @@ function Picker({ picker }: { picker: NonNullable<ReturnType<typeof useStore.get
   }, [sel, items]);
 
   const from = useStore.getState().tab().path;
-  const blocked = cur && picker.move && !cur.createIn && cur.path === from ? "もとのフォルダと同じ場所です" : null;
+  const blocked = cur && picker.move && !cur.createIn && same(cur.path) === same(from) ? "もとのフォルダと同じ場所です" : null;
 
   const close = () => useStore.getState().set({ folderPicker: null });
   const choose = async (it = cur) => {
@@ -216,7 +311,7 @@ function Picker({ picker }: { picker: NonNullable<ReturnType<typeof useStore.get
           spellCheck={false}
           onChange={(e) => {
             setQ(e.target.value);
-            setSel(0);
+            setSel(e.target.value.trim() || inside ? 0 : start);
           }}
           onKeyDown={(e) => {
             if (composing(e)) return;
@@ -258,8 +353,13 @@ function Picker({ picker }: { picker: NonNullable<ReturnType<typeof useStore.get
         )}
         <div className="palette-list" ref={listRef}>
           {items.map((it, i) => (
-            <div key={`${it.group}:${it.path}`}>
-              {it.group && it.group !== items[i - 1]?.group && <div className="palette-group">{it.group}</div>}
+            <div key={`${it.group}:${it.place?.tab ?? ""}:${it.path}`}>
+              {it.group && it.group !== items[i - 1]?.group && (
+                <div className="palette-group picker-group">
+                  {it.place?.pane !== undefined && <LayoutIcon layout={layout} pane={it.place.pane} />}
+                  {it.group}
+                </div>
+              )}
               <div
                 className={`picker-row${it === cur ? " on" : ""}`}
                 onMouseDown={(e) => e.preventDefault() /* the box keeps the keyboard */}
@@ -271,6 +371,7 @@ function Picker({ picker }: { picker: NonNullable<ReturnType<typeof useStore.get
                   <span className="picker-name">{it.label}</span>
                   {it.group !== "サブフォルダ" && !it.here && !it.createIn && <PathLine path={it.path} />}
                 </span>
+                {!it.createIn && places.has(same(it.path)) && <Places places={places.get(same(it.path))!} own={it.place} layout={layout} />}
                 {!it.here && !it.createIn && (
                   <button className="picker-in" title="中のフォルダを見る（→ / Tab）" onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); enter(it.path); }}>›</button>
                 )}

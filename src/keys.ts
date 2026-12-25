@@ -44,6 +44,8 @@ function setPending(chords: string[]) {
 
 export function onKeyDown(e: KeyboardEvent) {
   const s = S();
+  // Left alone (in a dialog, with Shift…), WebView2 would reload the whole app.
+  if (e.key === "F5") e.preventDefault();
   if (!s.ready || composing(e)) return;
   // Dialogs and text fields handle their own keys.
   if (s.paletteOpen || s.settingsOpen || s.dialog || s.groupEditor || s.folderPicker || s.imageBatch || s.hashes || s.searchOpen || s.batchRename || useJobs.getState().conflicts.length) return;

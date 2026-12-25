@@ -3,11 +3,11 @@
  * workspaces, comparing the two panes, Migemo filtering.
  */
 import { api, errText } from "./api";
-import { current, selection } from "./actions";
+import { current, otherPane, selection } from "./actions";
 import { isSftp } from "./sftp";
 import { recordUndo } from "./undo";
 import { runJob } from "./jobs";
-import { paneCount, sessionOfState, useStore } from "./store";
+import { sessionOfState, useStore } from "./store";
 import type { CompareInside, CompareState, SavedSearch, TagDef } from "./types";
 import { setFilterMatcher } from "./view";
 
@@ -109,13 +109,6 @@ export function removeWorkspace(name: string) {
 
 /* ---------- compare / sync the two panes ---------- */
 
-function otherPaneIdx() {
-  const s = S();
-  const n = paneCount(s.layout);
-  if (n < 2) return null;
-  return s.activePane === 0 ? 1 : s.activePane === 1 ? 0 : s.activePane === 2 ? 3 : 2;
-}
-
 /** Folders the comparison can look into: on this computer or a share, not on a server or in a zip. */
 const onDisk = (p: string) => !isVirtual(p) && !isSftp(p) && !/\.zip([\\/]|$)/i.test(p);
 
@@ -130,7 +123,7 @@ const total = (x: CompareInside) => x.only + x.other + x.newer + x.older + x.dif
  */
 export async function compare(hint = ""): Promise<{ only: number; newer: number } | null> {
   const s = S();
-  const o = otherPaneIdx();
+  const o = otherPane();
   if (o === null) return s.toast({ kind: "info", text: "分割表示にすると、左右のフォルダを比較できます" }), null;
   const a = s.tab();
   const b = s.tab(o);
@@ -193,7 +186,7 @@ export async function markDifferences() {
 /** Copies what's missing or newer here, at any depth, to the other pane (one-way sync). */
 export async function syncToOther() {
   const s = S();
-  const o = otherPaneIdx();
+  const o = otherPane();
   const from = s.tab().path;
   const dest = o === null ? "" : s.tab(o).path;
   const n = await compare();

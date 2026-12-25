@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Bookmark, type ClipItem, type LauncherApp, type SearchHit, type SysAction } from "../api";
 import { calculate, formatNumber, looksLikeMath } from "../calc";
-import { composing, isMac, mouseMoved, pageStep, sideways, stepIn } from "../platform";
+import { composing, isMac, mouseMoved, pageStep, pathKey, sideways, stepIn } from "../platform";
 import type { Entry, Settings } from "../types";
 import { iconUrl } from "./Icon";
 import { SNAP_ACTIONS } from "../settings";
@@ -280,14 +280,14 @@ export function Launcher({ settings, focusKey, hide, toFileSearch }: Props) {
     // In a folder: its own items first, then what the index finds deeper inside.
     if (scope) {
       const hint = (title: string, sub?: string) => out.push({ id: "hint:scope", kind: "hint", title, sub, glyph: "⌕", score: 0, actions: [] });
-      const own = new Set(scope.entries?.map((e) => e.path));
+      const own = new Set(scope.entries?.map((e) => pathKey(e.path)));
       scope.entries?.forEach((e, i) => {
         const m = plain ? Math.max(match(e.name, plain), migemoRe?.test(e.name) ? 60 : 0) : 1;
         if (m) out.push(fileItem(e, undefined, plain ? 1000 + m + usageBoost(usage, `file:${e.path}`) : -i, e));
       });
       if (plain) {
         const below = scope.path.replace(/[\\/]+$/, "").length + 1;
-        files.forEach((h, i) => !own.has(h.path) && out.push(fileItem(h, h.parent.slice(below), 500 - i)));
+        files.forEach((h, i) => !own.has(pathKey(h.path)) && out.push(fileItem(h, h.parent.slice(below), 500 - i)));
       }
       out.sort((a, b) => b.score - a.score);
       if (!out.length) {

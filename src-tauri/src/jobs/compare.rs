@@ -214,7 +214,7 @@ fn sync(run: &mut Run, a: &Path, b: &Path) -> R<()> {
 
 fn both(a: String, b: String) -> Result<(PathBuf, PathBuf), String> {
     let (a, b) = (PathBuf::from(a), PathBuf::from(b));
-    if a == b {
+    if crate::casing::same_dir(&a, &b) {
         return Err("左右で同じフォルダを開いています".into());
     }
     for p in [&a, &b] {
@@ -240,7 +240,7 @@ pub fn job_compare(app: AppHandle, jobs: State<Jobs>, a: String, b: String) -> R
 #[tauri::command(async)]
 pub fn job_sync(app: AppHandle, jobs: State<Jobs>, a: String, b: String) -> Result<u64, String> {
     let (a, b) = both(a, b)?;
-    if a.starts_with(&b) || b.starts_with(&a) {
+    if crate::casing::is_within(&a, &b) || crate::casing::is_within(&b, &a) {
         return Err("片方がもう片方の中にあるフォルダは同期できません".into());
     }
     Ok(spawn(app, &jobs, false, Choice::Newer, move |run| sync(run, &a, &b)))

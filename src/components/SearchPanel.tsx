@@ -3,7 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type GrepDone, type GrepHit, type SearchHit, type SearchResult, type SearchSort } from "../api";
 import { formatBinding } from "../commands";
-import { composing, isMac, mod, mouseMoved, pageStep, stepIn } from "../platform";
+import { composing, isMac, mod, mouseMoved, pageStep, stepIn, pathKey } from "../platform";
 import type { Settings } from "../types";
 import { formatDate, formatSize } from "../view";
 import { highlightTerms, readPattern, readQuery, smartCase, tokens as queryTerms } from "../searchSyntax";
@@ -254,7 +254,7 @@ function NameSearch({ settings, actions, folder, focusKey, initialQuery }: Props
   // listed twice would leave a stale row drawn over another one.
   const hits = useMemo(() => {
     const seen = new Set<string>();
-    return (res?.hits ?? []).filter((h) => !seen.has(h.path) && !!seen.add(h.path));
+    return (res?.hits ?? []).filter((h) => !seen.has(pathKey(h.path)) && !!seen.add(pathKey(h.path)));
   }, [res]);
   const virt = useVirtualizer({ count: hits.length, getScrollElement: () => listRef.current, estimateSize: () => 44, overscan: 10 });
   useEffect(() => {

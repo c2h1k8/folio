@@ -4,8 +4,8 @@ import { runJob } from "./jobs";
 import { runInTerminal } from "./terminal";
 import { recordCreated, recordUndo, undoButton } from "./undo";
 import { isSftp, removeCreated, sftpTransfer } from "./sftp";
-import { isMac } from "./platform";
-import { mountRoot, onTabReloaded, remoteUrl, paneCount, useStore, viewKey, withSizes } from "./store";
+import { isMac, pathKey } from "./platform";
+import { mountRoot, onTabReloaded, remoteUrl, paneCount, samePath, useStore, viewKey, withSizes } from "./store";
 import type { Entry, Layout, SortKey, Tab, ViewMode } from "./types";
 import { depthOf, visibleEntries } from "./view";
 import { ROW_HEIGHT, sidebarOrderOf } from "./settings";
@@ -244,11 +244,10 @@ export function nextPane(delta = 1) {
   s.setActivePane((s.activePane + delta + n) % n);
 }
 
-/** The pane F5/F6 send files to: the next visible pane. */
+/** The pane opposite the active one (copy / move to it, compare…): the other of two, or with four, the one beside it in the same row. */
 export function otherPane(): number | null {
   const s = S();
-  const n = paneCount(s.layout);
-  return n < 2 ? null : (s.activePane + 1) % n;
+  return paneCount(s.layout) < 2 ? null : s.activePane ^ 1;
 }
 
 export function nextTab(delta: number) {
@@ -370,7 +369,7 @@ export function swapPanes() {
 
 export function refreshPath(path: string) {
   const s = S();
-  for (const p of s.panes) for (const t of p.tabs) if (t.path === path) void s.refresh(t.id);
+  for (const p of s.panes) for (const t of p.tabs) if (samePath(t.path, path)) void s.refresh(t.id);
 }
 
 const parentOf = (p: string) =>
@@ -806,7 +805,7 @@ export function openInNewTab() {
 export function addFavorite(path?: string, group?: string) {
   const { s, tab, entry } = current();
   const target = path ?? (entry?.isDir ? entry.path : tab.path);
-  if (s.settings.favorites.some((f) => f.path === target)) {
+  if (s.settings.favorites.some((f) => samePath(f.path, target))) {
     s.toast({ kind: "info", text: "すでにお気に入りにあります" });
     return;
   }
@@ -1027,7 +1026,7 @@ export async function connectTo(url: string, save = false) {
 export async function ejectVolume(path: string, name: string) {
   const s = S();
   const root = /[\\/]$/.test(path) ? path : path + (path.includes("\\") ? "\\" : "/");
-  const inside = (p: string) => p === path || p.startsWith(root);
+  const inside = (p: string) => samePath(p, path) || pathKey(p).startsWith(pathKey(root));
   const tabs = s.panes.flatMap((p) => p.tabs).filter((t) => inside(t.path));
   // A folder being watched keeps the drive busy (Windows refuses to eject it): stop watching
   // first. Refreshing afterwards watches again, or marks the tab offline once the drive is gone.
@@ -1115,7 +1114,7 @@ export async function openExternal() {
   const s = S();
   paths.forEach((p, i) => {
     const isDir = dirs[i] === p;
-    const existing = s.panes[s.activePane].tabs.findIndex((t) => t.path === dirs[i]);
+    const existing = s.panes[s.activePane].tabs.findIndex((t) => samePath(t.path, dirs[i]));
     if (isDir && existing >= 0) return s.activateTab(s.activePane, existing);
     s.newTab(s.activePane, dirs[i], isDir ? undefined : p.split(/[\\/]/).pop());
   });

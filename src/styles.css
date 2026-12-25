@@ -695,6 +695,12 @@ select.text-input { appearance: auto; }
 .picker-path { display: flex; min-width: 0; font-size: 11.5px; color: var(--dim); white-space: pre; }
 .picker-path > :first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .picker-path > :last-child { flex: 0 0 auto; max-width: 75%; overflow: hidden; text-overflow: ellipsis; }
+.picker-group { display: flex; align-items: center; gap: 6px; }
+.picker-places { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; max-width: 45%; }
+.picker-place { display: flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 7px 1px 5px; border-radius: 5px; background: var(--panel-2); font-size: 11.5px; color: var(--text-2); }
+.picker-place svg { flex: none; }
+.picker-place span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-place.front { background: var(--accent-soft); color: var(--accent); }
 .picker-in { flex: none; width: 30px; height: 30px; border: 0; border-radius: 7px; background: none; color: var(--dim); font-size: 17px; }
 .picker-in:hover { background: var(--line-2); color: var(--text); }
 .picker-dest { display: flex; align-items: center; gap: 12px; padding: 11px 14px 11px 18px; border-top: 1px solid var(--line); }

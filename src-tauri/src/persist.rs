@@ -52,11 +52,17 @@ pub fn read_text_file(path: String) -> Result<String, String> {
 
 static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// Remembers the config folder for code that has no AppHandle at hand.
+/// Remembers the config folder for code that has no AppHandle at hand. Runs before the windows
+/// are made: they can start asking for folders (and so tags) before the app's own `setup`.
 pub fn init(app: &AppHandle) {
     if let Ok(d) = app.path().app_config_dir() {
         let _ = DIR.set(d);
     }
+}
+
+#[allow(dead_code)]
+pub fn dir() -> Option<&'static std::path::Path> {
+    DIR.get().map(PathBuf::as_path)
 }
 
 #[allow(dead_code)]
