@@ -316,7 +316,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                 <div
                   key={entry.path}
                   className={cls}
-                  style={{ transform: `translateY(${v.start}px)`, height: row, "--tint": tint ? TAG_COLORS[tint] : undefined } as React.CSSProperties}
+                  style={{ transform: `translateY(${v.start}px)`, height: row, "--tint": tint || undefined } as React.CSSProperties}
                   {...dropAttrs(entry)}
                   onMouseDown={(e) => onRowMouseDown(e, entry)}
                   onClick={(e) => !dragJustEnded() && onRowClick(e, v.index, entry)}
@@ -486,7 +486,7 @@ function GridView(props: {
                 <div
                   key={entry.path}
                   className={cls}
-                  style={{ width: THUMB - 8, "--tint": tint ? TAG_COLORS[tint] : undefined } as React.CSSProperties}
+                  style={{ width: THUMB - 8, "--tint": tint || undefined } as React.CSSProperties}
                   {...dropAttrs(entry)}
                   onMouseDown={(e) => props.onRowMouseDown(e, entry)}
                   onClick={(e) => !dragJustEnded() && props.onRowClick(e, i, entry)}

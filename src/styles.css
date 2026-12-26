@@ -161,7 +161,9 @@ kbd {
 .row.cursor { background: rgba(255,255,255,.045); }
 .row.cursor.focused { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 .row.marked { background: var(--mark-soft); }
-.tinted .name, .tinted .cell-name { color: color-mix(in srgb, var(--tint) 72%, var(--text)); }
+.tinted .name, .tinted .cell-name, .tinted .color-now { color: var(--tint); }
+/* (Light colours can't be read on white as they are.) */
+[data-theme="light"] .tinted .name, [data-theme="light"] .tinted .cell-name, [data-theme="light"] .tinted .color-now { color: color-mix(in srgb, var(--tint) 66%, var(--text)); }
 .row.marked .name { color: var(--mark); }
 .row.marked.cursor.focused { background: linear-gradient(90deg, var(--accent-soft), var(--mark-soft)); }
 .row.hidden { opacity: .5; }
@@ -1182,7 +1184,14 @@ button.o-from:hover { color: var(--accent); text-decoration: underline; }
 .preset button:hover { color: var(--accent); }
 
 /* names coloured by rule (settings) */
+.color-now { display: flex; align-items: center; gap: 7px; padding: 4px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg-2); font: inherit; font-size: 12px; cursor: pointer; }
+.color-now:hover, .color-now[aria-expanded="true"] { border-color: var(--accent); }
+.color-now span { width: 12px; height: 12px; border-radius: 50%; }
+.color-choice { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 10px 12px; margin-bottom: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-2); }
+.color-choice > .text-input { width: 92px; }
+.color-any { display: flex; align-items: center; gap: 7px; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.color-any input { width: 26px; height: 22px; padding: 0; border: 0; background: none; cursor: pointer; }
 .color-rule { display: grid; grid-template-columns: 180px 1fr auto auto auto; align-items: center; gap: 8px; padding: 4px 0; }
-.swatches { display: flex; gap: 5px; }
-.swatches button { width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; }
+.swatches { display: grid; grid-template-columns: repeat(12, 18px); gap: 7px; }
+.swatches button { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; cursor: pointer; }
 .swatches button.on { box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 4px var(--text-2); }

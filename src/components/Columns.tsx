@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
 import { dragJustEnded, dropAttrs } from "../dnd";
-import { ROW_HEIGHT, TAG_COLORS } from "../settings";
+import { ROW_HEIGHT } from "../settings";
 import { colorOf } from "../colors";
 import { useStore } from "../store";
 import type { Entry, Listing, Tab } from "../types";
@@ -123,7 +123,7 @@ function MainColumn({ tab, entries, active, marked, onRowClick, onContext, onRow
               <div
                 key={e.path}
                 className={cls}
-                style={{ transform: `translateY(${v.start}px)`, height: row, "--tint": tint ? TAG_COLORS[tint] : undefined } as React.CSSProperties}
+                style={{ transform: `translateY(${v.start}px)`, height: row, "--tint": tint || undefined } as React.CSSProperties}
                 {...dropAttrs(e)}
                 onMouseDown={(ev) => onRowMouseDown(ev, e)}
                 onClick={(ev) => !dragJustEnded() && onRowClick(ev, v.index, e)}

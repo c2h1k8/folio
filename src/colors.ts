@@ -4,9 +4,23 @@ export interface ColorRule {
   by: "ext" | "name" | "newer" | "older" | "larger" | "folder";
   /** Extensions, words in the name, days, or MB. */
   value: string;
-  /** Index in TAG_COLORS. */
-  color: number;
+  /** "#rrggbb" */
+  color: string;
 }
+/** Offered to choose from, light to dark within a hue; any other colour can be typed or picked. */
+export const NAME_COLORS = [
+  "#ff8a8f", "#ffb07a", "#ffd966", "#c5e478", "#7fdc9a", "#6fdcd2", "#7cc4ff", "#a9b4ff", "#d3a4ff", "#ff9ed2", "#d9b99b", "#c3c8d4",
+  "#f2555a", "#f5832a", "#e0b000", "#93b82a", "#3fae5a", "#1fa99c", "#2f8df0", "#6a76f0", "#a55be0", "#e0509f", "#a9774a", "#80879a",
+];
+
+/** A colour as typed: "f80", "#FF8800"; null when it isn't one. */
+export function parseColor(text: string): string | null {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(text.trim());
+  if (!m) return null;
+  const h = m[1].toLowerCase();
+  return "#" + (h.length === 3 ? [...h].map((c) => c + c).join("") : h);
+}
+
 interface Item {
   name: string;
   ext: string;
@@ -15,10 +29,10 @@ interface Item {
   size: number;
 }
 
-/** The colour of the first rule that fits; 0: none. */
-export function colorOf(e: Item, rules: ColorRule[], now: number): number {
+/** The colour of the first rule that fits; "": none. */
+export function colorOf(e: Item, rules: ColorRule[], now: number): string {
   for (const r of rules) if (fits(e, r, now)) return r.color;
-  return 0;
+  return "";
 }
 
 const words = (v: string) => v.toLowerCase().split(/[\s,;、]+/).filter(Boolean);

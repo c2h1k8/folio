@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { colorOf } from "../src/colors.ts";
+import { colorOf, parseColor } from "../src/colors.ts";
 import { align, diffRows, diffWords } from "../src/diff.ts";
 import { NEW_RULE, newNames, stamp } from "../src/rename.ts";
 
@@ -36,6 +36,7 @@ test("names", () => {
 test("colours: the first rule that fits", () => {
   const now = 100 * 86400e3;
   const e = (name: string, days: number, size = 1) => ({ name, ext: name.split(".")[1] ?? "", isDir: false, modified: now - days * 86400e3, size });
-  const rules = [{ by: "newer" as const, value: "1", color: 2 }, { by: "ext" as const, value: "*.pdf, xls", color: 3 }, { by: "larger" as const, value: "100", color: 4 }];
-  assert.deepEqual([e("a.pdf", 0.5), e("a.pdf", 5), e("a.txt", 5), e("a.txt", 5, 2e8)].map((x) => colorOf(x, rules, now)), [2, 3, 0, 4]);
+  const rules = [{ by: "newer" as const, value: "1", color: "#222222" }, { by: "ext" as const, value: "*.pdf, xls", color: "#333333" }, { by: "larger" as const, value: "100", color: "#444444" }];
+  assert.deepEqual([e("a.pdf", 0.5), e("a.pdf", 5), e("a.txt", 5), e("a.txt", 5, 2e8)].map((x) => colorOf(x, rules, now)), ["#222222", "#333333", "", "#444444"]);
+  assert.deepEqual(["f80", " #FF8800", "red", "#12345"].map(parseColor), ["#ff8800", "#ff8800", null, null]);
 });

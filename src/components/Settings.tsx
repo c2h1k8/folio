@@ -12,9 +12,9 @@ import { gestureLabel } from "../gestures";
 import { COLUMNS } from "./FileList";
 import { clearVisits } from "../frecency";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { ACCENTS, mergeSettings, SIDEBAR_GROUPS, sidebarOrderOf, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS, TAG_COLORS } from "../settings";
+import { ACCENTS, mergeSettings, SIDEBAR_GROUPS, sidebarOrderOf, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
 import { useStore } from "../store";
-import type { ColorRule } from "../colors";
+import { NAME_COLORS, parseColor, type ColorRule } from "../colors";
 import type { Rule, Settings as SettingsT, UserCommand } from "../types";
 import { AUTO_TRASH_LIMIT, enableAutoTrash, intervalLabel, newRule, previewRules, RULE_INTERVALS } from "../rules";
 import { checkForUpdate } from "../updater";
@@ -818,25 +818,63 @@ const COLOR_BY: [ColorRule["by"], string, string][] = [
   ["folder", "フォルダ", ""],
 ];
 
+/** Ready-made colours, or any other by its code or from the system's own colour chooser. */
+function ColorChoice({ value, onChange }: { value: string; onChange: (c: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  return (
+    <div className="color-choice">
+      <div className="swatches">
+        {NAME_COLORS.map((c) => <button key={c} className={value === c ? "on" : ""} style={{ background: c }} title={c} onClick={() => onChange(c)} />)}
+      </div>
+      <label className="color-any" title="好きな色を選ぶ">
+        <input type="color" value={value} onChange={(e) => onChange(e.target.value)} />
+        好きな色…
+      </label>
+      <input
+        className="text-input small"
+        value={text}
+        spellCheck={false}
+        placeholder="#ff8800"
+        onChange={(e) => {
+          setText(e.target.value);
+          // (Three digits only once it is left: they may be the start of six.)
+          const c = e.target.value.replace("#", "").trim().length === 6 ? parseColor(e.target.value) : null;
+          if (c) onChange(c);
+        }}
+        onBlur={() => {
+          const c = parseColor(text);
+          if (c) onChange(c);
+          setText(c ?? value);
+        }}
+      />
+    </div>
+  );
+}
+
 /** Names coloured by rule. */
 function ColorRules({ rules, onChange }: { rules: ColorRule[]; onChange: (r: ColorRule[]) => void }) {
+  /** The rule whose colours are open. */
+  const [open, setOpen] = useState<number | null>(null);
   const patch = (i: number, p: Partial<ColorRule>) => onChange(rules.map((r, j) => (j === i ? { ...r, ...p } : r)));
   return (
     <>
       <Row label="名前の色分け" desc="条件に合う項目の名前に色を付けます。いくつか当てはまるときは、上のものを使います">
-        <button className="btn small" onClick={() => onChange([...rules, { by: rules.length ? "ext" : "newer", value: rules.length ? "" : "1", color: ((rules.length + 1) % 7) + 1 }])}>条件を追加</button>
+        <button className="btn small" onClick={() => onChange([...rules, { by: rules.length ? "ext" : "newer", value: rules.length ? "" : "1", color: NAME_COLORS[[6, 4, 2, 0, 8, 1, 5, 9][rules.length % 8]] }])}>条件を追加</button>
       </Row>
       {rules.map((r, i) => (
-        <div key={i} className="color-rule">
+        <div key={i} className="color-rule tinted" style={{ "--tint": r.color } as React.CSSProperties}>
           <select className="text-input small" value={r.by} onChange={(e) => patch(i, { by: e.target.value as ColorRule["by"], value: "" })}>
             {COLOR_BY.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
           <input className="text-input small sans" disabled={r.by === "folder"} placeholder={COLOR_BY.find(([k]) => k === r.by)?.[2]} value={r.value} spellCheck={false} onChange={(e) => patch(i, { value: e.target.value })} />
-          <span className="swatches">
-            {TAG_COLORS.map((c, n) => n > 0 && <button key={c} className={r.color === n ? "on" : ""} style={{ background: c }} title="この色にする" onClick={() => patch(i, { color: n })} />)}
-          </span>
-          <button className="btn small ghost" title="上へ" disabled={!i} onClick={() => onChange(rules.map((x, j) => (j === i - 1 ? r : j === i ? rules[i - 1] : x)))}>↑</button>
-          <button className="btn small ghost" title="削除" onClick={() => onChange(rules.filter((_, j) => j !== i))}>×</button>
+          <button className="color-now" title="色を選ぶ" aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}>
+            <span style={{ background: r.color }} />
+            見本.txt
+          </button>
+          <button className="btn small ghost" title="上へ" disabled={!i} onClick={() => { setOpen(null); onChange(rules.map((x, j) => (j === i - 1 ? r : j === i ? rules[i - 1] : x))); }}>↑</button>
+          <button className="btn small ghost" title="削除" onClick={() => { setOpen(null); onChange(rules.filter((_, j) => j !== i)); }}>×</button>
+          {open === i && <ColorChoice value={r.color} onChange={(color) => patch(i, { color })} />}
         </div>
       ))}
     </>
