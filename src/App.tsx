@@ -132,6 +132,7 @@ export default function App() {
       <KeySheet />
       <SearchView />
       <SettingsView />
+      <GitView />
       <DialogView />
       <FolderPicker />
       <ImageBatch />
@@ -142,7 +143,6 @@ export default function App() {
       <HashView />
       <HistoryView />
       <DiffView />
-      <GitView />
       <OriginView />
       <PreviewModal />
       <JobsPanel />

@@ -13,6 +13,7 @@ mod dragout;
 mod dropon;
 mod fs_ops;
 mod git;
+mod gitlog;
 mod grep;
 mod icons;
 mod jobs;
@@ -200,6 +201,14 @@ pub fn run() {
             tags::set_tag,
             document::read_document,
             git::git_changes,
+            gitlog::git_log,
+            gitlog::git_commit_info,
+            gitlog::git_commit_sides,
+            gitlog::git_export,
+            gitlog::git_refs,
+            gitlog::git_do,
+            gitlog::git_patch,
+            gitlog::git_patch_info,
             git::git_sides,
             git::git_stage,
             git::git_restore,

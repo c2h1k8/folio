@@ -796,7 +796,7 @@ export function DialogView() {
     dialog.onConfirm(value, checked);
   };
   return (
-    <div className="overlay center" onMouseDown={close}>
+    <div className="overlay center asking" onMouseDown={close}>
       <div
         className={`dialog${dialog.output !== undefined ? " wide" : ""}`}
         onMouseDown={(e) => e.stopPropagation()}

@@ -153,8 +153,64 @@ export interface GitChange {
   index: GitMark;
   work: GitMark;
 }
+export interface GitCommit {
+  id: string;
+  parents: string[];
+  author: string;
+  email: string;
+  at: number;
+  refs: { kind: "branch" | "remote" | "tag" | "head"; name: string; current: boolean }[];
+  subject: string;
+  /** History of one file: that file in this commit. */
+  file: GitChange | null;
+}
+export interface GitLogOpts {
+  rev: string;
+  file: string;
+  query: string;
+  by: "message" | "author" | "file" | "text";
+  skip: number;
+  limit: number;
+}
+/** The files' marks are in `index`. */
+export interface GitCommitInfo {
+  message: string;
+  files: GitChange[];
+}
+export interface GitBranch { name: string; id: string; current: boolean; upstream: string; track: string; at: number }
+export interface GitNamed { name: string; id: string; /** The tag itself, when it has a message of its own. */ object: string; at: number }
+export interface GitStash { index: number; id: string; at: number; message: string }
+export interface GitRefs {
+  branches: GitBranch[];
+  remotes: GitNamed[];
+  tags: GitNamed[];
+  stashes: GitStash[];
+  state: "" | "merge" | "cherry-pick" | "revert" | "rebase" | "am";
+}
+/** What gitlog.rs can do. */
+export type GitAction =
+  | { do: "switch" | "track" | "merge" | "deleteTag" | "pushTag"; name: string }
+  | { do: "detach"; id: string }
+  | { do: "create"; name: string; at: string; switch: boolean }
+  | { do: "rename"; from: string; to: string }
+  | { do: "delete"; name: string; force: boolean }
+  | { do: "tag"; name: string; at: string }
+  | { do: "fetch" }
+  | { do: "cherryPick"; ids: string[]; merge: boolean; keep: "commit" | "staged" | "files" }
+  | { do: "revert"; id: string; merge: boolean }
+  | { do: "applyPatch"; file: string; commit: boolean; reverse: boolean }
+  | { do: "reset"; id: string; mode: "soft" | "mixed" | "hard" }
+  | { do: "stashPush"; message: string; files: string[]; untracked: boolean }
+  | { do: "stashApply"; index: number; id: string; drop: boolean }
+  | { do: "stashDrop"; index: number; id: string }
+  | { do: "stashStore"; id: string; message: string }
+  | { do: "take"; file: string; ours: boolean }
+  | { do: "continue" | "abort"; state: string };
+
 export interface GitChanges {
   root: string;
+  /** The folder asked for, from the top ("" or "docs/"). */
+  prefix: string;
   branch: string;
   ahead: number;
   behind: number;
@@ -244,7 +300,15 @@ export const api = {
   gitSides: (root: string, file: GitChange, staged: boolean) => invoke<[string | null, string | null]>("git_sides", { root, file, staged }),
   gitStage: (root: string, files: string[], on: boolean) => invoke<void>("git_stage", { root, files, on }),
   gitRestore: (root: string, files: string[]) => invoke<void>("git_restore", { root, files }),
-  gitCommit: (root: string, message: string) => invoke<void>("git_commit", { root, message }),
+  gitCommit: (root: string, message: string, amend: boolean) => invoke<void>("git_commit", { root, message, amend }),
+  gitLog: (root: string, opts: GitLogOpts) => invoke<GitCommit[]>("git_log", { root, opts }),
+  gitCommitInfo: (root: string, id: string, stash: boolean) => invoke<GitCommitInfo>("git_commit_info", { root, id, stash }),
+  gitCommitSides: (root: string, id: string, file: GitChange, now: boolean) => invoke<[string | null, string | null]>("git_commit_sides", { root, id, file, now }),
+  gitExport: (root: string, id: string, path: string, dest: string, exact: boolean) => invoke<string>("git_export", { root, id, path, dest, exact }),
+  gitRefs: (root: string) => invoke<GitRefs>("git_refs", { root }),
+  gitPatch: (root: string, id: string, stash: boolean, files: string[], dest: string) => invoke<string>("git_patch", { root, id, stash, files, dest }),
+  gitPatchInfo: (root: string, file: string) => invoke<{ commit: boolean; subject: string; files: string[]; clean: boolean }>("git_patch_info", { root, file }),
+  gitDo: (root: string, action: GitAction) => invoke<void>("git_do", { root, action }),
   gitSync: (root: string, push: boolean, upstream: boolean) => invoke<void>("git_sync", { root, push, upstream }),
   readText: (path: string) => invoke<string | null>("read_text", { path }),
   origin: (path: string) => invoke<Origin>("origin", { path }),
