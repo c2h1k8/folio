@@ -317,6 +317,55 @@ fn servers(dir: &Path) -> Vec<Server> {
     String::from_utf8_lossy(&out).lines().map(|n| Server { name: n.into(), url: run(dir, &["remote", "get-url", "--", n]).map(line).unwrap_or_default() }).collect()
 }
 
+/// A branch whose branch on the server is gone.
+#[derive(Serialize)]
+pub struct Gone {
+    pub name: String,
+    id: String,
+    subject: String,
+    /// Commits not found in the main branch (0: merged, also when squashed or rebased).
+    pub left: usize,
+}
+
+#[tauri::command]
+pub async fn git_gone(root: String) -> Result<Vec<Gone>, String> {
+    blocking(move || {
+        let dir = Path::new(&root);
+        let text = |args: &[&str]| run(dir, args).ok().map(|o| String::from_utf8_lossy(&o).trim().to_string());
+        let out = run(dir, &["for-each-ref", "--format=%(refname:lstrip=2)%1f%(objectname)%1f%(upstream:track,nobracket)%1f%(worktreepath)%1f%(contents:subject)", "refs/heads"])?;
+        let server = main_server(dir);
+        let main = ["HEAD", "main", "master", "develop"].iter().map(|b| format!("refs/remotes/{server}/{b}")).find(|r| text(&["rev-parse", "--verify", "-q", r]).is_some()).unwrap_or("HEAD".into());
+        let mut gone = Vec::new();
+        for line in String::from_utf8_lossy(&out).lines() {
+            let f: Vec<&str> = line.splitn(5, '\x1f').collect();
+            // (One that is open somewhere can't go.)
+            let [name, id, "gone", "", subject] = f[..] else { continue };
+            gone.push(Gone { name: name.into(), id: id.into(), subject: subject.into(), left: not_in(dir, &main, id) });
+        }
+        Ok(gone)
+    })
+    .await
+}
+
+/// How many commits of `id` can't be found in `main`, by what they change where not by name.
+fn not_in(dir: &Path, main: &str, id: &str) -> usize {
+    let text = |args: &[&str]| run(dir, args).map(|o| String::from_utf8_lossy(&o).trim().to_string());
+    let new = |of: &str| text(&["cherry", main, of]).map(|t| t.lines().filter(|l| l.starts_with('+')).count());
+    let one_by_one = new(id).unwrap_or(1);
+    if one_by_one == 0 {
+        // (Merges aren't listed by cherry: what they settled counts only if the branch isn't in there.)
+        return if run(dir, &["merge-base", "--is-ancestor", id, main]).is_ok() || text(&["rev-list", "--count", "--merges", &format!("{main}..{id}")]).is_ok_and(|n| n == "0") { 0 } else { 1 };
+    }
+    // Squashed: all of it as one commit, only to compare with.
+    let squashed = || -> Result<usize, String> {
+        let base = text(&["merge-base", main, id])?;
+        let who = [("GIT_AUTHOR_NAME", "folio"), ("GIT_AUTHOR_EMAIL", "folio@localhost"), ("GIT_COMMITTER_NAME", "folio"), ("GIT_COMMITTER_EMAIL", "folio@localhost")];
+        let all = run_with(dir, &["commit-tree", &format!("{id}^{{tree}}"), "-p", &base, "-m", "folio"], &who)?;
+        new(String::from_utf8_lossy(&all).trim())
+    };
+    if squashed() == Ok(0) { 0 } else { one_by_one }
+}
+
 /// Where a new branch goes: "origin", or else the first there is.
 pub fn main_server(dir: &Path) -> String {
     let out = run(dir, &["remote"]).unwrap_or_default();
@@ -327,7 +376,7 @@ pub fn main_server(dir: &Path) -> String {
 /// "origin/feature/x" → ("origin", "feature/x"). (A server's name may have a "/" too.)
 fn on_server(dir: &Path, name: &str) -> Result<(String, String), String> {
     let l = servers(dir);
-    let s = l.iter().filter(|s| name.strip_prefix(&s.name).is_some_and(|r| r.starts_with('/'))).max_by_key(|s| s.name.len()).ok_or_else(|| format!("サーバーがわかりません: {name}"))?;
+    let s = l.iter().filter(|s| name.strip_prefix(&s.name).is_some_and(|r| r.starts_with('/'))).max_by_key(|s| s.name.len()).ok_or_else(|| format!("Remote がわかりません: {name}"))?;
     Ok((s.name.clone(), rev(&name[s.name.len() + 1..])?.to_string()))
 }
 
@@ -472,6 +521,8 @@ pub enum Action {
     Create { name: String, at: String, switch: bool },
     Rename { from: String, to: String },
     Delete { name: String, force: bool },
+    /// Branches (name, commit) whose going was agreed to: left alone if they have moved since.
+    Tidy { branches: Vec<(String, String)> },
     Merge { name: String },
     Tag { name: String, at: String },
     DeleteTag { name: String },
@@ -555,6 +606,14 @@ fn act(dir: &Path, a: Action) -> Result<(), String> {
         }
         Rename { from, to } => git(&["branch", "-m", rev(from)?, new_name(dir, to)?]),
         Delete { name, force } => git(&["branch", "-q", if *force { "-D" } else { "-d" }, rev(name)?]),
+        Tidy { branches } => {
+            for (name, id) in branches {
+                if run(dir, &["rev-parse", "--verify", "-q", &format!("refs/heads/{}", rev(name)?)]).is_ok_and(|o| String::from_utf8_lossy(&o).trim() == id) {
+                    git(&["branch", "-q", "-D", name])?;
+                }
+            }
+            Ok(())
+        }
         Merge { name } => git(&["merge", "-q", "--no-edit", rev(name)?]),
         Tag { name, at } => git(&["tag", new_name(dir, name)?, rev(at)?]),
         DeleteTag { name } => git(&["tag", "-d", rev(name)?]),
@@ -713,6 +772,47 @@ pub mod tests {
     }
     pub fn s(x: &str) -> String {
         x.into()
+    }
+
+    #[test]
+    fn branches_gone_from_the_server() {
+        let far = Repo::new("gone-far");
+        far.commit("a.txt", "1\n", "最初");
+        let r = Repo::new("gone");
+        r.git(&["remote", "add", "origin", &far.root()]);
+        r.act(Action::Fetch).unwrap();
+        r.git(&["reset", "-q", "--hard", "origin/main"]);
+        let branch = |name: &str, files: &[&str]| {
+            r.git(&["switch", "-q", "-c", name, "origin/main", "--no-track"]);
+            for f in files {
+                r.commit(f, "x\n", f);
+            }
+            r.git(&["push", "-q", "-u", "origin", name]);
+        };
+        branch("まとめて", &["b1", "b2"]);
+        branch("そのまま", &["c1"]);
+        branch("まだ", &["d1", "d2"]);
+        branch("残っている", &["e1"]);
+        branch("今いる", &["f1"]);
+        // On the server: one squashed, one merged, and all but one deleted.
+        far.git(&["merge", "-q", "--squash", "まとめて"]);
+        far.git(&["commit", "-q", "-m", "まとめて (#1)"]);
+        far.git(&["merge", "-q", "--no-ff", "--no-edit", "そのまま"]);
+        for b in ["まとめて", "そのまま", "まだ", "今いる"] {
+            far.git(&["branch", "-q", "-D", b]);
+        }
+        r.act(Action::Fetch).unwrap();
+        let gone = wait(git_gone(r.root())).unwrap();
+        let mut l: Vec<_> = gone.iter().map(|g| (g.name.as_str(), g.left)).collect();
+        l.sort();
+        let mut want = vec![("まとめて", 0), ("そのまま", 0), ("まだ", 2)];
+        want.sort();
+        assert_eq!(l, want);
+        // One that has moved since stays.
+        let id = |n: &str| gone.iter().find(|g| g.name == n).unwrap().id.clone();
+        r.act(Action::Tidy { branches: vec![(s("まとめて"), id("まとめて")), (s("まだ"), id("そのまま"))] }).unwrap();
+        let left: Vec<_> = r.refs().branches.into_iter().map(|b| b.name).collect();
+        assert!(!left.contains(&s("まとめて")) && left.contains(&s("まだ")));
     }
 
     #[test]

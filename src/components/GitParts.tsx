@@ -37,6 +37,15 @@ export const nativePath = (root: string, p: string) => join(root, isWindows ? p.
 export const ask = (dialog: NonNullable<ReturnType<typeof useStore.getState>["dialog"]>) => useStore.getState().set({ dialog });
 export const toast = (text: string, action?: { label: string; run: () => void }) => void useStore.getState().toast({ kind: "success", text, action });
 
+/** The button of the last message that has one ("元に戻す" and the like). */
+export function pressToast() {
+  const { toasts, dismissToast } = useStore.getState();
+  const t = toasts.filter((x) => x.action).at(-1);
+  if (!t) return;
+  t.action!.run();
+  dismissToast(t.id);
+}
+
 /** A menu at the pointer, or under `el` when opened with the keyboard. */
 export function openMenu(at: { clientX: number; clientY: number } | Element | null | undefined, items: (MenuItemDef | null)[]) {
   if (!at) return;

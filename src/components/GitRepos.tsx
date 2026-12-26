@@ -7,7 +7,7 @@ import { repoList, saveRepos } from "../gitRepoList";
 import { composing } from "../platform";
 import { useStore } from "../store";
 import { formatDate } from "../view";
-import { ask, openMenu, toast } from "./GitParts";
+import { ask, openMenu, pressToast, toast } from "./GitParts";
 
 const nameOf = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
@@ -61,10 +61,10 @@ function Repos() {
   };
   const pull = async (g = now) => {
     if (!g) return;
-    setBusy(`「${nameOf(g.root)}」に取り込んでいます`);
+    setBusy(`「${nameOf(g.root)}」を Pull しています`);
     const err = await api.gitSync(g.root, false, true).then(() => "", errText);
-    if (err) useStore.getState().toast({ kind: "error", text: /fast-forward|divergent/i.test(err) ? `「${nameOf(g.root)}」は手元とサーバーの両方に新しいコミットがあります。Enter で開いて、取り込み方を選んでください` : err });
-    else toast(`「${nameOf(g.root)}」に取り込みました`);
+    if (err) useStore.getState().toast({ kind: "error", text: /fast-forward|divergent/i.test(err) ? `「${nameOf(g.root)}」は手元と Remote の両方に新しいコミットがあります。Enter で開いて、Pull の方法を選んでください` : err });
+    else toast(`「${nameOf(g.root)}」を Pull しました`);
     void read(roots);
   };
   const add = async () => {
@@ -86,14 +86,14 @@ function Repos() {
     change(roots.filter((r) => r !== g.root));
     toast(`「${nameOf(g.root)}」を一覧から外しました（フォルダはそのままです）`, { label: "元に戻す", run: () => (useStore.getState().gitRepos ? change(before) : saveRepos(before)) });
   };
-  const fetchAll = () => void read(roots, true, "サーバーを確認しています");
+  const fetchAll = () => void read(roots, true, "Fetch しています");
   const menu = (at: Parameters<typeof openMenu>[0], g = now) => {
     if (!g) return;
     const web = hostOf(g.url);
     openMenu(at, [
       { label: "Git の画面を開く", run: () => open(g) },
       { label: "フォルダを開く", run: () => folder(g) },
-      { label: "サーバーから取り込む", disabled: !g.behind, run: () => void pull(g) },
+      { label: "Pull", disabled: !g.behind, run: () => void pull(g) },
       { label: `${web?.name ?? "サイト"} で開く`, disabled: !web, run: () => web && void api.openPath(web.repo) },
       null,
       { label: "一覧から外す", run: () => remove(g) },
@@ -121,6 +121,7 @@ function Repos() {
     else if (e.key === "Enter" || e.key === "l") open();
     else if (e.key === "o") folder();
     else if (e.key === "f") fetchAll();
+    else if (e.key === "z") pressToast();
     else if (e.key === "F") now?.behind && void pull();
     else if (e.key === "a") void add();
     else if (e.key === "x") remove();
@@ -148,8 +149,8 @@ function Repos() {
               <span className="repo-marks">
                 {g.clashes > 0 && <em className="clash">競合 {g.clashes}</em>}
                 {g.changes > 0 && <em>変更 {g.changes}</em>}
-                {g.ahead > 0 && <em title="まだ送信していないコミット">↑{g.ahead}</em>}
-                {g.behind > 0 && <em title="まだ取り込んでいないコミット">↓{g.behind}</em>}
+                {g.ahead > 0 && <em title="まだ Push していないコミット">↑{g.ahead}</em>}
+                {g.behind > 0 && <em title="まだ Pull していないコミット">↓{g.behind}</em>}
               </span>
               <span className="git-subject">{g.subject}</span>
               <span className="git-date">{g.at ? formatDate(g.at) : ""}</span>
@@ -161,8 +162,8 @@ function Repos() {
           <button className="btn" onClick={() => void add()}>フォルダから探して加える… <kbd>a</kbd></button>
           <button className="btn" disabled={!now} onClick={() => remove()}>一覧から外す <kbd>x</kbd></button>
           <span className="grow" />
-          <button className="btn" disabled={!!busy || !roots.length} onClick={fetchAll}>すべてのサーバーを確認 <kbd>f</kbd></button>
-          <button className="btn" disabled={!!busy || !now?.behind} onClick={() => void pull()}>取り込む <kbd>⇧F</kbd></button>
+          <button className="btn" disabled={!!busy || !roots.length} onClick={fetchAll}>すべて Fetch <kbd>f</kbd></button>
+          <button className="btn" disabled={!!busy || !now?.behind} onClick={() => void pull()}>Pull <kbd>⇧F</kbd></button>
           <button className="btn" disabled={!now} onClick={() => folder()}>フォルダを開く <kbd>o</kbd></button>
           <button className="btn primary" disabled={!now} onClick={() => open()}>Git を開く <kbd>Enter</kbd></button>
         </div>

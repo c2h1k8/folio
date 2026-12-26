@@ -234,6 +234,7 @@ export type GitAction =
   | { do: "create"; name: string; at: string; switch: boolean }
   | { do: "rename"; from: string; to: string }
   | { do: "delete"; name: string; force: boolean }
+  | { do: "tidy"; branches: [string, string][] }
   | { do: "tag"; name: string; at: string }
   | { do: "fetch" }
   | { do: "cherryPick"; ids: string[]; merge: boolean; keep: "commit" | "staged" | "files" }
@@ -372,6 +373,7 @@ export const api = {
   gitCommitInfo: (root: string, id: string, stash: boolean) => invoke<GitCommitInfo>("git_commit_info", { root, id, stash }),
   gitCommitSides: (root: string, id: string, file: GitChange, now: boolean) => invoke<[string | null, string | null]>("git_commit_sides", { root, id, file, now }),
   gitExport: (root: string, id: string, path: string, dest: string, exact: boolean) => invoke<string>("git_export", { root, id, path, dest, exact }),
+  gitGone: (root: string) => invoke<{ name: string; id: string; subject: string; left: number }[]>("git_gone", { root }),
   gitRefs: (root: string) => invoke<GitRefs>("git_refs", { root }),
   gitPatch: (root: string, id: string, stash: boolean, files: string[], dest: string) => invoke<string>("git_patch", { root, id, stash, files, dest }),
   gitPatchInfo: (root: string, file: string) => invoke<{ commit: boolean; subject: string; files: string[]; clean: boolean }>("git_patch_info", { root, file }),
