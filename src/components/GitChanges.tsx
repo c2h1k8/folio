@@ -13,15 +13,29 @@ import { splitLines, useTextDiff } from "./TextDiff";
 type Item = { file: GitChange; staged: boolean };
 const keyOf = (i: Item) => `${i.staged ? "s" : "w"}:${i.file.path}`;
 
-export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCtx; message: string; setMessage: (m: string) => void; close: () => void; stash: (files?: string[]) => void }) {
+/** Kept from one commit to the next. (Leaving the hooks out is for one commit only.) */
+const OPTIONS = "folio.commitOptions";
+const OPTION: [string, string, string][] = [["noVerify", "コミット前のチェック（フック）を省く。今回だけ", "フックを省く"], ["signoff", "「Signed-off-by」を付ける", "Signed-off-by"], ["sign", "GPG などで署名する", "署名"], ["push", "コミットしたら、すぐ送信する", "すぐ送信"]];
+
+export function Changes({ push, ctx, message, setMessage, close, stash }: { push: () => void; ctx: GitCtx; message: string; setMessage: (m: string) => void; close: () => void; stash: (files?: string[]) => void }) {
   const { git, busy, setErr } = ctx;
   const { state } = ctx.refs;
-  const items: Item[] = [
+  const [sift, setSift] = useState("");
+  const siftBox = useRef<HTMLInputElement>(null);
+  const [options, setOptions] = useState<string[]>(() => (localStorage.getItem(OPTIONS) ?? "").split(",").filter(Boolean));
+  const setOption = (o: string) => {
+    const next = options.includes(o) ? options.filter((x) => x !== o) : [...options, o];
+    setOptions(next);
+    localStorage.setItem(OPTIONS, next.filter((x) => x !== "noVerify").join(","));
+  };
+  const optionMenu = (at: Parameters<typeof openMenu>[0]) => openMenu(at, OPTION.map(([o, label]) => ({ label: `${options.includes(o) ? "✓ " : "　 "}${label}`, run: () => setOption(o) })));
+  const every: Item[] = [
     ...git.files.filter((f) => f.work === "U").map((file) => ({ file, staged: false })),
     ...git.files.filter((f) => f.index).map((file) => ({ file, staged: true })),
     ...git.files.filter((f) => f.work && f.work !== "U").map((file) => ({ file, staged: false })),
   ];
-  const staged = items.filter((i) => i.staged).length;
+  const items = every.filter((i) => i.file.path.toLowerCase().includes(sift.trim().toLowerCase()));
+  const staged = every.filter((i) => i.staged).length;
   const isClash = (i: Item) => i.file.work === "U";
   /** What "all" stages: a conflict is settled one by one. */
   const loose = items.filter((i) => !i.staged && !isClash(i));
@@ -190,12 +204,14 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
   const commit = () => {
     if (!message.trim() || busy || (!staged && !amend)) return;
     const go = () =>
-      void ctx.run("コミットしています", () => api.gitCommit(git.root, message.trim(), amend)).then((err) => {
+      void ctx.run("コミットしています", () => api.gitCommit(git.root, message.trim(), amend, options.filter((o) => o !== "push"))).then((err) => {
         if (err) return;
-        setMessage("");
+        setMessage(ctx.extras?.template ?? "");
+        setOptions(options.filter((o) => o !== "noVerify"));
         setAmend(false);
         ctx.focus();
-        toast(amend ? "直前のコミットを直しました" : "コミットしました");
+        if (options.includes("push") && !amend) push();
+        else toast(amend ? "直前のコミットを直しました" : "コミットしました");
       });
     if (amend && pushed) askFirst({ title: "送信済みのコミットを直しますか？", message: "直前のコミットはサーバーに送信済みです。直すと別のコミットになるため、そのままでは送信できなくなります。", confirmLabel: "それでも直す", danger: true, onConfirm: go });
     else go();
@@ -245,6 +261,15 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
       { label: `${names(l)}を退避（スタッシュ）…`, disabled: !!state || l.some(isClash), run: () => stash([...new Set(l.flatMap((i) => (i.file.old ? [i.file.path, i.file.old] : [i.file.path])))]) },
       { label: "パッチを作る…", disabled: l.some(isClash), run: () => ctx.makePatch(l.length === 1 ? nameOf(file.path) : "変更", { files: [...new Set(l.flatMap((i) => (i.file.old ? [i.file.path, i.file.old] : [i.file.path])))] }) },
       ...(l.length === 1 && isClash(l[0]) ? [{ label: "競合を最初からやり直す…", run: () => remerge(l[0]) }] : []),
+      ...(l.length === 1
+        ? [
+            isClash(l[0])
+              ? { label: `外部ツールで解決（${ctx.extras?.mergeTool || "git の merge.tool が未設定"}）`, disabled: !ctx.extras?.mergeTool, run: () => void ctx.more("外部ツールで解決しています。ツールを閉じると続きます", { do: "tool", file: file.path, staged: false, merge: true }) }
+              : { label: `外部ツールで比べる（${ctx.extras?.diffTool || "git の diff.tool が未設定"}）`, disabled: !ctx.extras?.diffTool || file.work === "?", run: () => void api.gitMore(git.root, { do: "tool", file: file.path, staged: l[0].staged, merge: false }).catch((e) => setErr(errText(e))) },
+            { label: `${ctx.web?.name ?? "サイト"} でこのファイルを開く`, disabled: !ctx.web?.file || !git.upstream || file.work === "?" || file.index === "A", run: () => ctx.openWeb(ctx.web!.file!(file.path, ctx.refs.branches.find((b) => b.current)!.upstream.split("/").slice(1).join("/"))) },
+          ]
+        : []),
+      { label: "パスをコピー", run: () => void navigator.clipboard.writeText(l.map((i) => nativePath(git.root, i.file.path)).join("\n")).then(() => toast("パスをコピーしました")) },
       { label: "Git に無視させる…（.gitignore）", disabled: l.some(isClash), run: () => ignoreMenu(at, l) },
       { label: "変更を取り消す…", danger: true, disabled: l.some((i) => i.staged || isClash(i)), run: () => setAsking(l) },
       null,
@@ -259,6 +284,11 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
       else if (e.key === "Enter" && mod(e)) commit();
       else return false;
       return true;
+    }
+    if (e.target === siftBox.current) {
+      if (e.key !== "Escape" && e.key !== "Enter") return false;
+      if (e.key === "Escape") setSift("");
+      return ctx.focus(), true;
     }
     if (e.key === "Enter" && mod(e)) return commit(), true;
     if (asking) {
@@ -285,6 +315,8 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
     else if (e.key === "a") loose.length ? stage(loose, true) : stage(items.filter((i) => i.staged), false);
     else if (e.key === "c") field.current?.focus();
     else if (e.key === "A") toggleAmend();
+    else if (e.key === "O") optionMenu(field.current);
+    else if (e.key === "/") siftBox.current?.focus();
     else if (e.key === "[" && conflict) take(now, sides[0][1]);
     else if (e.key === "]" && conflict) take(now, sides[1][1]);
     else if (e.key === "x") ask();
@@ -320,14 +352,16 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
     <>
       <div className="git-body">
         <div className="git-side">
+          {(every.length > 8 || sift) && <input ref={siftBox} className="text-input small sans" value={sift} placeholder="ファイルを絞り込む（/）" spellCheck={false} onChange={(e) => { setSift(e.target.value); setSel(0); setPicked(new Set()); }} />}
           <div className="git-list" ref={list}>
             {group(false, true)}
             {group(true)}
             {group(false)}
-            {!items.length && <div className="git-clean">変更はありません</div>}
+            {!items.length && <div className="git-clean">{sift ? "見つかりませんでした" : "変更はありません"}</div>}
           </div>
           <textarea ref={field} className="text-input" rows={3} value={message} placeholder="コミットメッセージ（c）" onChange={(e) => setMessage(e.target.value)} />
           <label className="check small"><input type="checkbox" checked={amend} onChange={toggleAmend} />直前のコミットを直す（amend）<kbd>⇧A</kbd></label>
+          <button className="btn small ghost git-options" onClick={(e) => optionMenu(e.currentTarget)}>{options.length ? OPTION.filter(([o]) => options.includes(o)).map(([, , l]) => l).join("・") : "コミットの設定"} <kbd>⇧O</kbd></button>
           <button className="btn primary" disabled={!!busy || (!staged && !amend) || !message.trim()} title={staged || amend ? "" : "コミットするファイルを、先に Space でステージしてください"} onClick={commit}>
             {amend ? "直前のコミットを直す" : staged ? `${staged} 件をコミット` : "コミット"} <kbd>{isMac ? "⌘" : "Ctrl+"}Enter</kbd>
           </button>

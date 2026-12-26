@@ -125,6 +125,8 @@ interface State {
   historyOpen: boolean;
   /** The two files being compared. */
   fileDiff: [FileSide, FileSide] | null;
+  /** The list of repositories. */
+  gitRepos: boolean;
   /** The Git changes on show, as they were when opened. */
   gitView: (import("./api").GitChanges & { /** Its history is shown. */ file?: string; /** To be applied. */ patch?: string; /** Who wrote its lines. */ blame?: string }) | null;
   /** Goes up when more is known about photos and videos (media.ts). */
@@ -227,6 +229,7 @@ export const useStore = create<State>((set, get) => ({
   historyOpen: false,
   fileDiff: null,
   gitView: null,
+  gitRepos: false,
   mediaVersion: 0,
   originOf: null,
   previewModal: false,

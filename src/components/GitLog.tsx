@@ -158,6 +158,7 @@ export function GitLog({ ctx, rev, file, onAll, newBranch, resetTo, switchTo, co
       { label: `${where}をここまで戻す（変更も外す）…`, danger: true, disabled: c.id === headId, run: () => resetTo(c.id, c.subject, true) },
       null,
       { label: "パッチを作る…", disabled: merge, run: () => ctx.makePatch(c.subject, { id: c.id }) },
+      { label: `${ctx.web?.name ?? "サイト"} でこのコミットを開く`, disabled: !ctx.web, run: () => ctx.openWeb(ctx.web!.commit(c.id)) },
       { label: `コミット ID をコピー（${short}）`, run: () => void navigator.clipboard.writeText(c.id).then(() => toast(`${short} をコピーしました`)) },
     ]);
   };
