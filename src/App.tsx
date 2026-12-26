@@ -1,4 +1,5 @@
 import { watchServers } from "./sftp";
+import { watchShelves } from "./shelf";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect } from "react";
@@ -64,6 +65,7 @@ export default function App() {
       listen<string>("menu", (e) => onMenu(e.payload)),
       listenExternalDrops(),
       watchClipboard(),
+      watchShelves(),
       listen("open-paths", () => void openExternal()),
       // Save the session before the window goes away, so the next launch continues from here.
       getCurrentWindow().onCloseRequested(async (e) => {

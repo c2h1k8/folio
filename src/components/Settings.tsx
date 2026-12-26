@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
 import { beginDrag } from "../dnd";
-import { bindingsOf, chordOf, COMMAND_BY_ID, COMMANDS, formatBinding } from "../commands";
+import { bindingsOf, chordOf, commandById, allCommands, formatBinding, userCommandId } from "../commands";
 import { commandFor } from "../keys";
 import { composing, isMac, isWindows } from "../platform";
 import { gestureLabel } from "../gestures";
@@ -14,7 +14,7 @@ import { clearVisits } from "../frecency";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { ACCENTS, mergeSettings, SIDEBAR_GROUPS, sidebarOrderOf, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
 import { useStore } from "../store";
-import type { Rule, Settings as SettingsT } from "../types";
+import type { Rule, Settings as SettingsT, UserCommand } from "../types";
 import { AUTO_TRASH_LIMIT, enableAutoTrash, intervalLabel, newRule, previewRules, RULE_INTERVALS } from "../rules";
 import { checkForUpdate } from "../updater";
 
@@ -23,6 +23,7 @@ const SECTIONS = [
   { id: "appearance", label: "外観" },
   { id: "keys", label: "キーボード" },
   { id: "features", label: "機能" },
+  { id: "commands", label: "自分のコマンド" },
   { id: "gestures", label: "マウスジェスチャー" },
   { id: "resident", label: "常駐・クイック検索" },
   { id: "launcher", label: "ランチャー" },
@@ -40,6 +41,7 @@ const VIEWS: Record<string, () => React.ReactNode> = {
   features: () => <Features />,
   launcher: () => <LauncherSettingsView />,
   windows: () => <WindowSnap />,
+  commands: () => <OwnCommands />,
   gestures: () => <Gestures />,
   resident: () => <Resident />,
   search: () => <SearchSettings />,
@@ -195,7 +197,7 @@ function General() {
       <Row label="フォルダごとに並び順と表示を記憶" desc="並べ替えや一覧 / カラム / サムネイルの切り替えをしたフォルダは、次に開いたときも同じ表示になります">
         <Toggle value={s.rememberFolderViews} onChange={(v) => set({ rememberFolderViews: v })} />
       </Row>
-      <Row label="名前の変更の続きを提案" desc="同じような変更を 2 回すると、残りのファイルの新しい名前を一覧に薄く表示します。Tab で確定、Esc でやめる">
+      <Row label="名前の変更・移動の続きを提案" desc="似たファイルに同じ操作を 2 回すると、残りのファイルをどうするかを一覧に薄く表示します。名前の変更は Tab、移動は x r で確定、Esc でやめる">
         <Toggle value={s.predictRename} onChange={(v) => set({ predictRename: v })} />
       </Row>
       <Row label="ドラッグ中にフォルダの上で止めると開く" desc="ファイルをドラッグしたままフォルダやタブの上で少し待つと開くので、そのまま奥のフォルダへ入れられます">
@@ -339,9 +341,13 @@ function Appearance() {
   );
 }
 
+/** What the keyboard page is searched for when it opens (set by the page of own commands). */
+let keysFor = "";
+
 function Keys({ recording, setRecording }: { recording: string | null; setRecording: (id: string | null) => void }) {
   const keymap = useStore((s) => s.settings.keymap);
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(keysFor);
+  useEffect(() => void (keysFor = ""), []);
   /** The category tab; "" = all. A search looks through every category. */
   const [cat, setCat] = useState("");
   const [captured, setCaptured] = useState<string[]>([]);
@@ -364,7 +370,7 @@ function Keys({ recording, setRecording }: { recording: string | null; setRecord
       const target = recording;
       // Keys that overlap as a sequence: "g" alone would run before "g g" / "g h" could be
       // typed, and "g x" can't be typed while "g" alone runs something.
-      const overlaps = COMMANDS.flatMap((c) =>
+      const overlaps = allCommands().flatMap((c) =>
         bindingsOf(c.id)
           .filter((b) => b.startsWith(binding + " ") || binding.startsWith(b + " "))
           .map((b) => ({ id: c.id, binding: b })),
@@ -384,14 +390,14 @@ function Keys({ recording, setRecording }: { recording: string | null; setRecord
       if (!taken && !overlaps.length) return apply();
       const k = formatBinding(binding);
       const parts = [
-        taken && `${k} はすでに「${COMMAND_BY_ID.get(taken)?.title}」に割り当てられています（そちらからは外れます）。`,
+        taken && `${k} はすでに「${commandById(taken)?.title}」に割り当てられています（そちらからは外れます）。`,
         overlaps.length &&
-          `${k} を割り当てると、次のキーが押せなくなります: ${overlaps.map((o) => `${formatBinding(o.binding)}（${COMMAND_BY_ID.get(o.id)?.title}）`).join("、")}（これらも外します）。`,
+          `${k} を割り当てると、次のキーが押せなくなります: ${overlaps.map((o) => `${formatBinding(o.binding)}（${commandById(o.id)?.title}）`).join("、")}（これらも外します）。`,
       ].filter(Boolean);
       useStore.getState().set({
         dialog: {
           title: taken && !overlaps.length ? "すでに使われているキーです" : "キーが重なっています",
-          message: `${parts.join("")}「${COMMAND_BY_ID.get(target)?.title}」に割り当てますか？`,
+          message: `${parts.join("")}「${commandById(target)?.title}」に割り当てますか？`,
           confirmLabel: "割り当てる",
           onConfirm: apply,
         },
@@ -424,13 +430,13 @@ function Keys({ recording, setRecording }: { recording: string | null; setRecord
 
   const categories = useMemo(() => {
     const m = new Map<string, number>();
-    for (const c of COMMANDS) m.set(c.category, (m.get(c.category) ?? 0) + 1);
+    for (const c of allCommands()) m.set(c.category, (m.get(c.category) ?? 0) + 1);
     return [...m];
   }, []);
 
   const groups = useMemo(() => {
-    const m = new Map<string, typeof COMMANDS>();
-    for (const c of COMMANDS) {
+    const m = new Map<string, ReturnType<typeof allCommands>>();
+    for (const c of allCommands()) {
       if (!q && cat && c.category !== cat) continue;
       if (q && !`${c.title} ${c.category} ${bindingsOf(c.id).map(formatBinding).join(" ")}`.toLowerCase().includes(q.toLowerCase())) continue;
       m.set(c.category, [...(m.get(c.category) ?? []), c]);
@@ -453,7 +459,7 @@ function Keys({ recording, setRecording }: { recording: string | null; setRecord
         </button>
       </div>
       <div className={`keys-tabs${q ? " searching" : ""}`} role="tablist">
-        {[["", COMMANDS.length] as [string, number], ...categories].map(([c, n]) => (
+        {[["", allCommands().length] as [string, number], ...categories].map(([c, n]) => (
           <button key={c} role="tab" aria-selected={!q && cat === c} className={!q && cat === c ? "on" : ""} onClick={() => { setCat(c); setQ(""); }}>
             {c || "すべて"}
             <span className="keys-tab-n">{n}</span>
@@ -798,6 +804,64 @@ function LauncherSettingsView() {
   );
 }
 
+const RUN_LABELS: [UserCommand["run"], string][] = [["background", "裏で実行"], ["output", "結果を表示"], ["terminal", "ターミナルで実行"]];
+const COMMAND_EXAMPLES: Omit<UserCommand, "id">[] = [
+  { name: "VS Code で開く", command: "code {files}", exts: "", run: "background" },
+  { name: "VS Code で 2 つを比較", command: "code --diff {files}", exts: "", run: "background" },
+  { name: "動画を mp4 に変換", command: "ffmpeg -i {file} {stem}.mp4", exts: "mov mkv avi webm", run: "terminal" },
+  isMac
+    ? { name: "行数を数える", command: "wc -l {files}", exts: "", run: "output" }
+    : { name: "WinMerge で反対側と比較", command: '"C:\\Program Files\\WinMerge\\WinMergeU.exe" {dir} {other}', exts: "", run: "background" },
+];
+
+function OwnCommands() {
+  const [s, set] = useSettings();
+  const list = s.userCommands;
+  const patch = (id: string, p: Partial<UserCommand>) => set({ userCommands: list.map((c) => (c.id === id ? { ...c, ...p } : c)) });
+  const add = (c: Omit<UserCommand, "id">) => set({ userCommands: [...list, { ...c, id: crypto.randomUUID().slice(0, 8) }] });
+  const unused = COMMAND_EXAMPLES.filter((e) => !list.some((c) => c.name === e.name));
+  return (
+    <>
+      <h2>自分のコマンド</h2>
+      <p className="set-note">
+        選んだファイルをほかのツールに渡します。右クリックメニューとコマンドパレットに並び、キーも割り当てられます。パスは自動で引用符に入るので、自分で囲む必要はありません。
+      </p>
+      <p className="set-note">
+        <code>{"{files}"}</code> 選んだものすべて ・ <code>{"{file}"}</code> 1 つずつ（選んだ数だけ実行） ・ <code>{"{dir}"}</code> 今のフォルダ ・ <code>{"{other}"}</code> 反対側のペインのフォルダ ・ <code>{"{name}"}</code> <code>{"{stem}"}</code> <code>{"{ext}"}</code> 名前・拡張子を除いた名前・拡張子 ・ <code>{"{input}"}</code> 実行するときに入力
+      </p>
+      {list.map((c) => {
+        const keys = bindingsOf(userCommandId(c));
+        return (
+          <div key={c.id} className="own-command">
+            <input className="text-input small sans" placeholder="名前" value={c.name} onChange={(e) => patch(c.id, { name: e.target.value })} />
+            <input className="text-input small sans" placeholder="拡張子（空欄ですべて）" title="例: jpg png。このファイルを選んだときだけメニューに出ます" value={c.exts} spellCheck={false} onChange={(e) => patch(c.id, { exts: e.target.value })} />
+            <select className="text-input small" value={c.run} onChange={(e) => patch(c.id, { run: e.target.value as UserCommand["run"] })}>
+              {RUN_LABELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+            <button className="btn small ghost" title="削除" onClick={() => set({ userCommands: list.filter((x) => x.id !== c.id), keymap: Object.fromEntries(Object.entries(s.keymap).filter(([k]) => k !== userCommandId(c))) })}>×</button>
+            <input className="text-input small wide-field" placeholder="コマンド（例: code {files}）" value={c.command} spellCheck={false} onChange={(e) => patch(c.id, { command: e.target.value })} />
+            <div className="own-foot">
+              キー: {keys.length ? keys.map((k) => <kbd key={k}>{formatBinding(k)}</kbd>) : "なし"}
+              <button className="btn small" disabled={!c.name.trim() || !c.command.trim()} onClick={() => { keysFor = c.name; useStore.getState().set({ settingsOpen: "keys" }); }}>キーを割り当て…</button>
+            </div>
+          </div>
+        );
+      })}
+      <button className="btn small" onClick={() => add({ name: "", command: "", exts: "", run: "background" })}>コマンドを追加</button>
+      {unused.length > 0 && (
+        <>
+          <h2 className="sub">例から追加</h2>
+          {unused.map((e) => (
+            <Row key={e.name} label={e.name} desc={e.command}>
+              <button className="btn small" onClick={() => add(e)}>追加</button>
+            </Row>
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
 function Gestures() {
   const [s, set] = useSettings();
   const [draft, setDraft] = useState("");
@@ -822,7 +886,7 @@ function Gestures() {
           <div key={g} className="gesture-row">
             <span className="gesture-arrows">{gestureLabel(g)}</span>
             <select className="text-input small" value={id} onChange={(e) => set({ gestures: { ...s.gestures, [g]: e.target.value } })}>
-              {COMMANDS.map((c) => (
+              {allCommands().map((c) => (
                 <option key={c.id} value={c.id}>{c.category} › {c.title}</option>
               ))}
             </select>
@@ -849,7 +913,7 @@ function Gestures() {
         <span className="gesture-arrows draft">{draft ? gestureLabel(draft) : "矢印を押して形を作る"}</span>
         {draft && <button className="btn small ghost" onClick={() => setDraft("")}>やり直す</button>}
         <select className="text-input small" value={cmd} onChange={(e) => setCmd(e.target.value)}>
-          {COMMANDS.map((c) => (
+          {allCommands().map((c) => (
             <option key={c.id} value={c.id}>{c.category} › {c.title}</option>
           ))}
         </select>

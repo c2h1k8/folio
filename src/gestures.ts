@@ -1,4 +1,4 @@
-import { COMMAND_BY_ID } from "./commands";
+import { commandById } from "./commands";
 import { isMac } from "./platform";
 import { useStore } from "./store";
 export { DEFAULT_GESTURES } from "./settings";
@@ -36,7 +36,7 @@ function draw(x: number, y: number) {
   const { svg, label } = overlay();
   svg.innerHTML = `<polyline points="${tracking.points.map((p) => p.join(",")).join(" ")}" />`;
   const s = useStore.getState().settings;
-  const cmd = COMMAND_BY_ID.get(s.gestures[tracking.path] ?? "");
+  const cmd = commandById(s.gestures[tracking.path] ?? "");
   label.textContent = tracking.path ? `${gestureLabel(tracking.path)}  ${cmd?.title ?? "（なし）"}` : "";
   label.style.transform = `translate(${x + 14}px, ${y + 14}px)`;
   label.style.display = tracking.path ? "block" : "none";
@@ -84,7 +84,7 @@ export function installGestures() {
       if (path) {
         suppressMenu = true;
         const id = useStore.getState().settings.gestures[path];
-        COMMAND_BY_ID.get(id ?? "")?.run();
+        commandById(id ?? "")?.run();
         return;
       }
       // macOS opens context menus on mouse down; with gestures on it waits for mouse up instead.

@@ -173,6 +173,7 @@ kbd {
 .name-keep { flex: none; }
 .name mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 2px; }
 .ghost-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; color: var(--accent); opacity: .75; font-style: italic; animation: fade .18s; }
+.ghost-name.whole { flex: none; }
 .suggest { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 12px; border-top: 1px solid var(--line); background: var(--accent-soft); font-size: 12px; animation: slide .16s; }
 .suggest-text { flex: none; white-space: nowrap; }
 .suggest-sample { flex: 1; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
@@ -298,6 +299,7 @@ kbd {
 .side-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .side-action { flex: none; color: var(--dim); font-size: 11px; line-height: 1; padding: 3px 4px; border-radius: 4px; }
 .side-action:hover { color: var(--text); background: var(--bg); }
+.side-count { flex: none; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .side-badge { font-family: var(--mono); font-size: 9px; color: var(--ok); border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; opacity: .8; }
 .side-item.dim { opacity: .55; }
 .side-item.dim:hover { opacity: 1; }
@@ -343,6 +345,7 @@ kbd {
 .dialog { width: min(460px, 92vw); padding: 20px; border-radius: 14px; background: var(--glass); border: 1px solid var(--line-2); box-shadow: 0 30px 80px -20px rgba(0,0,0,.6); animation: pop .14s ease-out; display: flex; flex-direction: column; gap: 12px; }
 .dialog h3 { margin: 0; font-size: 15px; }
 .dialog p { margin: 0; white-space: pre-line; color: var(--text-2); line-height: 1.6; word-break: break-all; }
+.dialog-output { margin: 0; max-height: 50vh; overflow: auto; padding: 10px 12px; border-radius: 8px; background: var(--bg-2); border: 1px solid var(--line); font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; user-select: text; -webkit-user-select: text; cursor: text; }
 .dialog-hint { font-size: 11px; color: var(--dim); margin-top: -4px; }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .check { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
@@ -1105,3 +1108,9 @@ button.crumb-sep:hover { color: var(--text); background: var(--panel-2); }
 .preview-modal .preview-text { max-height: none; font-size: 12.5px; }
 .preview-modal .preview-md { font-size: 14px; max-width: 860px; margin: 0 auto; padding: 16px 24px; }
 .preview-modal .preview-table :is(th, td) { max-width: 360px; font-size: 12px; }
+
+/* the user's own commands (settings) */
+.own-command { display: grid; grid-template-columns: minmax(120px, 1fr) 132px 150px auto; gap: 6px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-2); align-items: center; }
+.own-command .wide-field { grid-column: 1 / -1; }
+.own-command .own-foot { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--dim); }
+.own-command .own-foot .btn:last-child { margin-left: auto; }

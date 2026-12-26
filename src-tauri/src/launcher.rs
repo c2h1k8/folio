@@ -312,15 +312,38 @@ pub async fn launcher_system_action(id: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+/// `cmd /S /C "…"`: the command goes in exactly as written. (Passed as an ordinary argument, the
+/// quotes around a path with spaces would become \", which cmd doesn't understand.)
+#[cfg(windows)]
+fn shell_cmd(command: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+    let mut c = Command::new("cmd");
+    c.raw_arg(format!("/S /C \"{command}\""));
+    c
+}
+#[cfg(not(windows))]
+fn shell_cmd(command: &str) -> Command {
+    let mut c = Command::new("sh");
+    c.arg("-c").arg(command);
+    c
+}
+
+/// What a command printed: UTF-8, or Shift_JIS as Japanese Windows tools write it.
+fn output_text(b: &[u8]) -> String {
+    match std::str::from_utf8(b) {
+        Ok(s) => s.to_string(),
+        Err(_) if cfg!(windows) => encoding_rs::SHIFT_JIS.decode(b).0.into_owned(),
+        Err(_) => String::from_utf8_lossy(b).into_owned(),
+    }
+}
+
 /// Runs one of the user's own commands (Settings → ランチャー) with the shell, in the
 /// background. Output is returned when `capture` (shown in the launcher), up to 64 KB.
 #[tauri::command]
 pub async fn launcher_run(command: String, cwd: Option<String>, capture: bool) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut c = if cfg!(windows) {
-            let mut c = Command::new("cmd");
-            c.arg("/C").arg(&command);
-            c
+            shell_cmd(&command)
         } else {
             let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
             let mut c = Command::new(shell);
@@ -336,8 +359,8 @@ pub async fn launcher_run(command: String, cwd: Option<String>, capture: bool) -
             return c.spawn().map(|_| String::new()).map_err(|e| e.to_string());
         }
         let o = c.output().map_err(|e| e.to_string())?;
-        let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
-        text.push_str(&String::from_utf8_lossy(&o.stderr));
+        let mut text = output_text(&o.stdout);
+        text.push_str(&output_text(&o.stderr));
         if text.len() > 64 * 1024 {
             let mut cut = 64 * 1024;
             while !text.is_char_boundary(cut) {

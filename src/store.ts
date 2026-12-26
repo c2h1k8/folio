@@ -636,6 +636,7 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
         compareInside: listing.path === t.path ? t.compareInside : undefined,
         usage: listing.path === t.path ? t.usage : undefined,
         suggest: listing.path === t.path ? t.suggest : undefined,
+        suggestMove: listing.path === t.path ? t.suggestMove : undefined,
         loading: false,
         error: null,
         offline: false,

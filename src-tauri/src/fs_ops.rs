@@ -598,7 +598,7 @@ pub fn rename_path(path: String, new_name: String) -> Result<String, String> {
         return Err(format!("同じ名前の項目がすでにあります: {new_name}"));
     }
     fs::rename(&from, &to).map_err(|e| e.to_string())?;
-    crate::tags::moved(&[(path, s(&to))]);
+    crate::shelf::moved(&[(path, s(&to))]);
     Ok(s(&to))
 }
 
@@ -710,6 +710,11 @@ fn virtual_listing(path: &str, search: &crate::search::SearchIndex, migemo: &cra
                 }
             }
             (title, entries)
+        }
+        "shelf" => {
+            let (paths, gone) = crate::shelf::items(&get("name"))?;
+            let note = if gone > 0 { format!("（見つからない {gone} 件を除く）") } else { String::new() };
+            (format!("置き場: {}{note}", get("name")), entries_for(paths))
         }
         "tag" => (format!("タグ: {}", get("name")), entries_for(crate::tags::find(&get("name")))),
         "dupes" => {

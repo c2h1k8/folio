@@ -65,13 +65,13 @@ pub fn move_to_paths(items: Vec<Move>, number: Option<bool>) -> Result<Vec<Move>
         if let Err(e) = fs::rename(&m.from, &to) {
             // Another disk: copy, then remove the original.
             if fs::copy(&m.from, &to).and_then(|_| fs::remove_file(&m.from)).is_err() {
-                crate::tags::moved(&pairs(&done));
+                crate::shelf::moved(&pairs(&done));
                 return Err(format!("{}: {e}", m.from));
             }
         }
         done.push(m);
     }
-    crate::tags::moved(&pairs(&done));
+    crate::shelf::moved(&pairs(&done));
     Ok(done)
 }
 

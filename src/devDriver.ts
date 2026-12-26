@@ -5,7 +5,7 @@
  * ignored, so typing meant for another app can't act on files.
  */
 import { api } from "./api";
-import { COMMAND_BY_ID } from "./commands";
+import { commandById } from "./commands";
 import { useStore } from "./store";
 import type { Settings } from "./types";
 import { visibleEntries } from "./view";
@@ -48,7 +48,7 @@ async function runStep(st: Step) {
     if (i >= 0) useStore.getState().patchTab(t.id, { cursor: i, anchor: i });
   }
   if (st.set) useStore.getState().set(st.set as never);
-  if (st.run) COMMAND_BY_ID.get(st.run)?.run();
+  if (st.run) commandById(st.run)?.run();
   if (st.confirm !== undefined) {
     const d = useStore.getState().dialog;
     useStore.getState().set({ dialog: null });
