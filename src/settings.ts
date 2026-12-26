@@ -83,6 +83,7 @@ export const DEFAULT_SETTINGS: Settings = {
   statusHints: true,
   rememberFolderViews: true,
   predictRename: true,
+  showNews: true,
   userCommands: [],
   folderViews: {},
   springLoad: true,

@@ -197,6 +197,9 @@ function General() {
       <Row label="フォルダごとに並び順と表示を記憶" desc="並べ替えや一覧 / カラム / サムネイルの切り替えをしたフォルダは、次に開いたときも同じ表示になります">
         <Toggle value={s.rememberFolderViews} onChange={(v) => set({ rememberFolderViews: v })} />
       </Row>
+      <Row label="前に見たときからの変化" desc="フォルダを開いたときに、新しい項目と変わった項目に印を付けます。Folio で自分が行った変更には付きません">
+        <Toggle value={s.showNews} onChange={(v) => set({ showNews: v })} />
+      </Row>
       <Row label="名前の変更・移動の続きを提案" desc="似たファイルに同じ操作を 2 回すると、残りのファイルをどうするかを一覧に薄く表示します。名前の変更は Tab、移動は x r で確定、Esc でやめる">
         <Toggle value={s.predictRename} onChange={(v) => set({ predictRename: v })} />
       </Row>

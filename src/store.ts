@@ -121,6 +121,9 @@ interface State {
   rulesAutoFor: string | null;
   /** Checksum dialog: the files. */
   hashes: string[] | null;
+  historyOpen: boolean;
+  /** The file whose origin is shown. */
+  originOf: string | null;
   /** Large preview of the item under the cursor (follows the cursor while open). */
   previewModal: boolean;
   drag: { x: number; y: number; label: string; copy: boolean; ok: boolean; inBar?: boolean; op?: "move" | "copy"; onto?: string } | null;
@@ -214,6 +217,8 @@ export const useStore = create<State>((set, get) => ({
   rulesPlan: null,
   rulesAutoFor: null,
   hashes: null,
+  historyOpen: false,
+  originOf: null,
   previewModal: false,
   drag: null,
   tabDrag: null,
@@ -635,6 +640,7 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
         compare: listing.path === t.path ? t.compare : undefined,
         compareInside: listing.path === t.path ? t.compareInside : undefined,
         usage: listing.path === t.path ? t.usage : undefined,
+        news: listing.path === t.path ? t.news : undefined,
         suggest: listing.path === t.path ? t.suggest : undefined,
         suggestMove: listing.path === t.path ? t.suggestMove : undefined,
         loading: false,
@@ -723,7 +729,7 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
 
 const timers: Record<string, number> = {};
 const pending: Record<string, unknown> = {};
-function save(name: string, data: unknown, delay: number) {
+export function save(name: string, data: unknown, delay: number) {
   pending[name] = data;
   clearTimeout(timers[name]);
   timers[name] = window.setTimeout(() => void flush(name), delay);

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chain, expand } from "../src/placeholders.ts";
+import { diffSeen } from "../src/seen.ts";
 import { predictMove, type Item } from "../src/predict.ts";
 
 const ctx = { files: ["/a b/it's.txt", "/a b/{dir}.tar.gz"], dir: "/a b", other: "/o", input: "x y" };
@@ -22,4 +23,9 @@ test("moving the rest: same kind and the words in common", () => {
   assert.deepEqual(predictMove([[i("請求書_A社.pdf")], [i("請求書_B社.pdf")]], rest)?.map((x) => x.name), ["請求書_C社.pdf", "2026請求書.pdf"]);
   assert.equal(predictMove([[i("請求書_A社.pdf"), i("請求書_B社.pdf")]], rest), null, "one step is no pattern");
   assert.equal(predictMove([[i("a.pdf")], [i("b.pdf")]], rest), null, "nothing in common but the kind");
+});
+test("what changed since a folder was last seen", () => {
+  const f = (name: string, modified: number, size = 1, isDir = false) => ({ name, modified, size, isDir });
+  const before = { at: 0, items: { "a.txt": [1, 1] as [number, number], "b.txt": [1, 1] as [number, number], "gone.txt": [1, 1] as [number, number], dir: 0 as const } };
+  assert.deepEqual(diffSeen(before, [f("a.txt", 1), f("b.txt", 2), f("dir", 9, 0, true), f("constructor", 1)]), { added: ["constructor"], changed: ["b.txt"], removed: ["gone.txt"] });
 });

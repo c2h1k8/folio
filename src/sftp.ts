@@ -61,14 +61,6 @@ export async function sftpTransfer(paths: string[], dest: string, move: boolean)
   return d;
 }
 
-/** Removes what a copy created (undo): server items for good, local ones to the trash. */
-export async function removeCreated(paths: string[]) {
-  const remote = paths.filter(isSftp);
-  const local = paths.filter((p) => !isSftp(p));
-  if (remote.length) await api.sftpRemove(remote);
-  if (local.length) await api.trashPaths(local);
-}
-
 /* ---------- local copies for previews ---------- */
 
 const fetched = new Map<string, Promise<string>>();

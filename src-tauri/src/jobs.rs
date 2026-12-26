@@ -471,6 +471,8 @@ fn spawn(app: AppHandle, jobs: &Jobs, is_move: bool, policy: Choice, work: impl 
         }
         if is_move {
             crate::shelf::moved(&run.out.moved);
+        } else {
+            crate::events::record(crate::events::Kind::Copy, &run.out.moved);
         }
         run.emit(true);
         let _ = app.emit("job-done", run.out.clone());
@@ -544,6 +546,8 @@ impl Outside {
     /// Reports the end (an error, or cancelled) and forgets the job.
     pub fn finish(mut self, cancelled: bool, error: Option<String>) {
         self.emit(true);
+        // (A move to or from a server is a copy too: the file here is a new one.)
+        crate::events::record(crate::events::Kind::Copy, &self.moved);
         let created = self.moved.iter().map(|(_, to)| to.clone()).collect();
         let done = Done { id: self.id, moved: std::mem::take(&mut self.moved), created, skipped: 0, replaced: 0, cancelled, error, compared: None };
         let _ = self.app.emit("job-done", done);

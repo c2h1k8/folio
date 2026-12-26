@@ -26,6 +26,7 @@ mod resident;
 mod search;
 mod sftp;
 mod shelf;
+mod events;
 mod tags;
 // (macOS keeps tags on the files themselves: only its path keys are used there.)
 #[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
@@ -195,6 +196,9 @@ pub fn run() {
             migemo::migemo_install_file,
             migemo::migemo_uninstall,
             tags::set_tag,
+            events::origin,
+            events::note_created,
+            events::own_changes,
             shelf::shelf_list,
             shelf::shelf_add,
             shelf::shelf_remove,

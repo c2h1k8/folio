@@ -57,7 +57,7 @@ export async function addToShelf(name: string, paths: string[]) {
     const added = await api.shelfAdd(name, ok);
     use(name);
     if (!added.length) return void S().toast({ kind: "info", text: `すでに「${name}」に入っています` });
-    const op = recordUndo("置き場に入れる", async () => void (await api.shelfRemove(name, added)), async () => void (await api.shelfAdd(name, added)));
+    const op = recordUndo("置き場に入れる", [{ t: "shelf", name, paths: added, on: true }]);
     S().toast({ kind: "success", text: `${added.length} 項目を「${name}」に入れました（ファイルは元の場所のままです）`, action: undoButton(op) });
   } catch (e) {
     fail(e);
@@ -68,7 +68,7 @@ async function takeOff(name: string, paths: string[]) {
   try {
     const gone = await api.shelfRemove(name, paths);
     if (!gone.length) return;
-    const op = recordUndo("置き場から外す", async () => void (await api.shelfAdd(name, gone)), async () => void (await api.shelfRemove(name, gone)));
+    const op = recordUndo("置き場から外す", [{ t: "shelf", name, paths: gone, on: false }]);
     S().toast({ kind: "success", text: `${gone.length} 項目を「${name}」から外しました（ファイルは消えません）`, action: undoButton(op) });
   } catch (e) {
     fail(e);
@@ -160,7 +160,7 @@ async function removeShelf(name: string) {
   const paths = useShelves.getState().list.find((s) => s.name === name)?.paths ?? [];
   try {
     await api.shelfDelete(name);
-    const op = recordUndo("置き場の削除", async () => void (await api.shelfAdd(name, paths)), () => api.shelfDelete(name));
+    const op = recordUndo("置き場の削除", [{ t: "shelfDelete", name, paths }]);
     S().toast({ kind: "success", text: `置き場「${name}」を削除しました`, action: undoButton(op) });
   } catch (e) {
     fail(e);

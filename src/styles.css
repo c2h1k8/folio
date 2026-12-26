@@ -1114,3 +1114,33 @@ button.crumb-sep:hover { color: var(--text); background: var(--panel-2); }
 .own-command .wide-field { grid-column: 1 / -1; }
 .own-command .own-foot { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--dim); }
 .own-command .own-foot .btn:last-child { margin-left: auto; }
+
+/* what changed since last time */
+.news-dot { flex: none; display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--accent); }
+.news-dot.changed { background: none; box-shadow: inset 0 0 0 1.5px var(--accent); }
+.cell-name .news-dot { margin: 0 5px 1px 0; }
+.footer-news { flex: none; padding: 1px 7px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font: inherit; cursor: pointer; }
+.footer-news:hover { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+
+/* history of operations, origin of a file */
+.dialog.history { width: min(680px, 94vw); outline: none; }
+.history-list { max-height: 56vh; overflow-y: auto; margin: 0 -8px; }
+.history-row { display: grid; grid-template-columns: 112px 1fr auto auto; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 8px; }
+.history-row.on { background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+.history-label { font-weight: 600; font-size: 12px; }
+.history-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: 12px; }
+.history-at { font-size: 11px; color: var(--dim); }
+.history-redo { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--text-2); }
+.history-redo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.origin { list-style: none; margin: 12px 0 0; padding: 0; font-size: 12px; }
+.origin li { position: relative; padding: 0 0 12px 18px; }
+.origin li::before { content: ""; position: absolute; left: 3px; top: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+.origin li:first-child::before { background: var(--accent); }
+.origin li:not(:last-child)::after { content: ""; position: absolute; left: 6px; top: 14px; bottom: -3px; width: 1px; background: var(--line-2); }
+.origin li.o-made::before { background: none; box-shadow: inset 0 0 0 1.5px var(--dim); }
+.o-what { display: flex; justify-content: space-between; gap: 8px; color: var(--text); }
+.o-what time { font-size: 11px; color: var(--dim); }
+.o-from { display: block; max-width: 100%; margin: 2px 0 0; padding: 0; border: 0; background: none; font: inherit; color: var(--text-2); text-align: left; word-break: break-all; }
+button.o-from { cursor: pointer; }
+button.o-from:hover { color: var(--accent); text-decoration: underline; }
+.preview .origin { padding: 12px 0 0; border-top: 1px solid var(--line); }
