@@ -8,7 +8,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
 import { dragJustEnded, dropAttrs } from "../dnd";
-import { ROW_HEIGHT } from "../settings";
+import { ROW_HEIGHT, TAG_COLORS } from "../settings";
+import { colorOf } from "../colors";
 import { useStore } from "../store";
 import type { Entry, Listing, Tab } from "../types";
 import { EntryName } from "./Name";
@@ -100,6 +101,7 @@ export function ColumnsView(props: Props) {
 function MainColumn({ tab, entries, active, marked, onRowClick, onContext, onRowMouseDown }: Props) {
   const settings = useStore((s) => s.settings);
   const row = ROW_HEIGHT[settings.density];
+  const now = Date.now();
   const ref = useRef<HTMLDivElement>(null);
   const virt = useVirtualizer({ count: entries.length, getScrollElement: () => ref.current, estimateSize: () => row, overscan: 12 });
   useEffect(() => virt.measure(), [row, virt]);
@@ -115,12 +117,13 @@ function MainColumn({ tab, entries, active, marked, onRowClick, onContext, onRow
           {virt.getVirtualItems().map((v) => {
             const e = entries[v.index];
             const isCursor = v.index === tab.cursor;
-            const cls = ["col-row", isCursor && "cursor", isCursor && active && "focused", marked.has(e.path) && "marked", e.hidden && "hidden"].filter(Boolean).join(" ");
+            const tint = colorOf(e, settings.colorRules, now);
+            const cls = ["col-row", isCursor && "cursor", isCursor && active && "focused", marked.has(e.path) && "marked", e.hidden && "hidden", tint && "tinted"].filter(Boolean).join(" ");
             return (
               <div
                 key={e.path}
                 className={cls}
-                style={{ transform: `translateY(${v.start}px)`, height: row }}
+                style={{ transform: `translateY(${v.start}px)`, height: row, "--tint": tint ? TAG_COLORS[tint] : undefined } as React.CSSProperties}
                 {...dropAttrs(e)}
                 onMouseDown={(ev) => onRowMouseDown(ev, e)}
                 onClick={(ev) => !dragJustEnded() && onRowClick(ev, v.index, e)}

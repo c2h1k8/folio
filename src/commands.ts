@@ -4,6 +4,7 @@ import { isMac, isWindows } from "./platform";
 import { useStore } from "./store";
 import type { Layout, UserCommand } from "./types";
 import * as Shelf from "./shelf";
+import { compareFiles } from "./compareFiles";
 import { markNews } from "./news";
 import { runUserCommand } from "./usercmd";
 import { checkForUpdate } from "./updater";
@@ -97,6 +98,7 @@ const COMMANDS: Command[] = [
   { id: "shelf-remove", category: "置き場", title: "選んだ項目を置き場から外す", keys: ["y x"], run: Shelf.removeSelected },
   { id: "shelf-empty", category: "置き場", title: "置き場を空にする（ファイルは消えません）", keys: ["y e"], run: () => Shelf.emptyShelf() },
   { id: "user-commands", category: "その他", title: "自分のコマンドの設定", keys: [], run: () => S().set({ settingsOpen: "commands" }) },
+  { id: "file-diff", category: "ペイン", title: "2 つのファイルの中身を比べる（マークした 2 つ、または左右のペイン）", keys: ["= d"], run: () => void compareFiles() },
   { id: "compare", category: "ペイン", title: "反対側のペインと比較（サブフォルダの中まで）", keys: ["= ="], run: () => void O.compare(keyHints([["compare-sync", "反対側へ同期"], ["compare-mark", "それらをマーク"]])) },
   { id: "compare-sync", category: "ペイン", title: "新しいもの・こちらにだけあるものを反対側へ同期", keys: ["= s"], run: () => void O.syncToOther() },
   { id: "compare-mark", category: "ペイン", title: "比較で違うものをマーク", keys: ["= m"], run: () => O.markDifferences() },
@@ -192,6 +194,9 @@ const COMMANDS: Command[] = [
   { id: "sort-name", category: "表示", title: "並べ替え: 名前", keys: ["s n"], run: () => A.setSort("name") },
   { id: "sort-mod", category: "表示", title: "並べ替え: 更新日", keys: ["s m"], run: () => A.setSort("modified") },
   { id: "sort-size", category: "表示", title: "並べ替え: サイズ", keys: ["s s"], run: () => A.setSort("size") },
+  { id: "sort-taken", category: "表示", title: "並べ替え: 撮影日", keys: ["s t"], run: () => A.setSort("taken") },
+  { id: "sort-dims", category: "表示", title: "並べ替え: 画像・動画の大きさ", keys: ["s d"], run: () => A.setSort("dims") },
+  { id: "sort-duration", category: "表示", title: "並べ替え: 再生時間", keys: ["s l"], run: () => A.setSort("duration") },
   { id: "sort-ext", category: "表示", title: "並べ替え: 種類", keys: ["s e"], run: () => A.setSort("ext") },
   { id: "refresh", category: "表示", title: "再読み込み", keys: ["f5", "mod+r"], run: () => void S().refresh(A.current().tab.id) },
 

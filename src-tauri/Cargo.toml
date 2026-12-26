@@ -51,6 +51,7 @@ md-5 = "0.11"
 russh = { version = "0.66.1", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 russh-sftp = "4.0.0"
 tokio = { version = "1.54.1", features = ["fs", "io-util", "time", "sync", "net"] }
+lofty = "0.26.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"

@@ -1,4 +1,5 @@
-import type { Entry, Tab } from "./types";
+import { isMediaKey, mediaValue, mediaVersion } from "./media";
+import type { Entry, SortKey, Tab } from "./types";
 
 export interface ViewOpts {
   showHidden: boolean;
@@ -41,6 +42,14 @@ function sortEntries(entries: Entry[], tab: Tab, opts: ViewOpts): Entry[] {
         case "modified": c = a.modified - b.modified; break;
         case "created": c = a.created - b.created; break;
         case "ext": c = collator.compare(a.ext, b.ext); break;
+        case "taken":
+        case "dims":
+        case "duration": {
+          const [x, y] = [mediaValue(a, tab.sort.key), mediaValue(b, tab.sort.key)];
+          // Files without it stay at the end, either way round.
+          if (!x !== !y) return x ? -1 : 1;
+          c = x - y;
+        }
       }
       // Duplicate view: files of one group stay together.
       return (c || (a.group ?? 0) - (b.group ?? 0) || collator.compare(a.name, b.name)) * dir;
@@ -67,6 +76,9 @@ export function matchRanges(name: string, filter: string): [number, number][] {
   return out;
 }
 
+/** (The facts about photos and videos come in later: the order changes with them.) */
+const orderKey = (k: SortKey) => (isMediaKey(k) ? `${k}${mediaVersion()}` : k);
+
 /** Folders opened in place in the list (▸): how deep an entry is shown (0 = the folder itself). */
 const depths = new WeakMap<Entry, number>();
 export const depthOf = (e: Entry) => depths.get(e) ?? 0;
@@ -82,7 +94,7 @@ export function visibleEntries(tab: Tab, opts: ViewOpts): Entry[] {
   const top = topEntries(tab, opts);
   const open = tab.expanded;
   if (!open || (tab.view && tab.view !== "list") || !Object.keys(open).length) return top;
-  const key = `${opts.showHidden}|${opts.foldersFirst}|${tab.sort.key}|${tab.sort.asc}|${tab.filter}|${matcherVersion}`;
+  const key = `${opts.showHidden}|${opts.foldersFirst}|${orderKey(tab.sort.key)}|${tab.sort.asc}|${tab.filter}|${matcherVersion}`;
   const hit = expandedCache.get(open);
   if (hit && hit.key === key && hit.top === top) return hit.result;
   const result: Entry[] = [];
@@ -106,7 +118,7 @@ function topEntries(tab: Tab, opts: ViewOpts): Entry[] {
   const { showHidden, foldersFirst } = opts;
   const listing = tab.listing;
   if (!listing) return [];
-  const sortKey = `${showHidden}|${foldersFirst}|${tab.sort.key}|${tab.sort.asc}|${listing.entries.length}`;
+  const sortKey = `${showHidden}|${foldersFirst}|${orderKey(tab.sort.key)}|${tab.sort.asc}|${listing.entries.length}`;
   let base = sorted.get(listing);
   if (!base || base.key !== sortKey) {
     base = { key: sortKey, result: sortEntries(listing.entries, tab, opts) };

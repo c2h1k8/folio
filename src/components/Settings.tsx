@@ -12,8 +12,9 @@ import { gestureLabel } from "../gestures";
 import { COLUMNS } from "./FileList";
 import { clearVisits } from "../frecency";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { ACCENTS, mergeSettings, SIDEBAR_GROUPS, sidebarOrderOf, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS } from "../settings";
+import { ACCENTS, mergeSettings, SIDEBAR_GROUPS, sidebarOrderOf, DEFAULT_GESTURES, EDITOR_PRESETS, SNAP_ACTIONS, DEFAULT_SNAP_KEYS, TAG_COLORS } from "../settings";
 import { useStore } from "../store";
+import type { ColorRule } from "../colors";
 import type { Rule, Settings as SettingsT, UserCommand } from "../types";
 import { AUTO_TRASH_LIMIT, enableAutoTrash, intervalLabel, newRule, previewRules, RULE_INTERVALS } from "../rules";
 import { checkForUpdate } from "../updater";
@@ -290,7 +291,7 @@ function Appearance() {
       <Row label="行の間隔">
         <Segments value={s.density} options={[["compact", "詰める"], ["normal", "標準"], ["comfy", "ゆったり"]]} onChange={(v) => set({ density: v })} />
       </Row>
-      <Row label="表示する列" desc="ファイル一覧の列の見出しを右クリックしても選べます。ペインが狭いときは日付を短くし、種類 → 作成日 → 更新日 → サイズの順に省きます">
+      <Row label="表示する列" desc="ファイル一覧の列の見出しを右クリックしても選べます。撮影日・大きさ・長さは、写真や動画、音楽のあるフォルダでだけ出ます。ペインが狭いときは日付を短くし、種類から順に省きます">
         <span className="checks">
           {COLUMNS.map((c) => (
             <label key={c.key} className="check">
@@ -300,6 +301,7 @@ function Appearance() {
           ))}
         </span>
       </Row>
+      <ColorRules rules={s.colorRules} onChange={(colorRules) => set({ colorRules })} />
       <Row label="日付の表示">
         <Segments value={s.dateFormat} options={[["absolute", "2026/12/06 10:30"], ["relative", "3日前"]]} onChange={(v) => set({ dateFormat: v })} />
       </Row>
@@ -803,6 +805,40 @@ function LauncherSettingsView() {
         onChange={(v) => setL({ scripts: v })}
         addLabel="コマンドを追加"
       />
+    </>
+  );
+}
+
+const COLOR_BY: [ColorRule["by"], string, string][] = [
+  ["ext", "拡張子が", "例: pdf docx"],
+  ["name", "名前に含む", "例: 至急 最終"],
+  ["newer", "更新が新しい（日以内）", "例: 1"],
+  ["older", "更新が古い（日より前）", "例: 365"],
+  ["larger", "大きい（MB 以上）", "例: 100"],
+  ["folder", "フォルダ", ""],
+];
+
+/** Names coloured by rule. */
+function ColorRules({ rules, onChange }: { rules: ColorRule[]; onChange: (r: ColorRule[]) => void }) {
+  const patch = (i: number, p: Partial<ColorRule>) => onChange(rules.map((r, j) => (j === i ? { ...r, ...p } : r)));
+  return (
+    <>
+      <Row label="名前の色分け" desc="条件に合う項目の名前に色を付けます。いくつか当てはまるときは、上のものを使います">
+        <button className="btn small" onClick={() => onChange([...rules, { by: rules.length ? "ext" : "newer", value: rules.length ? "" : "1", color: ((rules.length + 1) % 7) + 1 }])}>条件を追加</button>
+      </Row>
+      {rules.map((r, i) => (
+        <div key={i} className="color-rule">
+          <select className="text-input small" value={r.by} onChange={(e) => patch(i, { by: e.target.value as ColorRule["by"], value: "" })}>
+            {COLOR_BY.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+          <input className="text-input small sans" disabled={r.by === "folder"} placeholder={COLOR_BY.find(([k]) => k === r.by)?.[2]} value={r.value} spellCheck={false} onChange={(e) => patch(i, { value: e.target.value })} />
+          <span className="swatches">
+            {TAG_COLORS.map((c, n) => n > 0 && <button key={c} className={r.color === n ? "on" : ""} style={{ background: c }} title="この色にする" onClick={() => patch(i, { color: n })} />)}
+          </span>
+          <button className="btn small ghost" title="上へ" disabled={!i} onClick={() => onChange(rules.map((x, j) => (j === i - 1 ? r : j === i ? rules[i - 1] : x)))}>↑</button>
+          <button className="btn small ghost" title="削除" onClick={() => onChange(rules.filter((_, j) => j !== i))}>×</button>
+        </div>
+      ))}
     </>
   );
 }
