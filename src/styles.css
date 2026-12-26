@@ -1336,3 +1336,16 @@ button.o-from:hover { color: var(--accent); text-decoration: underline; }
 .repo-marks { display: flex; gap: 6px; }
 .repo-marks em { padding: 1px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-style: normal; font-size: 11px; white-space: nowrap; }
 .repo-marks .clash { background: color-mix(in srgb, var(--err) 20%, transparent); color: var(--err); }
+
+/* What has a file open; dates and attributes */
+.in-use-list { margin: 12px 0; max-height: 320px; overflow: auto; }
+.in-use-app { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 8px; cursor: default; }
+.in-use-app.on { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.in-use-app span { font-size: 11px; color: var(--dim); }
+.attr-date { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.attr-date input[type="datetime-local"] { width: 210px; }
+.attr-num { display: inline-flex; align-items: center; gap: 6px; }
+.attr-num input { width: 60px; }
+.attr-flags { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.form-grid > .segments { justify-self: start; }
+.dialog > p.err { color: var(--err); }

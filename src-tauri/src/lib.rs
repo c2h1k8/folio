@@ -1,5 +1,8 @@
 mod appearance;
 mod archive;
+mod fileattrs;
+mod inuse;
+mod localtime;
 mod hashing;
 mod disktools;
 mod eject;
@@ -147,6 +150,11 @@ pub fn run() {
             archive::zip_extract,
             archive::zip_extract_here,
             archive::zip_open,
+            fileattrs::attrs_get,
+            fileattrs::attrs_put,
+            fileattrs::attrs_change,
+            inuse::who_uses,
+            inuse::close_user,
             archive::zip_create,
             git::git_status,
             terminal::term_open,

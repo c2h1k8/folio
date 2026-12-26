@@ -1,6 +1,6 @@
 /** Operations that can be taken back. Kept as data (history.json), so they outlive a restart. */
 import { create } from "zustand";
-import { api, errText, type Trashed } from "./api";
+import { api, errText, type Attrs, type Trashed } from "./api";
 import { runJob } from "./jobs";
 import { useStore } from "./store";
 import type { TagDef } from "./types";
@@ -18,6 +18,8 @@ export type Step =
   | { t: "tag"; paths: string[]; tag: TagDef; on: boolean }
   | { t: "shelf"; name: string; paths: string[]; on: boolean }
   | { t: "shelfDelete"; name: string; paths: string[] }
+  /** Dates and attributes: `items` are what to put back (or do again). */
+  | { t: "attrs"; paths: string[]; items: Attrs[] }
   | { t: "sftpRename"; pairs: Pair[] }
   /** Made on a server: undo deletes them for good, so it can't be done again. */
   | { t: "sftpCreate"; paths: string[] };
@@ -179,6 +181,11 @@ async function apply(step: Step, back: boolean, label: string): Promise<Step> {
     case "shelfDelete":
       await (back ? api.shelfAdd(step.name, step.paths) : api.shelfDelete(step.name));
       return step;
+    case "attrs": {
+      const r = await api.attrsPut(step.items);
+      if (r.failed.length && !r.before.length) throw r.failed[0];
+      return { ...step, items: r.before.reverse() };
+    }
     case "sftpCreate":
       await api.sftpRemove(step.paths);
       return step;

@@ -790,9 +790,12 @@ export function DialogView() {
   }, [dialog]);
 
   if (!dialog) return null;
-  const close = () => useStore.getState().set({ dialog: null });
+  const close = () => {
+    useStore.getState().set({ dialog: null });
+    dialog.onCancel?.();
+  };
   const ok = () => {
-    close();
+    useStore.getState().set({ dialog: null });
     dialog.onConfirm(value, checked);
   };
   return (

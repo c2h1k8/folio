@@ -63,3 +63,15 @@ test("git: the pages on the site", async () => {
   assert.equal(hostOf("https://code.example.com/o/r.git")!.file, null);
   for (const u of ["", "/srv/r.git", "C:\\src\\r", "../r", "file:///srv/r"]) assert.equal(hostOf(u), null, u);
 });
+
+test("dates of files in fields", async () => {
+  const { dateInput, dateOfInput, takenMs } = await import("../src/fileDates.ts");
+  const t = new Date(2024, 1, 3, 4, 5, 6).getTime();
+  assert.equal(dateInput(t), "2024-02-03T04:05:06");
+  assert.equal(dateOfInput(dateInput(t)), t);
+  assert.equal(dateInput(undefined), "");
+  assert.equal(dateOfInput(""), null);
+  assert.equal(takenMs("2024-02-03 04:05:06"), t);
+  assert.equal(takenMs("@5"), 5000);
+  assert.equal(takenMs(null), 0);
+});

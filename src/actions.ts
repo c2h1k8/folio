@@ -6,7 +6,7 @@ import { runJob } from "./jobs";
 import { runInTerminal } from "./terminal";
 import { recordCreated, recordUndo, undoButton } from "./undo";
 import { isSftp, sftpTransfer } from "./sftp";
-import { isMac, pathKey } from "./platform";
+import { isMac, pathKey, isWindows } from "./platform";
 import { mountRoot, onTabReloaded, remoteUrl, paneCount, samePath, useStore, viewKey, withSizes } from "./store";
 import type { Entry, Layout, SortKey, Tab, ViewMode } from "./types";
 import { depthOf, visibleEntries } from "./view";
@@ -21,7 +21,7 @@ export function current(paneIdx?: number) {
   return { s, tab, vis, entry: vis[tab.cursor] as Entry | undefined };
 }
 
-const nameOf = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
+export const nameOf = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 
 /* ---------- folders opened in place in the list (▸) ---------- */
 
@@ -176,7 +176,7 @@ export async function openEntry(entry = current().entry) {
   // zip: look inside like a folder (Settings → 機能).
   if (isZipFile(entry) && S().settings.zipBrowse && !/\.zip[\\/]/i.test(entry.path)) return S().navigate(S().activePane, entry.path);
   try {
-    if (/\.zip[\\/]/i.test(entry.path)) return void (await api.zipOpen(entry.path));
+    if (/\.zip[\\/]/i.test(entry.path)) return void (await withPassword(entry.path, (p) => api.zipOpen(entry.path, p)));
     // On a server: fetched into a temporary folder, then opened there.
     if (isSftp(entry.path)) return void (await busy("ダウンロード", () => api.sftpOpen(entry.path)));
     await api.openPath(entry.path);
@@ -442,7 +442,8 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
   if (paths.some((p) => /\.zip[\\/]/i.test(p))) {
     if (move) return void s.toast({ kind: "info", text: "zip の中の項目は移動できません（コピーで取り出せます）" });
     try {
-      const created = await busy("取り出し", () => api.zipExtract(paths, dest));
+      const created = await withPassword(paths[0], (p) => busy("取り出し", () => api.zipExtract(paths, dest, p)));
+      if (!created) return;
       recordCreated("取り出し", created);
       s.toast({ kind: "success", text: `${created.length} 項目を取り出しました` });
       return created;
@@ -466,8 +467,12 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
       }
     }
     if (d.cancelled) s.toast({ kind: "info", text: `${verb}を中止しました（済んだ分はそのままです）` });
-    else if (d.error) s.toast({ kind: "error", text: `${verb}に失敗: ${d.error}` });
-    else {
+    else if (d.error) {
+      // (What is done already isn't done again.)
+      const done = new Set(d.moved.map(([from]) => from));
+      const rest = paths.filter((p) => !done.has(p));
+      await failed(`${verb}に失敗: ${d.error}`, rest, () => void transfer(rest, dest, move, policy));
+    } else {
       s.toast({ kind: "success", text: summary(d, verb), action: op && undoButton(op) });
       if (move && !d.skipped) learnMove(left, dest);
     }
@@ -599,14 +604,19 @@ export async function trash(skipConfirm = false, files = false) {
     });
     return;
   }
+  await trashThese(paths, tab.id);
+}
+
+async function trashThese(paths: string[], tabId: string) {
+  const s = S();
   try {
     const op = recordUndo("ゴミ箱に入れる", [{ t: "trash", paths, trashed: await api.trashPaths(paths) }]);
     s.toast({ kind: "success", text: `${paths.length} 項目をゴミ箱に移動しました`, action: undoButton(op) });
-    s.patchTab(tab.id, { marked: [] });
+    s.patchTab(tabId, { marked: [] });
   } catch (e) {
-    s.toast({ kind: "error", text: `ゴミ箱に移動できません: ${errText(e)}` });
+    await failed(`ゴミ箱に移動できません: ${errText(e)}`, paths, () => void trashThese(paths, tabId));
   }
-  refreshPath(tab.path);
+  new Set([S().findTab(tabId)?.path ?? "", ...paths.map(parentOf)]).forEach((p) => p && refreshPath(p));
 }
 
 /** A server has no trash: deletes for good, after asking. */
@@ -683,7 +693,7 @@ export async function commitRename(tabId: string, path: string, newName: string,
     await focusName(tabId, newName, undefined, to);
     if (!remote) learnRename(tabId, path, to, newName);
   } catch (e) {
-    s.toast({ kind: "error", text: errText(e) });
+    await failed(errText(e), [path], () => void commitRename(tabId, path, newName, report));
   }
 }
 
@@ -1174,7 +1184,7 @@ export async function applyBatchRename(items: { from: string; to: string }[]) {
     }
     refreshPath(current().tab.path);
   } catch (e) {
-    s.toast({ kind: "error", text: errText(e) });
+    await failed(errText(e), items.map((i) => i.from), () => void applyBatchRename(items));
   }
 }
 
@@ -1269,15 +1279,89 @@ function zipReadOnly(paths: string[]) {
   return true;
 }
 
-/** Compresses the selection into a zip next to it. */
-export async function zipCreate() {
-  const { s, tab } = current();
+/** Passwords that worked, until Folio is closed. */
+const passwords = new Map<string, string>();
+
+/** Reads an archive, asking for its password when it has one. Undefined: given up. */
+async function withPassword<T>(path: string, fn: (password?: string) => Promise<T>): Promise<T | undefined> {
+  const archive = path.match(/^.*?\.zip(?=[\\/])/i)?.[0] ?? path;
+  let password = passwords.get(archive);
+  for (;;) {
+    try {
+      const r = await fn(password);
+      if (password) passwords.set(archive, password);
+      return r;
+    } catch (e) {
+      const why = errText(e);
+      if (why !== "password-needed" && why !== "password-wrong") throw e;
+      passwords.delete(archive);
+      const typed = await new Promise<string | null>((done) =>
+        S().set({
+          dialog: {
+            title: "パスワードを入力してください",
+            message: why === "password-wrong" ? `「${nameOf(archive)}」のパスワードが違うか、ファイルが壊れています` : `「${nameOf(archive)}」はパスワードで保護されています`,
+            input: { value: "" },
+            password: true,
+            confirmLabel: "開く",
+            onConfirm: (v) => done(v),
+            onCancel: () => done(null),
+          },
+        }),
+      );
+      if (typed === null) return undefined;
+      password = typed;
+    }
+  }
+}
+
+/** Something couldn't be done to files. On Windows, when programs have them open: which ones, and
+ * a way to try again. */
+async function failed(text: string, paths: string[], retry: () => void) {
+  const real = paths.filter((p) => !p.startsWith("folio://") && !isSftp(p));
+  if (isWindows && real.length) {
+    const who = await api.whoUses(real).catch(() => []);
+    if (who.length) return S().set({ inUse: { paths: real, text, who, retry } });
+  }
+  S().toast({ kind: "error", text });
+}
+
+/** The selection, when it is of files on this computer. */
+function localSelection(): string[] {
+  const paths = selection();
+  if (!paths.some((p) => p.startsWith("folio://") || isSftp(p) || /\.zip[\\/]/i.test(p)) && current().tab.path !== "folio://trash") return paths;
+  S().toast({ kind: "info", text: "このパソコンにあるファイルで使えます（zip の中・サーバー・ゴミ箱では使えません）" });
+  return [];
+}
+
+export function showInUse() {
+  const paths = localSelection();
+  if (paths.length) S().set({ inUse: { paths } });
+}
+
+export function showAttrs() {
+  const paths = localSelection();
+  if (!paths.length) return;
+  const dirs = new Set(current().tab.listing?.entries.filter((e) => e.isDir).map((e) => e.path));
+  S().set({ attrsOf: { paths, folders: paths.some((p) => dirs.has(p)) } });
+}
+
+export function zipCreateLocked() {
   const paths = selection();
   if (!paths.length || zipReadOnly(paths) || !realFolder()) return;
-  const base = paths.length === 1 ? nameOf(paths[0]).replace(/\.[^.]+$/, "") || nameOf(paths[0]) : "アーカイブ";
+  S().set({ zipLock: { name: zipName(paths), onConfirm: (name, password, strong) => void zipCreate({ paths, name, password, strong }) } });
+}
+
+const zipName = (paths: string[]) => `${paths.length === 1 ? nameOf(paths[0]).replace(/\.[^.]+$/, "") || nameOf(paths[0]) : "アーカイブ"}.zip`;
+
+/** Compresses the selection into a zip next to it. */
+export async function zipCreate(locked?: { paths: string[]; name: string; password: string; strong: boolean }) {
+  const { s, tab } = current();
+  const paths = locked?.paths ?? selection();
+  if (!paths.length || zipReadOnly(paths) || !realFolder()) return;
+  const name = locked ? locked.name.replace(/[\\/:*?"<>|]/g, "_").replace(/(\.zip)?$/i, ".zip") : zipName(paths);
   const sep = tab.path.includes("\\") ? "\\" : "/";
   try {
-    const out = await busy("圧縮", () => api.zipCreate(paths, `${tab.path.replace(/[\\/]$/, "")}${sep}${base}.zip`));
+    const out = await busy("圧縮", () => api.zipCreate(paths, `${tab.path.replace(/[\\/]$/, "")}${sep}${name}`, locked?.password, locked?.strong));
     s.toast({ kind: "success", text: `${nameOf(out)} を作りました` });
     recordCreated("圧縮", [out]);
     await s.refresh(tab.id);
@@ -1294,7 +1378,8 @@ export async function zipExtractHere() {
   if (!zips.length) return s.toast({ kind: "info", text: "zip・tar・tar.gz・7z ファイルを選んでください" });
   for (const z of zips) {
     try {
-      const out = await busy(`${z.name} を展開`, () => api.zipExtractHere(z.path));
+      const out = await withPassword(z.path, (p) => busy(`${z.name} を展開`, () => api.zipExtractHere(z.path, p)));
+      if (!out) continue;
       recordCreated("展開", [out]);
       s.toast({ kind: "success", text: `${nameOf(out)} に展開しました` });
     } catch (e) {
