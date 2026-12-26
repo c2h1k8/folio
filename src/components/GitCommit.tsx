@@ -17,7 +17,8 @@ export interface Shown {
 }
 
 /** `active`: the keys move among the files. */
-export function CommitDetail({ ctx, commit, stash = false, active, onActive }: { ctx: GitCtx; commit: Shown; stash?: boolean; active: boolean; onActive: () => void }) {
+/** `from`: not one commit, but what differs from there up to `commit` (id "": up to the files as they are now). */
+export function CommitDetail({ ctx, commit, from, stash = false, active, onActive }: { from?: string; ctx: GitCtx; commit: Shown; stash?: boolean; active: boolean; onActive: () => void }) {
   const { root } = ctx.git;
   const { id } = commit;
   const [info, setInfo] = useState<{ id: string; info: GitCommitInfo } | null>(null);
@@ -35,7 +36,7 @@ export function CommitDetail({ ctx, commit, stash = false, active, onActive }: {
     // (Holding j doesn't read every commit on the way.)
     const t = setTimeout(
       () =>
-        void api.gitCommitInfo(root, id, stash).then(
+        void (from ? api.gitBetween(root, from, id).then((files) => ({ message: "", files })) : api.gitCommitInfo(root, id, stash)).then(
           (i) => {
             if (!alive) return;
             setInfo({ id, info: i });
@@ -49,12 +50,12 @@ export function CommitDetail({ ctx, commit, stash = false, active, onActive }: {
       alive = false;
       clearTimeout(t);
     };
-  }, [root, id, stash, commit.path]);
+  }, [root, id, from, stash, commit.path, from && !id && ctx.git]); // eslint-disable-line
 
   useEffect(() => {
     if (!file) return setTexts(null);
     let alive = true;
-    void api.gitCommitSides(root, id, file, now).then(
+    void (from ? api.gitBetweenSides(root, from, id, file) : api.gitCommitSides(root, id, file, now)).then(
       ([a, b]) => {
         if (!alive) return;
         const readable = a !== null && b !== null;
@@ -66,7 +67,7 @@ export function CommitDetail({ ctx, commit, stash = false, active, onActive }: {
     return () => {
       alive = false;
     };
-  }, [root, id, file, now]);
+  }, [root, id, from, file, now]);
   useEffect(() => list.current?.querySelector(".on")?.scrollIntoView({ block: "nearest" }), [sel, info]);
 
   /** Where the file is in this commit (a deleted one: in the one before). */
@@ -108,11 +109,12 @@ export function CommitDetail({ ctx, commit, stash = false, active, onActive }: {
     });
   };
   const menu = (at: Parameters<typeof openMenu>[0], f: GitChange) =>
-    openMenu(at, [
+    id && openMenu(at, [
       { label: "この版を開く", run: () => void ctx.run("開いています", async () => api.openPath(await api.gitExport(root, spec(f), f.path, "", false))) },
       { label: "この版を、開いているフォルダに取り出す", run: () => takeOut(f) },
       { label: "ファイルをこの版に戻す…", run: () => putBack(f) },
       null,
+      { label: "行ごとの作者（この版）", disabled: f.index === "D" || f.index === "?", run: () => ctx.blame(f.path, id) },
       { label: "このファイルの履歴", run: () => useStore.getState().set({ gitView: { ...ctx.git, file: f.path } }) },
     ]);
 
@@ -122,7 +124,7 @@ export function CommitDetail({ ctx, commit, stash = false, active, onActive }: {
       if (e.key === "k" || e.key === "ArrowUp") return setSel(Math.max(sel - 1, 0)), true;
       if (e.key === "m" && file) return menu(list.current?.querySelector(".on"), file), true;
     }
-    if (e.key === "t") return setNow(!now), true;
+    if (e.key === "t" && !from) return setNow(!now), true;
     return diff.key(e.key, false);
   };
 
@@ -130,10 +132,10 @@ export function CommitDetail({ ctx, commit, stash = false, active, onActive }: {
     <div className="git-body">
       <div className="git-side">
         <div className={`git-list${active ? "" : " idle"}`} ref={list} onMouseDown={onActive}>
-          {info?.id === id && (
+          {info?.id === id && !from && (
             <div className="git-message">
               <pre>{info.info.message}</pre>
-              <span>{commit.author && `${commit.author} <${commit.email}> ・ `}{formatDate(commit.at)} ・ {id.slice(0, 10)}</span>
+              <span>{commit.author && `${commit.author}${commit.email ? ` <${commit.email}>` : ""} ・ `}{formatDate(commit.at)} ・ {id.slice(0, 10)}</span>
             </div>
           )}
           <div className="git-group"><span>ファイル {files.length}</span></div>
@@ -149,10 +151,10 @@ export function CommitDetail({ ctx, commit, stash = false, active, onActive }: {
         {file && (
           <div className="git-now">
             <b>{nameOf(file.path)}</b>
-            <span>{now ? "この版 → 今のファイル" : "ひとつ前 → この版"}</span>
+            <span>{from ? "左 → 右" : now ? "この版 → 今のファイル" : "ひとつ前 → この版"}</span>
             <span className="git-verdict">{texts ? diff.verdict || "文字は同じです" : ""}</span>
-            <button className={`btn small${now ? " on" : ""}`} onClick={() => setNow(!now)}>今のファイルと比べる <kbd>t</kbd></button>
-            <button className="btn small" onClick={(e) => menu(e.currentTarget, file)}>この版を… <kbd>m</kbd></button>
+            {!from && <button className={`btn small${now ? " on" : ""}`} onClick={() => setNow(!now)}>今のファイルと比べる <kbd>t</kbd></button>}
+            {id && <button className="btn small" onClick={(e) => menu(e.currentTarget, file)}>この版を… <kbd>m</kbd></button>}
           </div>
         )}
         {texts ? diff.body : <div className="diff-none">{note}</div>}

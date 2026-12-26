@@ -6,6 +6,8 @@ import { composing, isMac, mod } from "../platform";
 import { useStore } from "../store";
 import { recordUndo, undoButton, type Step } from "../undo";
 import { FileMark, FileName, MARK, ask as askFirst, nameOf, nativePath, openMenu, toast, type GitCtx } from "./GitParts";
+import { clashAt, readClash, type Clash } from "../gitConflict";
+import { piecesFor } from "../gitLines";
 import { splitLines, useTextDiff } from "./TextDiff";
 
 type Item = { file: GitChange; staged: boolean };
@@ -51,7 +53,12 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
   const [amend, setAmend] = useState(false);
   const [texts, setTexts] = useState<[string[], string[]] | null>(null);
   const [note, setNote] = useState("");
-  const diff = useTextDiff(texts, true);
+  /** The two texts as they came, to say which lines are meant. */
+  const raw = useRef<[string, string]>(["", ""]);
+  /** A file in conflict: each side whole, clash by clash. */
+  const [clash, setClash] = useState<Clash | null>(null);
+  const diff = useTextDiff(texts, true, true);
+  const { pick } = diff;
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => list.current?.querySelector(".on")?.scrollIntoView({ block: "nearest" }), [sel, git]);
@@ -70,7 +77,10 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
             if (!alive) return;
             const readable = a !== null && b !== null;
             setNote(readable ? "" : "文字として読めないファイルです");
-            setTexts(readable ? [splitLines(a), splitLines(b)] : null);
+            const c = readable && isClash(now) ? readClash(splitLines(b)) : null;
+            raw.current = [a ?? "", b ?? ""];
+            setClash(c);
+            setTexts(c ? [c.ours, c.theirs] : readable ? [splitLines(a), splitLines(b)] : null);
           },
           (e) => alive && (setTexts(null), setNote(errText(e))),
         ),
@@ -81,6 +91,7 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
       clearTimeout(t);
     };
   }, [key, git]); // eslint-disable-line
+  useEffect(() => pick.leave(), [key]); // eslint-disable-line
 
   const paths = (l: Item[]) => l.flatMap((i) => (i.staged && i.file.old ? [i.file.path, i.file.old] : [i.file.path]));
   /** The keyboard goes on where it is: to the next file, as the staged one moves away. */
@@ -90,10 +101,41 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
     void ctx.run(on ? "ステージしています" : "ステージから外しています", () => api.gitStage(git.root, paths(l), on)).then((err) => !err && next && setGoto(keyOf(next)));
   };
   const one = (i: Item) => {
-    const marked = isClash(i) && i === now && texts?.[1].some((l) => l.startsWith("<<<<<<< "));
+    const marked = isClash(i) && i === now && !!clash;
     if (!marked) return stage([i], !i.staged);
     askFirst({ title: "解決済みにしますか？", message: `「${nameOf(i.file.path)}」には、競合の印（<<<<<<<）がまだ残っています。`, confirmLabel: "それでも解決済みにする", danger: true, onConfirm: () => stage([i], true) });
   };
+  /** The chosen lines: staged, taken out of what is staged, or out of the file. */
+  const lines = (how: "stage" | "unstage" | "discard") => {
+    if (!now || !texts || !pick.chosen.length) return;
+    const all = pick.chosen.length === pick.rows.filter((r) => !r.same).length;
+    if (all && how !== "discard") return pick.leave(), stage([now], how === "stage");
+    const pieces = piecesFor(pick.rows, new Set(pick.chosen), how);
+    pick.keep();
+    void ctx.run(how === "stage" ? "ステージしています" : how === "unstage" ? "ステージから外しています" : "元に戻しています", async () => {
+      const trashed = await api.gitLines(git.root, now.file, how, ...raw.current, pieces);
+      const full = nativePath(git.root, now.file.path);
+      if (how === "discard") toast(`${pick.chosen.length} 行の変更を取り消しました（取り消す前のファイルはゴミ箱にあります）`, undoButton(recordUndo("行の変更を取り消す", [{ t: "trash", paths: [full], trashed }, { t: "create", paths: [full] }])));
+    }).then(() => setGoto(keyOf(now))); // (not on to its other half)
+  };
+  const askLines = () =>
+    now?.staged ? setErr("ステージ済みの行は、先に Space でステージから外してください")
+    : now?.file.work === "?" ? setErr("新しいファイルの行は、エディタで消してください")
+    : askFirst({ title: `選んだ ${pick.chosen.length} 行の変更を取り消しますか？`, message: "ファイルのその行だけが、変更する前に戻ります。取り消す前のファイルはゴミ箱に残ります。", confirmLabel: "取り消す", danger: true, onConfirm: () => lines("discard") });
+  /** Settles the clash the cursor is in. */
+  const settle = (how: "ours" | "theirs" | "both" | "swapped") => {
+    if (!now || !clash || !pick.chosen.length) return;
+    const n = clashAt(clash, pick.chosen[0]);
+    if (n < 0) return;
+    pick.keep();
+    void ctx.run("競合を解決しています", () => api.gitSettle(git.root, now.file.path, n, clash.blocks.length, how)).then((e) => {
+      if (!e && clash.blocks.length === 1) {
+        pick.leave();
+        toast(`「${nameOf(now.file.path)}」の競合をすべて選びました。中身を確かめて、Space で解決済みにしてください`);
+      }
+    });
+  };
+  const remerge = (i: Item) => askFirst({ title: "競合を最初からやり直しますか？", message: `「${nameOf(i.file.path)}」で選んだ内容や、エディタで直した内容は失われます。`, confirmLabel: "やり直す", danger: true, onConfirm: () => void ctx.act("競合を作り直しています", { do: "remerge", file: i.file.path }) });
   /** The chosen ones: staged, or taken out when they all are. */
   const flip = () => {
     if (many.length < 2) return chosen[0] && one(chosen[0]);
@@ -139,7 +181,10 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
     });
   };
   // (While a rebase is under way, git calls the two sides the other way round.)
-  const sides: [string, boolean][] = [["今のブランチ側を使う", state !== "rebase"], ["取り込む側を使う", state === "rebase"]];
+  const turned = state === "rebase";
+  const sides: [string, boolean][] = [["すべて今のブランチ側", !turned], ["すべて取り込む側", turned]];
+  /** Left and right in the comparison (git's "ours" is on the left). */
+  const [left, right] = turned ? ["取り込む側", "今のブランチ側"] : state === "unstash" ? ["切り替え先（今のファイル）", "退避した変更"] : ["今のブランチ側", "取り込む側"];
 
   const pushed = git.upstream && !git.ahead;
   const commit = () => {
@@ -168,11 +213,30 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
   };
   const ask = () => {
     if (chosen.some((i) => i.staged)) return setErr("ステージ済みの変更は、先に Space でステージから外してください");
-    if (chosen.some(isClash)) return setErr("競合しているファイルは、下のボタンで片方を選ぶか、エディタで直してからステージしてください");
+    if (chosen.some(isClash)) return setErr("競合しているファイルは、l で 1 か所ずつ選ぶか、エディタで直してからステージしてください");
     if (chosen.length) setAsking(chosen);
   };
 
   const conflict = now && !now.staged && now.file.work === "U";
+  const ignoreMenu = (at: Parameters<typeof openMenu>[0], l: Item[]) => {
+    const files = [...new Set(l.map((i) => i.file.path))];
+    const kept = [...new Set(l.filter((i) => i.file.work !== "?").map((i) => i.file.path))];
+    const add = (what: "file" | "ext" | "folder") =>
+      void ctx.run("書き足しています", async () => {
+        await api.gitDo(git.root, { do: "ignore", files, what });
+        if (kept.length) await api.gitDo(git.root, { do: "untrack", files: kept });
+        toast(`.gitignore に書き足しました${kept.length ? "。ファイルは残したまま、Git の管理から外しています" : ""}`);
+      });
+    const exts = files.map((f) => nameOf(f).match(/[^.]?(\.[^.]+)$/)?.[1]);
+    const dirs = files.map((f) => f.replace(/\/$/, "").split("/").slice(0, -1).join("/"));
+    openMenu(at, [
+      { label: files.length === 1 ? `「${nameOf(files[0])}」だけ` : `選んだ ${files.length} 件だけ`, run: () => add("file") },
+      { label: `同じ拡張子すべて（${[...new Set(exts)].map((e) => `*${e ?? ""}`).join(" ")}）`, disabled: exts.some((e) => !e), run: () => add("ext") },
+      { label: `フォルダごと${dirs.some((d) => !d) ? "" : `（${[...new Set(dirs)].join("、")}）`}`, disabled: dirs.some((d) => !d), run: () => add("folder") },
+      null,
+      { label: "無視はせず、Git の管理からだけ外す（ファイルは残す）", disabled: kept.length !== files.length, run: () => void ctx.act("外しています", { do: "untrack", files: kept }, "Git の管理から外しました。コミットすると確定します") },
+    ]);
+  };
   const menu = (at: Parameters<typeof openMenu>[0], l = chosen) => {
     if (!l.length) return;
     const [{ file }] = l;
@@ -180,9 +244,11 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
       ...(l.length === 1 ? [{ label: l[0].staged ? "ステージから外す" : isClash(l[0]) ? "解決済みにする" : "ステージする", run: () => one(l[0]) }] : [{ label: "まとめてステージ / 外す", run: flip }]),
       { label: `${names(l)}を退避（スタッシュ）…`, disabled: !!state || l.some(isClash), run: () => stash([...new Set(l.flatMap((i) => (i.file.old ? [i.file.path, i.file.old] : [i.file.path])))]) },
       { label: "パッチを作る…", disabled: l.some(isClash), run: () => ctx.makePatch(l.length === 1 ? nameOf(file.path) : "変更", { files: [...new Set(l.flatMap((i) => (i.file.old ? [i.file.path, i.file.old] : [i.file.path])))] }) },
+      ...(l.length === 1 && isClash(l[0]) ? [{ label: "競合を最初からやり直す…", run: () => remerge(l[0]) }] : []),
+      { label: "Git に無視させる…（.gitignore）", disabled: l.some(isClash), run: () => ignoreMenu(at, l) },
       { label: "変更を取り消す…", danger: true, disabled: l.some((i) => i.staged || isClash(i)), run: () => setAsking(l) },
       null,
-      ...(l.length === 1 && file.work !== "?" ? [{ label: "このファイルの履歴", run: () => useStore.getState().set({ gitView: { ...git, file: file.path } }) }] : []),
+      ...(l.length === 1 && file.work !== "?" ? [{ label: "このファイルの履歴", run: () => useStore.getState().set({ gitView: { ...git, file: file.path } }) }, { label: "行ごとの作者", disabled: file.work === "D" || file.index === "D" || isClash(l[0]), run: () => ctx.blame(file.path) }] : []),
     ]);
   };
 
@@ -194,11 +260,22 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
       else return false;
       return true;
     }
+    if (e.key === "Enter" && mod(e)) return commit(), true;
     if (asking) {
       if (e.key === "Enter") discard(asking);
       else if (e.key === "Escape") setAsking(null);
       return true;
     }
+    if (pick.on) {
+      if (e.key === " " && !conflict) return lines(now!.staged ? "unstage" : "stage"), true;
+      if (e.key === "x" && !conflict) return askLines(), true;
+      if (conflict && clash) {
+        const how = ({ "[": "ours", "]": "theirs", b: "both", B: "swapped" } as const)[e.key as "["];
+        if (how) return settle(how), true;
+      }
+      if (pick.key(e)) return true;
+    }
+    if (e.key === "l" || e.key === "ArrowRight") return texts && pick.enter(), true;
     if (e.key === "j" || e.key === "J" || e.key === "ArrowDown") go(sel + 1, e.shiftKey);
     else if (e.key === "k" || e.key === "K" || e.key === "ArrowUp") go(Math.min(sel, items.length - 1) - 1, e.shiftKey);
     else if (e.key === "Escape" && many.length) setPicked(new Set());
@@ -259,7 +336,7 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
           {now && (
             <div className="git-now">
               <b>{nameOf(now.file.path)}</b>
-              <span>{conflict ? "今のブランチ → 競合中のファイル" : now.staged ? "前回のコミット → ステージ済み" : now.file.work === "?" ? "新しいファイル" : "ステージ済み（なければ前回のコミット）→ 今のファイル"}</span>
+              <span>{conflict ? (clash ? `${left} ｜ ${right}　競合 ${clash.blocks.length} か所` : texts ? "競合の印は残っていません。Space で解決済みにできます" : "") : now.staged ? "前回のコミット → ステージ済み" : now.file.work === "?" ? "新しいファイル" : "ステージ済み（なければ前回のコミット）→ 今のファイル"}</span>
               <span className="git-verdict">{texts ? diff.verdict || "文字は同じです" : ""}</span>
             </div>
           )}
@@ -277,9 +354,20 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
           </>
         ) : (
           <>
-            {texts && diff.buttons}
+            {pick.on ? <span className="git-hint"><kbd>j</kbd> <kbd>k</kbd> 行（<kbd>⇧</kbd> で広げる）　<kbd>n</kbd> <kbd>p</kbd> まとまり　<kbd>Esc</kbd> ファイルへ戻る</span> : texts && diff.buttons}
             <span className="grow" />
-            {conflict ? (
+            {pick.on && conflict && clash ? (
+              <>
+                <button className="btn" disabled={!!busy} onClick={() => settle("ours")}>左を使う <kbd>[</kbd></button>
+                <button className="btn" disabled={!!busy} onClick={() => settle("theirs")}>右を使う <kbd>]</kbd></button>
+                <button className="btn" disabled={!!busy} title="⇧B なら右、左の順" onClick={() => settle("both")}>両方（左、右の順） <kbd>b</kbd></button>
+              </>
+            ) : pick.on && !conflict ? (
+              <>
+                <button className="btn" disabled={!!busy || now?.staged} onClick={askLines}>{pick.chosen.length} 行の変更を取り消す… <kbd>x</kbd></button>
+                <button className="btn primary" disabled={!!busy} onClick={() => lines(now!.staged ? "unstage" : "stage")}>{pick.chosen.length} 行を{now!.staged ? "ステージから外す" : "ステージ"} <kbd>Space</kbd></button>
+              </>
+            ) : conflict ? (
               sides.map(([label, ours], i) => <button key={label} className="btn" disabled={!!busy} onClick={() => take(now, ours)}>{label} <kbd>{"[]"[i]}</kbd></button>)
             ) : (
               <>
@@ -288,7 +376,8 @@ export function Changes({ ctx, message, setMessage, close, stash }: { ctx: GitCt
                 <button className="btn" disabled={!chosen.length || !!busy} onClick={ask}>変更を取り消す <kbd>x</kbd></button>
               </>
             )}
-            <button className="btn" disabled={!now || !!busy} onClick={flip}>{chosen.length && chosen.every((i) => i.staged) ? "ステージから外す" : conflict ? "解決済みにする" : "ステージ"} <kbd>Space</kbd></button>
+            {!pick.on && texts && diff.verdict && <button className="btn" title={conflict ? "競合を 1 か所ずつ選びます" : "一部の行だけをステージしたり、取り消したりします"} onClick={pick.enter}>{conflict ? "1 か所ずつ選ぶ" : "行を選ぶ"} <kbd>l</kbd></button>}
+            {!pick.on && <button className="btn" disabled={!now || !!busy} onClick={flip}>{chosen.length && chosen.every((i) => i.staged) ? "ステージから外す" : conflict ? "解決済みにする" : "ステージ"} <kbd>Space</kbd></button>}
           </>
         )}
       </div>

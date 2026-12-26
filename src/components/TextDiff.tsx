@@ -9,7 +9,7 @@ type Shown = Row | { gap: number };
 
 export const splitLines = (t: string) => t.split(/\r\n|\r|\n/);
 
-export function useTextDiff(texts: [string[], string[]] | null, alwaysOnly = false) {
+export function useTextDiff(texts: [string[], string[]] | null, alwaysOnly = false, picking = false) {
   const [space, setSpace] = useState(false);
   const [only, setOnly] = useState(false);
   const [at, setAt] = useState(-1);
@@ -39,6 +39,55 @@ export function useTextDiff(texts: [string[], string[]] | null, alwaysOnly = fal
     setAt(changes.length ? 0 : -1);
     if (changes.length) virt.scrollToIndex(changes[0], { align: "center" });
   }, [changes, virt]);
+
+  /** Lines being chosen: from – to, the cursor at `to`. */
+  const [range, setRange] = useState<[number, number] | null>(null);
+  const isDiff = (i: number) => !!shown[i] && !("gap" in shown[i]) && !(shown[i] as Row).same;
+  /** All of the change that starts here. */
+  const choose = (n: number) => {
+    if (changes[n] === undefined) return setRange(null);
+    let to = changes[n];
+    while (isDiff(to + 1)) to++;
+    setAt(n);
+    setRange([changes[n], to]);
+    virt.scrollToIndex(changes[n], { align: "center" });
+  };
+  // Some lines were staged: on with what comes next.
+  const goOn = useRef(-1);
+  useEffect(() => {
+    if (goOn.current >= 0 && changes.length) choose(Math.min(goOn.current, changes.length - 1));
+    else setRange(null);
+    goOn.current = -1;
+  }, [changes]); // eslint-disable-line
+  const chosen = range ? (shown.slice(Math.min(...range), Math.max(...range) + 1).filter((r) => !("gap" in r) && !r.same) as Row[]) : [];
+  const pickLine = (i: number, extend: boolean) => {
+    if (!isDiff(i)) return;
+    setRange([extend && range ? range[0] : i, i]);
+    setAt(changes.filter((c) => c <= i).length - 1);
+    virt.scrollToIndex(i);
+  };
+  const pick = {
+    on: !!range,
+    rows,
+    chosen,
+    enter: () => choose(Math.max(0, at)),
+    leave: () => setRange(null),
+    /** The texts are about to change under it. */
+    keep: () => (goOn.current = at),
+    key: (e: { key: string; shiftKey: boolean }) => {
+      if (!range) return false;
+      const d = { j: 1, J: 1, ArrowDown: 1, k: -1, K: -1, ArrowUp: -1 }[e.key];
+      if (d) {
+        let i = range[1] + d;
+        while (i >= 0 && i < shown.length && !isDiff(i)) i += d;
+        pickLine(i, e.shiftKey);
+      } else if (e.key === "n") choose((at + 1) % changes.length);
+      else if (e.key === "p") choose((at - 1 + changes.length) % changes.length);
+      else if (e.key === "Escape" || e.key === "h" || e.key === "ArrowLeft") setRange(null);
+      else return false;
+      return true;
+    },
+  };
 
   const step = (d: 1 | -1) => {
     if (!changes.length) return;
@@ -72,7 +121,7 @@ export function useTextDiff(texts: [string[], string[]] | null, alwaysOnly = fal
           const r = shown[v.index];
           const on = at >= 0 && v.index >= changes[at] && !("gap" in r) && !r.same && !shown.slice(changes[at], v.index).some((x) => "gap" in x || x.same);
           return (
-            <div key={v.index} ref={virt.measureElement} data-index={v.index} className={`diff-row${on ? " on" : ""}`} style={{ transform: `translateY(${v.start}px)` }}>
+            <div key={v.index} ref={virt.measureElement} data-index={v.index} className={`diff-row${on && !range ? " on" : ""}${range && chosen.includes(r as Row) ? " picked" : ""}${range?.[1] === v.index ? " cursor" : ""}`} onClick={picking && !("gap" in r) && !r.same ? (e) => getSelection()?.isCollapsed !== false && pickLine(v.index, e.shiftKey) : undefined} style={{ transform: `translateY(${v.start}px)` }}>
               {"gap" in r ? <button className="diff-gap" onClick={() => setOnly(false)}>同じ {r.gap} 行</button> : <Line row={r} texts={texts!} />}
             </div>
           );
@@ -80,7 +129,7 @@ export function useTextDiff(texts: [string[], string[]] | null, alwaysOnly = fal
       </div>
     </div>
   );
-  return { body, buttons, key, verdict };
+  return { body, buttons, key, verdict, pick };
 }
 
 function Line({ row, texts }: { row: Row; texts: [string[], string[]] }) {

@@ -65,7 +65,7 @@ fn ref_names(text: &str) -> Vec<RefName> {
 }
 
 /// "M\0path\0R100\0old\0new\0…"
-fn name_status(text: &str) -> Vec<Change> {
+pub fn name_status(text: &str) -> Vec<Change> {
     let mut out = Vec::new();
     let mut t = text.split('\0').map(|s| s.trim_start_matches('\n')).filter(|s| !s.is_empty());
     while let (Some(mark), Some(path)) = (t.next(), t.next()) {
@@ -96,7 +96,7 @@ fn commits(text: &str) -> Vec<Commit> {
 }
 
 /// A name or id given to git, never taken for an option.
-fn rev(s: &str) -> Result<&str, String> {
+pub fn rev(s: &str) -> Result<&str, String> {
     if s.is_empty() || s.starts_with('-') || s.chars().any(|c| c.is_control() || c.is_whitespace()) { Err(format!("使えない名前です: {s}")) } else { Ok(s) }
 }
 
@@ -228,10 +228,10 @@ pub async fn git_export(root: String, id: String, path: String, dest: String, ex
 
 #[derive(Serialize)]
 pub struct Branch {
-    name: String,
-    id: String,
+    pub name: String,
+    pub id: String,
     current: bool,
-    upstream: String,
+    pub upstream: String,
     /// "ahead 2, behind 1", "gone" or "".
     track: String,
     at: i64,
@@ -239,36 +239,45 @@ pub struct Branch {
 
 #[derive(Serialize)]
 pub struct Named {
-    name: String,
-    id: String,
+    pub name: String,
+    pub id: String,
     /// The tag itself, when it has a message of its own.
     object: String,
     at: i64,
 }
 
+/// Where branches are fetched from and sent to.
+#[derive(Serialize)]
+pub struct Server {
+    pub name: String,
+    pub url: String,
+}
+
 #[derive(Serialize)]
 pub struct Stash {
     index: usize,
-    id: String,
+    pub id: String,
     at: i64,
     message: String,
 }
 
 #[derive(Serialize)]
 pub struct Refs {
-    branches: Vec<Branch>,
-    remotes: Vec<Named>,
+    pub branches: Vec<Branch>,
+    pub remotes: Vec<Named>,
     tags: Vec<Named>,
-    stashes: Vec<Stash>,
-    /// What is under way: "merge", "cherry-pick", "revert", "rebase", "am" (a patch) or "".
-    state: &'static str,
+    pub stashes: Vec<Stash>,
+    pub servers: Vec<Server>,
+    /// What is under way: "merge", "cherry-pick", "revert", "rebase", "am" (a patch), "unstash" or
+    /// "patch" (only clashes left in the files), or "".
+    pub state: &'static str,
 }
 
 #[tauri::command]
 pub async fn git_refs(root: String) -> Result<Refs, String> {
     blocking(move || {
         let dir = Path::new(&root);
-        let mut refs = Refs { branches: vec![], remotes: vec![], tags: vec![], stashes: vec![], state: "" };
+        let mut refs = Refs { branches: vec![], remotes: vec![], tags: vec![], stashes: vec![], servers: vec![], state: "" };
         let out = run(dir, &["for-each-ref", "--sort=-creatordate", "--format=%(refname)%1f%(objectname)%1f%(*objectname)%1f%(HEAD)%1f%(upstream:short)%1f%(upstream:track,nobracket)%1f%(creatordate:unix)", "refs/heads", "refs/remotes", "refs/tags"])?;
         for line in String::from_utf8_lossy(&out).lines() {
             let f: Vec<&str> = line.split('\x1f').collect();
@@ -293,9 +302,33 @@ pub async fn git_refs(root: String) -> Result<Refs, String> {
         let git_dir = run(dir, &["rev-parse", "--absolute-git-dir"])?;
         let git_dir = PathBuf::from(String::from_utf8_lossy(&git_dir).trim_end_matches(['\r', '\n']));
         refs.state = [("rebase-merge", "rebase"), ("rebase-apply/applying", "am"), ("rebase-apply", "rebase"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"), ("MERGE_HEAD", "merge")].iter().find(|(f, _)| git_dir.join(f).exists()).map_or("", |(_, s)| s);
+        if refs.state.is_empty() {
+            refs.state = crate::gitedit::clash(dir);
+        }
+        refs.servers = servers(dir);
         Ok(refs)
     })
     .await
+}
+
+fn servers(dir: &Path) -> Vec<Server> {
+    let out = run(dir, &["remote"]).unwrap_or_default();
+    let line = |b: Vec<u8>| String::from_utf8_lossy(&b).trim().to_string();
+    String::from_utf8_lossy(&out).lines().map(|n| Server { name: n.into(), url: run(dir, &["remote", "get-url", "--", n]).map(line).unwrap_or_default() }).collect()
+}
+
+/// Where a new branch goes: "origin", or else the first there is.
+pub fn main_server(dir: &Path) -> String {
+    let out = run(dir, &["remote"]).unwrap_or_default();
+    let out = String::from_utf8_lossy(&out);
+    out.lines().find(|n| *n == "origin").or(out.lines().next()).unwrap_or("origin").to_string()
+}
+
+/// "origin/feature/x" → ("origin", "feature/x"). (A server's name may have a "/" too.)
+fn on_server(dir: &Path, name: &str) -> Result<(String, String), String> {
+    let l = servers(dir);
+    let s = l.iter().filter(|s| name.strip_prefix(&s.name).is_some_and(|r| r.starts_with('/'))).max_by_key(|s| s.name.len()).ok_or_else(|| format!("サーバーがわかりません: {name}"))?;
+    Ok((s.name.clone(), rev(&name[s.name.len() + 1..])?.to_string()))
 }
 
 /* ---------- patches ---------- */
@@ -457,9 +490,35 @@ pub enum Action {
     StashStore { id: String, message: String },
     /// A file in conflict: takes one side whole.
     Take { file: String, ours: bool },
+    /// Puts the marks of a clash back, as they were at first.
+    Remerge { file: String },
     /// `commit`: with its author and message; otherwise only the changes. `reverse` takes them out.
     ApplyPatch { file: String, commit: bool, reverse: bool },
+    /// With the changes that aren't committed: put away, and brought back there.
+    SwitchWith { name: String, track: bool, message: String },
+    /// Puts the current branch's own commits on top of `onto`.
+    Rebase { onto: String },
+    /// `how`: "rebase" or "merge", when both sides have gone on.
+    Pull { how: String },
+    /// Replaces the branch on the server, if it is still at `seen`.
+    ForcePush { seen: String },
+    PushBranch { name: String, to: String },
+    PushTags,
+    /// "origin/name": removes it there.
+    DeleteRemote { name: String },
+    DeleteRemoteTag { name: String },
+    Upstream { branch: String, to: String },
+    RemoteAdd { name: String, url: String },
+    RemoteUrl { name: String, url: String },
+    RemoteRename { from: String, to: String },
+    RemoteRemove { name: String },
+    /// Into .gitignore; `what`: "file", "ext" or "folder".
+    Ignore { files: Vec<String>, what: String },
+    /// Out of git, but not out of the folder.
+    Untrack { files: Vec<String> },
     Continue { state: String },
+    /// Goes on without the commit (or patch) it stopped at.
+    Skip { state: String },
     Abort { state: String },
 }
 
@@ -499,7 +558,7 @@ fn act(dir: &Path, a: Action) -> Result<(), String> {
         Merge { name } => git(&["merge", "-q", "--no-edit", rev(name)?]),
         Tag { name, at } => git(&["tag", new_name(dir, name)?, rev(at)?]),
         DeleteTag { name } => git(&["tag", "-d", rev(name)?]),
-        PushTag { name } => git(&["push", "-q", "origin", &format!("refs/tags/{}", rev(name)?)]),
+        PushTag { name } => git(&["push", "-q", &main_server(dir), &format!("refs/tags/{}", rev(name)?)]),
         Fetch => git(&["fetch", "-q", "--all", "--prune"]),
         CherryPick { ids, merge, keep } => {
             let ids = ids.iter().map(|i| rev(i)).collect::<Result<Vec<_>, _>>()?;
@@ -520,6 +579,7 @@ fn act(dir: &Path, a: Action) -> Result<(), String> {
             let mode = match mode.as_str() {
                 "soft" => "--soft",
                 "hard" => "--hard",
+                "keep" => "--keep",
                 _ => "--mixed",
             };
             git(&["reset", "-q", mode, rev(id)?])
@@ -542,19 +602,7 @@ fn act(dir: &Path, a: Action) -> Result<(), String> {
             std::fs::remove_file(&list).ok();
             done
         }
-        // (--index: what was staged comes back staged. Not possible when it clashes: then without.)
-        StashApply { index, id, drop } => {
-            let name = stash_at(dir, *index, id)?;
-            let what = if *drop { "pop" } else { "apply" };
-            let clean = run(dir, &["status", "--porcelain", "--untracked-files=no"])?.is_empty();
-            if clean {
-                match git(&["stash", what, "-q", "--index", &name]) {
-                    Err(e) if e.contains("without --index") => {}
-                    done => return done,
-                }
-            }
-            git(&["stash", what, "-q", &name])
-        }
+        StashApply { index, id, drop } => crate::gitedit::unstash(dir, &stash_at(dir, *index, id)?, id, *drop, ""),
         StashDrop { index, id } => git(&["stash", "drop", "-q", &stash_at(dir, *index, id)?]),
         StashStore { id, message } => git(&["stash", "store", "-m", message, rev(id)?]),
         Take { file, ours } => {
@@ -568,16 +616,41 @@ fn act(dir: &Path, a: Action) -> Result<(), String> {
             on_files(&root, &["checkout", "-q", if *ours { "--ours" } else { "--theirs" }], one)?;
             on_files(&root, &["add"], one)
         }
-        ApplyPatch { file, commit: true, .. } => git(&["am", "-q", "--3way", "--keep-cr", "--", file]),
+        Remerge { file } => on_files(&dir.to_string_lossy(), &["checkout", "-q", "-m"], std::slice::from_ref(file)),
+        ApplyPatch { file, commit: true, .. } => crate::gitedit::apply_mail(dir, file),
         ApplyPatch { file, reverse: true, .. } => git(&["apply", "-R", "--whitespace=nowarn", "--", file]),
-        // (Where it doesn't fit as it is, it is merged with what the patch was made from.)
-        ApplyPatch { file, .. } => git(&["apply", "--whitespace=nowarn", "--", file]).or_else(|_| git(&["apply", "--3way", "--whitespace=nowarn", "--", file])),
+        ApplyPatch { file, .. } => crate::gitedit::apply_patch(dir, file),
         Continue { state } => match git(&[under_way(state)?, "--continue"]) {
             // Settled so that nothing is left of it: on to the next.
-            Err(e) if state != "merge" && (e.contains("is now empty") || e.contains("nothing to commit") || e.contains("No changes")) => git(&[state, "--skip"]),
+            Err(e) if state != "merge" && state != "am" && (e.contains("is now empty") || e.contains("nothing to commit") || e.contains("No changes")) => git(&[state, "--skip"]),
             done => done,
         },
+        Skip { state } => git(&[under_way(state)?, "--skip"]),
+        Abort { state } if state == "unstash" || state == "patch" => crate::gitedit::back_out(dir),
         Abort { state } => git(&[under_way(state)?, "--abort"]),
+        SwitchWith { name, track, message } => crate::gitedit::switch_with(dir, rev(name)?, *track, message),
+        Rebase { onto } => git(&["rebase", "-q", "--autostash", rev(onto)?]),
+        Pull { how } => git(if how == "rebase" { &["pull", "-q", "--rebase", "--autostash"] } else { &["pull", "-q", "--no-rebase", "--no-edit"] }),
+        ForcePush { seen } => {
+            let up = run(dir, &["rev-parse", "--abbrev-ref", "@{upstream}"])?;
+            let (server, name) = on_server(dir, String::from_utf8_lossy(&up).trim())?;
+            git(&["push", "-q", &format!("--force-with-lease=refs/heads/{name}:{}", rev(seen)?), &server, &format!("HEAD:refs/heads/{name}")])
+        }
+        PushBranch { name, to } => git(&["push", "-q", "-u", rev(to)?, &format!("refs/heads/{0}:refs/heads/{0}", rev(name)?)]),
+        PushTags => git(&["push", "-q", &main_server(dir), "--tags"]),
+        DeleteRemote { name } => {
+            let (server, name) = on_server(dir, name)?;
+            git(&["push", "-q", &server, "--delete", &format!("refs/heads/{name}")])
+        }
+        DeleteRemoteTag { name } => git(&["push", "-q", &main_server(dir), "--delete", &format!("refs/tags/{}", rev(name)?)]),
+        Upstream { branch, to } if to.is_empty() => git(&["branch", "--unset-upstream", rev(branch)?]),
+        Upstream { branch, to } => git(&["branch", "-q", &format!("--set-upstream-to={to}"), rev(branch)?]),
+        RemoteAdd { name, url } => git(&["remote", "add", "--", rev(name)?, url.trim()]),
+        RemoteUrl { name, url } => git(&["remote", "set-url", "--", rev(name)?, url.trim()]),
+        RemoteRename { from, to } => git(&["remote", "rename", rev(from)?, rev(to)?]),
+        RemoteRemove { name } => git(&["remote", "remove", rev(name)?]),
+        Ignore { files, what } => crate::gitedit::ignore(dir, files, what),
+        Untrack { files } => on_files(&dir.to_string_lossy(), &["rm", "-r", "-q", "--cached"], files),
     }
 }
 
@@ -587,12 +660,12 @@ pub async fn git_do(root: String, action: Action) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    struct Repo(PathBuf);
+    pub struct Repo(pub PathBuf);
     impl Repo {
-        fn new(name: &str) -> Self {
+        pub fn new(name: &str) -> Self {
             let dir = std::env::temp_dir().join(format!("folio-{name}-{}", std::process::id()));
             std::fs::remove_dir_all(&dir).ok();
             std::fs::create_dir_all(&dir).unwrap();
@@ -603,22 +676,22 @@ mod tests {
             }
             r
         }
-        fn git(&self, a: &[&str]) -> String {
+        pub fn git(&self, a: &[&str]) -> String {
             String::from_utf8(run(&self.0, a).unwrap()).unwrap().trim().to_string()
         }
-        fn commit(&self, file: &str, text: &str, msg: &str) -> String {
+        pub fn commit(&self, file: &str, text: &str, msg: &str) -> String {
             std::fs::write(self.0.join(file), text).unwrap();
             self.git(&["add", "-A"]);
             self.git(&["commit", "-q", "-m", msg]);
             self.git(&["rev-parse", "HEAD"])
         }
-        fn root(&self) -> String {
+        pub fn root(&self) -> String {
             self.0.to_string_lossy().into_owned()
         }
-        fn act(&self, a: Action) -> Result<(), String> {
+        pub fn act(&self, a: Action) -> Result<(), String> {
             super::act(&self.0, a)
         }
-        fn read(&self, f: &str) -> String {
+        pub fn read(&self, f: &str) -> String {
             std::fs::read_to_string(self.0.join(f)).unwrap_or_default()
         }
         fn log(&self, opts: serde_json::Value) -> Vec<Commit> {
@@ -626,7 +699,7 @@ mod tests {
             o.as_object_mut().unwrap().extend(opts.as_object().unwrap().clone());
             wait(git_log(self.root(), serde_json::from_value(o).unwrap())).unwrap()
         }
-        fn refs(&self) -> Refs {
+        pub fn refs(&self) -> Refs {
             wait(git_refs(self.root())).unwrap()
         }
     }
@@ -635,10 +708,10 @@ mod tests {
             std::fs::remove_dir_all(&self.0).ok();
         }
     }
-    fn wait<T>(f: impl Future<Output = T>) -> T {
+    pub fn wait<T>(f: impl Future<Output = T>) -> T {
         tauri::async_runtime::block_on(f)
     }
-    fn s(x: &str) -> String {
+    pub fn s(x: &str) -> String {
         x.into()
     }
 

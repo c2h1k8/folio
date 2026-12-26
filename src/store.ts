@@ -126,7 +126,7 @@ interface State {
   /** The two files being compared. */
   fileDiff: [FileSide, FileSide] | null;
   /** The Git changes on show, as they were when opened. */
-  gitView: (import("./api").GitChanges & { /** Its history is shown. */ file?: string; /** To be applied. */ patch?: string }) | null;
+  gitView: (import("./api").GitChanges & { /** Its history is shown. */ file?: string; /** To be applied. */ patch?: string; /** Who wrote its lines. */ blame?: string }) | null;
   /** Goes up when more is known about photos and videos (media.ts). */
   mediaVersion: number;
   /** The file whose origin is shown. */

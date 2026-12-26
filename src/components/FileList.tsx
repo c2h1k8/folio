@@ -121,7 +121,7 @@ export function fileMenu(entry: Entry | undefined, keyboard = false): (MenuItemD
     ...(entry ? [{ label: "zip に圧縮", cmd: "zip-create", run: () => void A.zipCreate() }] : []),
     ...(entry ? [{ label: "フォルダを選んでコピー…", cmd: "copy-to", run: () => A.transferTo(false) }, { label: "フォルダを選んで移動…", cmd: "move-to", run: () => A.transferTo(true) }] : []),
     ...(entry && !many && ["patch", "diff"].includes(entry.ext) ? [{ label: "Git のパッチとして適用…", cmd: "git-patch", run: () => void openPatch() }] : []),
-    ...(entry && !many && s.tab().git ? [{ label: "Git の履歴（昔の版を見る・取り出す）", cmd: "git-file", run: () => void openGit(true) }] : []),
+    ...(entry && !many && s.tab().git ? [{ label: "Git の履歴（昔の版を見る・取り出す）", cmd: "git-file", run: () => void openGit("file") }, { label: "行ごとの作者（Git）", cmd: "git-blame", disabled: entry.isDir, run: () => void openGit("blame") }] : []),
     ...(entry && !many && !D.isTrash(here) ? [{ label: "来歴（どこから来たか）", cmd: "origin", run: A.showOrigin }] : []),
     { label: "フォルダのサイズを計算", cmd: "dir-size", run: () => void A.computeDirSizes() },
     { label: "容量の内訳", cmd: "usage", run: () => void D.showUsage() },

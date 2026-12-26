@@ -14,7 +14,7 @@ const LANE = 13;
 const COLORS = ["#6ea8fe", "#f2a65a", "#6fcf97", "#eb7fb0", "#b48cff", "#e2c04a", "#4fc9c4", "#f2777a"];
 const BY: [GitLogOpts["by"], string][] = [["message", "メッセージ"], ["author", "作者"], ["file", "ファイル名"], ["text", "変更した文字"]];
 
-export function GitLog({ ctx, rev, file, onAll, newBranch, resetTo, switchTo }: {
+export function GitLog({ ctx, rev, file, onAll, newBranch, resetTo, switchTo, compare, rewrite, rebase, openFolder, last: lastSel }: {
   ctx: GitCtx;
   /** Only what leads here ("" for everything). */
   rev: string;
@@ -23,13 +23,20 @@ export function GitLog({ ctx, rev, file, onAll, newBranch, resetTo, switchTo }: 
   newBranch: (at: string, label: string) => void;
   resetTo: (id: string, label: string, hard: boolean) => void;
   switchTo: (name: string, remote: boolean) => void;
+  compare: (from: [string, string], to: [string, string]) => void;
+  rewrite: (c: GitCommit) => void;
+  rebase: (onto: string, label: string) => void;
+  openFolder: (c: GitCommit, zip: boolean) => void;
+  /** The commit that was chosen when the history was last on show. */
+  last: React.RefObject<string>;
 }) {
   const { root } = ctx.git;
   const [query, setQuery] = useState("");
   const [by, setBy] = useState<GitLogOpts["by"]>("message");
   const [list, setList] = useState<GitCommit[] | null>(null);
   const [more, setMore] = useState(false);
-  const [sel, setSel] = useState("");
+  const [sel, setSel] = useState(lastSel.current);
+  useEffect(() => void (sel && (lastSel.current = sel)), [sel, lastSel]);
   /** More than one, chosen with ⇧↑↓, ⇧click or ⌘/Ctrl+click. */
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const anchor = useRef(0);
@@ -55,7 +62,9 @@ export function GitLog({ ctx, rev, file, onAll, newBranch, resetTo, switchTo }: 
     );
     return () => clearTimeout(t);
   }, [root, rev, file, query, by, ctx.refs]); // eslint-disable-line
+  const begun = useRef(false);
   useEffect(() => {
+    if (!begun.current) return void (begun.current = true);
     count.current = PAGE;
     setSel("");
     setPicked(new Set());
@@ -86,6 +95,14 @@ export function GitLog({ ctx, rev, file, onAll, newBranch, resetTo, switchTo }: 
       }, () => setMore(false))
       .finally(() => (loading.current = false));
   }, [last, more, list]); // eslint-disable-line
+
+  // Back from somewhere else: at the same commit.
+  const shown = useRef(false);
+  useEffect(() => {
+    if (!list || shown.current) return;
+    shown.current = true;
+    if (at) virt.scrollToIndex(at, { align: "center" });
+  }, [list]); // eslint-disable-line
 
   const go = (to: number, extend = false) => {
     const i = Math.max(0, Math.min(to, rows.length - 1));
@@ -118,7 +135,8 @@ export function GitLog({ ctx, rev, file, onAll, newBranch, resetTo, switchTo }: 
       run: () => void ctx.act("取り込んでいます", { do: "cherryPick", ids: many.map((m) => m.id), merge, keep }, `${what}を${done}`),
     });
     const picks = [pick("コミットする（チェリーピック）", "commit", "取り込みました"), pick("ステージまで（コミットしない）", "staged", "ステージに取り込みました"), pick("作業ファイルだけ", "files", "作業ファイルに取り込みました")];
-    if (many.length > 1) return openMenu(to, picks);
+    const side = (c: GitCommit): [string, string] => [c.id, `${c.id.slice(0, 7)} ${c.subject}`];
+    if (many.length > 1) return openMenu(to, [...picks, null, { label: `この 2 つを比べる${many.length > 2 ? "（最初と最後）" : ""}`, run: () => compare(side(many[0]), side(many.at(-1)!)) }]);
     openMenu(to, [
       ...c.refs.filter((r) => (r.kind === "branch" && !r.current) || r.kind === "remote").map((r) => ({ label: `「${r.name}」に切り替える`, run: () => switchTo(r.name, r.kind === "remote") })),
       null,
@@ -126,10 +144,16 @@ export function GitLog({ ctx, rev, file, onAll, newBranch, resetTo, switchTo }: 
       null,
       { label: "この変更を打ち消すコミットを作る（revert）", run: () => void ctx.act("打ち消しています", { do: "revert", id: c.id, merge }, `「${c.subject}」を打ち消しました`) },
       null,
+      { label: "今のファイルと比べる", run: () => compare(side(c), ["", "今のファイル"]) },
+      { label: "この時点の全ファイルをフォルダで開く", run: () => openFolder(c, false) },
+      { label: "この時点の全ファイルを zip に書き出す…", run: () => openFolder(c, true) },
+      null,
       { label: "ここから新しいブランチ…", run: () => newBranch(c.id, `「${c.subject}」`) },
       { label: "タグを付ける…", run: () => ask({ title: "タグを付ける", message: `「${c.subject}」に付けます`, input: { value: "", placeholder: "v1.0.0" }, confirmLabel: "付ける", onConfirm: (name) => void (name.trim() && ctx.act("タグを付けています", { do: "tag", name: name.trim(), at: c.id })) }) },
       { label: "この時点に切り替える（ブランチなし）", run: () => void ctx.act("切り替えています", { do: "detach", id: c.id }) },
       null,
+      { label: "ここから新しいほうのコミットを整理…（並べ替え・まとめる・直す）", disabled: merge || !!ctx.refs.state, run: () => rewrite(c) },
+      { label: `${where}を、この上に載せ替える（rebase）…`, disabled: c.id === headId || !!ctx.refs.state, run: () => rebase(c.id, c.subject) },
       { label: `${where}をここまで戻す（変更は残す）…`, disabled: c.id === headId, run: () => resetTo(c.id, c.subject, false) },
       { label: `${where}をここまで戻す（変更も外す）…`, danger: true, disabled: c.id === headId, run: () => resetTo(c.id, c.subject, true) },
       null,

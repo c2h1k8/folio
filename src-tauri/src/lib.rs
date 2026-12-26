@@ -13,6 +13,7 @@ mod dragout;
 mod dropon;
 mod fs_ops;
 mod git;
+mod gitedit;
 mod gitlog;
 mod grep;
 mod icons;
@@ -208,6 +209,16 @@ pub fn run() {
             gitlog::git_refs,
             gitlog::git_do,
             gitlog::git_patch,
+            gitedit::git_lines,
+            gitedit::git_settle,
+            gitedit::git_messages,
+            gitedit::git_blame,
+            gitedit::git_between,
+            gitedit::git_between_sides,
+            gitedit::git_rewrite,
+            gitedit::git_folder,
+            gitedit::git_init,
+            gitedit::git_clone,
             gitlog::git_patch_info,
             git::git_sides,
             git::git_stage,

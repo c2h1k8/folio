@@ -1296,3 +1296,28 @@ button.o-from:hover { color: var(--accent); text-decoration: underline; }
 .git-keys section div { display: flex; align-items: baseline; gap: 10px; padding: 3px 0; }
 .git-keys kbd { flex: none; min-width: 54px; text-align: center; }
 .dialog.git { position: relative; }
+.diff-row.picked { box-shadow: inset 3px 0 0 var(--accent), inset 0 0 0 100vw var(--accent-soft); }
+.diff-row.cursor .diff-no { color: var(--text); }
+.git-hint { color: var(--dim); font-size: 11.5px; }
+
+/* Who wrote each line */
+.git-blame { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-2); }
+.blame-row { position: absolute; left: 0; right: 0; top: 0; display: grid; grid-template-columns: 300px 48px minmax(0, 1fr); font-size: 12px; line-height: 20px; cursor: default; }
+.blame-row.on { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.blame-row.kin { background: var(--panel); }
+.blame-row.first { border-top: 1px solid var(--line); }
+.blame-who { display: flex; gap: 8px; padding: 0 10px; font-size: 11px; color: var(--dim); border-right: 1px solid var(--line); white-space: nowrap; }
+.blame-who b { flex: 1; min-width: 0; font-weight: 400; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+.blame-who span { max-width: 84px; overflow: hidden; text-overflow: ellipsis; }
+.blame-text { padding: 0 8px; font-family: var(--mono); white-space: pre-wrap; word-break: break-all; tab-size: 4; min-height: 20px; }
+
+/* Commits being put in order */
+.git-todo { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px; }
+.git-todo textarea { flex: 1; height: auto; min-height: 0; padding: 10px; resize: none; font: inherit; line-height: 1.55; }
+.todo-row { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 6px; cursor: default; }
+.todo-row:hover { background: var(--panel); }
+.todo-row.on { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.todo-row select { flex: none; width: 178px; height: 24px; font-family: var(--sans); font-size: 11.5px; }
+.todo-row.drop .git-subject { text-decoration: line-through; color: var(--dim); }
+.todo-row.into .git-subject { padding-left: 18px; color: var(--dim); }
+.git-url { margin-left: 8px; font-size: 10.5px; color: var(--dim); }
