@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dateLabel, gridRows, moveInGrid } from "../src/dateLabels.ts";
@@ -67,4 +68,17 @@ test("text in the accent colour can be read on every theme", () => {
     }
   // One that can be read already stays as it is.
   assert.equal(accentText("#f5b454", PALETTES.dark[0]), "#f5b454");
+});
+
+test("the fixed colours of text can be read on every light theme", () => {
+  const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const found = [
+    ...css.matchAll(/--(?:mark|ok|err)-text: (#[0-9a-f]{6})/g),
+    ...css.matchAll(/\[data-theme="light"\] \.(?:git-|hl )[^\n]*?color: (#[0-9a-f]{6})/g),
+  ].map((m) => m[1]);
+  assert.equal(found.length, 14);
+  for (const h of found)
+    for (const c of PALETTES.light)
+      for (const on of [c.bg2, c.panel, c.panel2]) assert.ok(contrast(rgb(h), rgb(on)) >= 4.5, `${h} on ${c.label} ${on}: ${contrast(rgb(h), rgb(on)).toFixed(2)}`);
 });
