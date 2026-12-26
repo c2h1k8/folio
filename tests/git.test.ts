@@ -53,3 +53,13 @@ test("git: commits put in order", async () => {
   assert.deepEqual(todoFor(items).map((x) => [x.id, x.how, x.message]), [["a", "pick", "A"], ["b", "pick", null], ["c", "fixup", null], ["d", "drop", null], ["e", "fixup", "b\n\ne"]]);
   assert.equal(leaderOf([t("b", "pick"), t("a", "squash")], 1), -1);
 });
+
+test("git: the pages on the site", async () => {
+  const { hostOf } = await import("../src/gitHost.ts");
+  for (const u of ["https://github.com/o/r.git", "https://me:secret@github.com/o/r", "git@github.com:o/r.git", "ssh://git@github.com:22/o/r.git/"]) assert.equal(hostOf(u)!.repo, "https://github.com/o/r");
+  assert.equal(hostOf("git@github.com:o/r.git")!.propose!("feature/検索"), "https://github.com/o/r/compare/feature/%E6%A4%9C%E7%B4%A2?expand=1");
+  assert.equal(hostOf("https://gitlab.example.com/a/b/c.git")!.commit("1a"), "https://gitlab.example.com/a/b/c/-/commit/1a");
+  assert.equal(hostOf("git@ssh.dev.azure.com:v3/o/p/r")!.repo, "https://dev.azure.com/o/p/_git/r");
+  assert.equal(hostOf("https://code.example.com/o/r.git")!.file, null);
+  for (const u of ["", "/srv/r.git", "C:\\src\\r", "../r", "file:///srv/r"]) assert.equal(hostOf(u), null, u);
+});

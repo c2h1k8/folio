@@ -1,6 +1,7 @@
 import { watchServers } from "./sftp";
 import { watchShelves } from "./shelf";
 import { DiffView } from "./components/DiffView";
+import { GitRepos } from "./components/GitRepos";
 import { GitView } from "./components/GitView";
 import { watchNews } from "./news";
 import { loadHistory } from "./undo";
@@ -133,6 +134,7 @@ export default function App() {
       <SearchView />
       <SettingsView />
       <GitView />
+        <GitRepos />
       <DialogView />
       <FolderPicker />
       <ImageBatch />

@@ -134,7 +134,7 @@ pub struct Changes {
     files: Vec<Change>,
 }
 
-fn changes(out: &str) -> Vec<Change> {
+pub fn changes(out: &str) -> Vec<Change> {
     let mut list = Vec::new();
     let mut recs = out.split('\0');
     while let Some(rec) = recs.next() {
@@ -267,8 +267,23 @@ pub async fn git_restore(root: String, files: Vec<String>) -> Result<(), String>
 }
 
 #[tauri::command]
-pub async fn git_commit(root: String, message: String, amend: bool) -> Result<(), String> {
-    blocking(move || run(Path::new(&root), &[&["commit", "-q", "-m", &message][..], if amend { &["--amend"] } else { &[] }].concat()).map(|_| ())).await
+pub async fn git_commit(root: String, message: String, amend: bool, options: Vec<String>) -> Result<(), String> {
+    blocking(move || {
+        let mut args = vec!["commit", "-q", "-m", &message];
+        if amend {
+            args.push("--amend");
+        }
+        for o in &options {
+            args.push(match o.as_str() {
+                "noVerify" => "--no-verify",
+                "signoff" => "--signoff",
+                "sign" => "-S",
+                _ => return Err("知らない設定です".into()),
+            });
+        }
+        run(Path::new(&root), &args).map(|_| ())
+    })
+    .await
 }
 
 /// Push, or pull without making a merge. A new branch gets its counterpart on origin.
@@ -307,7 +322,7 @@ mod tests {
         wait(git_stage(root.clone(), f(), false)).unwrap();
         assert_eq!(status(), ["[a] 表.txt||?"]);
         wait(git_stage(root.clone(), f(), true)).unwrap();
-        tauri::async_runtime::block_on(git_commit(root.clone(), "最初".into(), false)).unwrap();
+        tauri::async_runtime::block_on(git_commit(root.clone(), "最初".into(), false, vec!["signoff".into()])).unwrap();
         std::fs::write(dir.join("[a] 表.txt"), "2\n").unwrap();
         let c = || ChangeRef { path: "[a] 表.txt".into(), old: None, index: "".into(), work: "M".into() };
         let sides = |staged| tauri::async_runtime::block_on(git_sides(root.clone(), c(), staged)).unwrap();

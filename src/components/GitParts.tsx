@@ -1,5 +1,6 @@
 /** What the parts of the Git view share. */
-import type { GitAction, GitChange, GitChanges, GitRefs } from "../api";
+import type { GitAction, GitChange, GitChanges, GitExtras, GitMore, GitRefs } from "../api";
+import type { Host } from "../gitHost";
 import { isWindows, join } from "../platform";
 import { useStore } from "../store";
 import type { MenuItemDef } from "../types";
@@ -16,6 +17,12 @@ export interface GitCtx {
   keys: React.RefObject<((e: React.KeyboardEvent) => boolean) | null>;
   focus: () => void;
   /** Asks where, and writes a patch: of a commit or stash (`id`), or of changes in `files`. */
+  /** Null until it has been read. */
+  extras: GitExtras | null;
+  more: (what: string, action: GitMore, done?: string) => Promise<string>;
+  /** The site the repository is on. */
+  web: Host | null;
+  openWeb: (url: string) => void;
   blame: (path: string, at?: string) => void;
   makePatch: (name: string, what: { id?: string; stash?: boolean; files?: string[] }) => void;
 }
@@ -23,6 +30,8 @@ export interface GitCtx {
 export const MARK: Record<string, [string, string]> = {
   M: ["mod", "変更"], T: ["mod", "種類の変更"], A: ["add", "追加"], C: ["add", "コピー"], D: ["del", "削除"], R: ["mod", "名前の変更"], "?": ["new", "新しいファイル"], U: ["conflict", "競合（両方で変更）"],
 };
+/** (Git takes no spaces in the name of a branch.) */
+export const branchName = (typed: string) => typed.trim().replace(/\s+/g, "-");
 export const nameOf = (p: string) => p.replace(/\/$/, "").split("/").pop()!;
 export const nativePath = (root: string, p: string) => join(root, isWindows ? p.replace(/\//g, "\\") : p);
 export const ask = (dialog: NonNullable<ReturnType<typeof useStore.getState>["dialog"]>) => useStore.getState().set({ dialog });

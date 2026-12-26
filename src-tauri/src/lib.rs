@@ -15,6 +15,7 @@ mod fs_ops;
 mod git;
 mod gitedit;
 mod gitlog;
+mod gitrepo;
 mod grep;
 mod icons;
 mod jobs;
@@ -209,6 +210,12 @@ pub fn run() {
             gitlog::git_refs,
             gitlog::git_do,
             gitlog::git_patch,
+            gitrepo::git_extras,
+            gitrepo::git_subtrees,
+            gitrepo::git_merged,
+            gitrepo::git_more,
+            gitrepo::git_overview,
+            gitrepo::git_find,
             gitedit::git_lines,
             gitedit::git_settle,
             gitedit::git_messages,

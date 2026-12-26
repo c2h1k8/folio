@@ -184,6 +184,34 @@ export interface GitServer { name: string; url: string }
 /** Who wrote each line (gitedit.rs). `id` is "" for what isn't committed yet. */
 export interface GitWriter { id: string; author: string; at: number; subject: string; path: string; before: [string, string] | null }
 export interface GitBlame { commits: GitWriter[]; lines: [number, string][] }
+/** What there is around a repository (gitrepo.rs). */
+export interface GitFlow { main: string; develop: string; feature: string; release: string; hotfix: string; tag: string }
+export interface GitExtras {
+  submodules: { path: string; url: string; state: "new" | "moved" | "clash" | ""; id: string }[];
+  worktrees: { path: string; branch: string; here: boolean; main: boolean }[];
+  flow: GitFlow | null;
+  lfs: boolean;
+  lfsPatterns: string[];
+  name: string;
+  email: string;
+  own: boolean;
+  template: string;
+  diffTool: string;
+  mergeTool: string;
+}
+export type GitMore =
+  | { do: "submoduleAdd"; url: string; path: string }
+  | { do: "submoduleUpdate"; path: string; latest: boolean }
+  | { do: "submoduleRemove" | "worktreeRemove"; path: string; force: boolean }
+  | { do: "subtree"; how: "add" | "pull" | "push"; path: string; url: string; branch: string }
+  | { do: "worktreeAdd"; path: string; branch: string; create: boolean }
+  | { do: "lfsTrack" | "lfsUntrack"; pattern: string }
+  | { do: "lfsPull" }
+  | { do: "flowInit"; flow: GitFlow }
+  | { do: "flowStart" | "flowFinish"; kind: string; name: string }
+  | { do: "user"; name: string; email: string }
+  | { do: "tool"; file: string; staged: boolean; merge: boolean };
+export interface GitGlance { root: string; branch: string; ahead: number; behind: number; changes: number; clashes: number; at: number; subject: string; url: string; error: string }
 export interface GitStash { index: number; id: string; at: number; message: string }
 export interface GitRefs {
   branches: GitBranch[];
@@ -319,7 +347,13 @@ export const api = {
   gitSides: (root: string, file: GitChange, staged: boolean) => invoke<[string | null, string | null]>("git_sides", { root, file, staged }),
   gitStage: (root: string, files: string[], on: boolean) => invoke<void>("git_stage", { root, files, on }),
   gitRestore: (root: string, files: string[]) => invoke<void>("git_restore", { root, files }),
-  gitCommit: (root: string, message: string, amend: boolean) => invoke<void>("git_commit", { root, message, amend }),
+  gitCommit: (root: string, message: string, amend: boolean, options: string[]) => invoke<void>("git_commit", { root, message, amend, options }),
+  gitExtras: (root: string) => invoke<GitExtras>("git_extras", { root }),
+  gitSubtrees: (root: string) => invoke<string[]>("git_subtrees", { root }),
+  gitMerged: (root: string) => invoke<string[]>("git_merged", { root }),
+  gitMore: (root: string, action: GitMore) => invoke<void>("git_more", { root, action }),
+  gitOverview: (roots: string[], fetch: boolean) => invoke<GitGlance[]>("git_overview", { roots, fetch }),
+  gitFind: (path: string) => invoke<string[]>("git_find", { path }),
   gitLog: (root: string, opts: GitLogOpts) => invoke<GitCommit[]>("git_log", { root, opts }),
   gitCommitInfo: (root: string, id: string, stash: boolean) => invoke<GitCommitInfo>("git_commit_info", { root, id, stash }),
   gitCommitSides: (root: string, id: string, file: GitChange, now: boolean) => invoke<[string | null, string | null]>("git_commit_sides", { root, id, file, now }),
