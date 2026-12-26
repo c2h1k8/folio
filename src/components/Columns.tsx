@@ -11,6 +11,7 @@ import { dragJustEnded, dropAttrs } from "../dnd";
 import { ROW_HEIGHT } from "../settings";
 import { useStore } from "../store";
 import type { Entry, Listing, Tab } from "../types";
+import { EntryName } from "./Name";
 import { formatDate, formatSize, visibleEntries } from "../view";
 import { FileIcon, iconUrl, thumbUrl, useThumbSource } from "./Icon";
 import { RenameInput, TagDots } from "./FileList";
@@ -130,7 +131,7 @@ function MainColumn({ tab, entries, active, marked, onRowClick, onContext, onRow
                 }}
               >
                 <FileIcon entry={e} />
-                {tab.renaming === e.path ? <RenameInput tabId={tab.id} entry={e} /> : <span className="name">{e.name}</span>}
+                {tab.renaming === e.path ? <RenameInput tabId={tab.id} entry={e} /> : <EntryName name={e.name} isDir={e.isDir} filter={tab.filter} />}
                 {settings.showTags && e.tags && e.tags.length > 0 && <TagDots tags={e.tags} />}
                 {e.isDir && <span className="col-chev">›</span>}
               </div>
@@ -168,7 +169,7 @@ function SideList(props: { entries: Entry[]; loading: boolean; highlight?: strin
               onClick={() => !dragJustEnded() && props.onOpen(e)}
             >
               <FileIcon entry={e} />
-              <span className="name">{e.name}</span>
+              <EntryName name={e.name} isDir={e.isDir} />
               {e.isDir && <span className="col-chev">›</span>}
             </div>
           );

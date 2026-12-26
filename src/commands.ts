@@ -91,6 +91,7 @@ export const COMMANDS: Command[] = [
   { id: "compare-clear", category: "ペイン", title: "比較の表示を消す", keys: ["= x"], run: () => O.clearCompare() },
   { id: "view-grid", category: "表示", title: "一覧 / サムネイル表示を切り替え", keys: ["v g"], run: () => A.toggleGrid() },
   { id: "view-columns", category: "表示", title: "一覧 / カラム表示を切り替え", keys: ["v c"], run: () => A.toggleColumns() },
+  { id: "view-flat", category: "表示", title: "サブフォルダの中のファイルも 1 つの一覧で表示 / 戻す", keys: ["v f"], run: () => A.toggleFlat() },
   { id: "view-list", category: "表示", title: "表示: 一覧", keys: ["v l"], run: () => A.setTabView(A.current().tab.id, "list") },
   { id: "folder-view-forget", category: "表示", title: "このフォルダの並び順・表示の記憶を消す", keys: [], run: A.forgetFolderView },
   { id: "workspace-save", category: "ワークスペース", title: "ワークスペースとして保存…", keys: ["w s"], run: () => O.saveWorkspace() },

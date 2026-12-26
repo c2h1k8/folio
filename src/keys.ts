@@ -3,6 +3,7 @@ import { useJobs } from "./jobs";
 import { bindingsOf, chordOf, COMMANDS, runCommand } from "./commands";
 import { composing } from "./platform";
 import { useStore } from "./store";
+import { dropSuggestion, suggested } from "./suggest";
 import type { Settings } from "./types";
 
 const S = () => useStore.getState();
@@ -66,6 +67,14 @@ export function onKeyDown(e: KeyboardEvent) {
 
   const chord = chordOf(e);
   if (!chord) return;
+  // Ghost names on show: Tab takes them, Esc drops them (before their usual meaning).
+  if (!pending.length && !s.menu && !s.previewModal && (chord === "tab" || chord === "escape") && suggested(t).length) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (chord === "tab") void A.acceptSuggestion(t.id);
+    else dropSuggestion(t.id);
+    return;
+  }
   // The menu takes ↑ ↓ Enter Esc itself; any other key closes it and does what it always does.
   if (s.menu) s.set({ menu: null });
   if (e.key === "ContextMenu") swallowNativeMenu();

@@ -167,7 +167,15 @@ kbd {
 .row.cut { opacity: .4; }
 .row.drop { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 .c-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name { display: flex; min-width: 0; overflow: hidden; white-space: pre; }
+.name-cut { flex: 0 1 auto; min-width: 1.6em; overflow: hidden; text-overflow: ellipsis; }
+.name-cut.short { flex: none; min-width: 0; }
+.name-keep { flex: none; }
+.name mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 2px; }
+.ghost-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; color: var(--accent); opacity: .75; font-style: italic; animation: fade .18s; }
+.suggest { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 12px; border-top: 1px solid var(--line); background: var(--accent-soft); font-size: 12px; animation: slide .16s; }
+.suggest-text { flex: none; white-space: nowrap; }
+.suggest-sample { flex: 1; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
 .rename {
   flex: 1; min-width: 0; height: 22px; padding: 0 6px; margin-left: -6px; border-radius: 5px; outline: none;
   background: var(--bg); border: 1px solid var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); user-select: text;
@@ -759,7 +767,7 @@ select.text-input { appearance: auto; }
 .empty-hint { margin-top: 12px !important; font-size: 11.5px; color: var(--dim); }
 
 /* light theme: the accent is pale on white, so text drawn in it is darkened */
-[data-theme="light"] :is(.preview-md a, .search-name mark, .flist-head .arrow, .search-head .arrow, .search-head-reset, .opt.on, .key-changed, .token, .help-grid code, .filter-slash, .launcher-enter, .git-ab, .key-recording) { color: color-mix(in srgb, var(--accent) 58%, #000); }
+[data-theme="light"] :is(.ghost-name, .preview-md a, .search-name mark, .flist-head .arrow, .search-head .arrow, .search-head-reset, .opt.on, .key-changed, .token, .help-grid code, .filter-slash, .launcher-enter, .git-ab, .key-recording) { color: color-mix(in srgb, var(--accent) 58%, #000); }
 [data-theme="light"] .k-folder { color: color-mix(in srgb, var(--accent) 75%, #000); }
 .palette-foot { padding: 7px 14px; font-size: 11px; color: var(--dim); border-top: 1px solid var(--line); }
 .palette-foot kbd { margin-right: 4px; }
@@ -971,6 +979,8 @@ button.crumb-sep:hover { color: var(--text); background: var(--panel-2); }
 .view-switch button { width: 22px; height: 20px; display: grid; place-items: center; border-radius: 5px; color: var(--dim); }
 .view-switch button:hover { color: var(--text-2); background: var(--panel-2); }
 .view-switch button.on { color: var(--accent); background: var(--accent-soft); }
+.view-switch .flat-toggle { position: relative; margin-left: 9px; }
+.view-switch .flat-toggle::before { content: ""; position: absolute; left: -5px; top: 4px; bottom: 4px; width: 1px; background: var(--line-2); }
 @container (max-width: 380px) { .view-switch { display: none; } }
 
 /* tab groups */

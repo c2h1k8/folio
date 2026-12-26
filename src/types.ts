@@ -163,6 +163,8 @@ export interface Tab {
   /** Folders opened in place in the list (▸): path → its entries (null while loading). */
   expanded?: Record<string, Entry[] | null>;
   git?: import("./api").GitInfo | null;
+  /** Names offered for the other files after a few renames by hand (path → new name). */
+  suggest?: Record<string, string>;
   pinned: boolean;
   /** Id of the tab group it belongs to (in its pane). */
   group?: string;
@@ -243,6 +245,8 @@ export interface Settings {
   statusHints: boolean;
   /** Remember sort and view per folder. */
   rememberFolderViews: boolean;
+  /** After two renames alike, offer the same for the rest (Tab takes it). */
+  predictRename: boolean;
   /** Folder (normalized path) → its sort and view. */
   folderViews: Record<string, FolderView>;
   /** Dragging files over a folder for a moment opens it. */

@@ -13,6 +13,8 @@ import { depthOf, formatDate, formatSize, visibleEntries } from "../view";
 import * as D from "../disktools";
 import { FileIcon, iconUrl, thumbUrl, useThumbSource } from "./Icon";
 import { ColumnsView } from "./Columns";
+import { EntryName } from "./Name";
+import { suggested } from "../suggest";
 
 /** Paths Explorer's own menu can be shown for (real files, not views or zip contents). */
 function shellMenuPaths(entry: Entry | undefined): string[] | null {
@@ -101,6 +103,7 @@ export function fileMenu(entry: Entry | undefined, keyboard = false): (MenuItemD
     ...(entry ? [{ label: "フォルダを選んでコピー…", cmd: "copy-to", run: () => A.transferTo(false) }, { label: "フォルダを選んで移動…", cmd: "move-to", run: () => A.transferTo(true) }] : []),
     { label: "フォルダのサイズを計算", cmd: "dir-size", run: () => void A.computeDirSizes() },
     { label: "容量の内訳", cmd: "usage", run: () => void D.showUsage() },
+    ...(A.canFlat(here) ? [{ label: A.flatRoot(here) ? "元のフォルダの表示に戻す" : "サブフォルダの中も 1 つの一覧で表示", cmd: "view-flat", run: A.toggleFlat }] : []),
     { label: "重複ファイルを探す", cmd: "dupes", run: D.findDuplicates },
     null,
     { label: "新規フォルダ", cmd: "mkdir", run: () => void A.newFolder() },
@@ -302,8 +305,9 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                     {tab.renaming === entry.path ? (
                       <RenameInput tabId={tab.id} entry={entry} />
                     ) : (
-                      <span className="name">{entry.name}</span>
+                      <EntryName name={entry.name} isDir={entry.isDir} filter={tab.filter} />
                     )}
+                    {tab.suggest?.[entry.path] && tab.renaming !== entry.path && <span className="ghost-name">→ {tab.suggest[entry.path]}</span>}
                     {settings.showTags && entry.tags && entry.tags.length > 0 && <TagDots tags={entry.tags} />}
                     {entry.group && <span className="dup-badge" title="同じ中身のファイルのグループ">#{entry.group}</span>}
                     {entry.dir && <span className="row-dir" title={entry.dir}>{entry.dir}</span>}
@@ -580,6 +584,15 @@ export function RenameInput({ tabId, entry }: { tabId: string; entry: Entry }) {
         if (composing(e)) return;
         if (e.key === "Enter") finish(true);
         if (e.key === "Escape") finish(false);
+        // Going down the list with ↓, the rest is offered: Tab on an unchanged name takes it.
+        if (e.key === "Tab" && !e.shiftKey && e.currentTarget.value === entry.name) {
+          const t = useStore.getState().findTab(tabId);
+          if (t && suggested(t).length) {
+            e.preventDefault();
+            finish(false);
+            void A.acceptSuggestion(tabId);
+          }
+        }
         // ↑ / ↓: keep this name and rename the item above / below
         if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
           e.preventDefault();

@@ -6,6 +6,8 @@ import { composing } from "../platform";
 import { useStore } from "../store";
 import type { Pane as PaneT, Tab } from "../types";
 import { formatSize, visibleEntries } from "../view";
+import { bindingsOf, formatBinding } from "../commands";
+import { dropSuggestion, suggested } from "../suggest";
 import * as G from "../tabgroups";
 import { childOnPath, crumbMenu } from "../power";
 import type { MenuItemDef, ViewMode } from "../types";
@@ -20,6 +22,7 @@ export function Pane({ pane, index }: { pane: PaneT; index: number }) {
       <PathBar tab={tab} paneIdx={index} />
       {tab.offline && <OfflineBanner tab={tab} />}
       <FileList paneIdx={index} tab={tab} active={active} />
+      <SuggestBar tab={tab} />
       <Footer tab={tab} />
       <span className="pane-num">{index + 1}</span>
     </section>
@@ -30,9 +33,11 @@ export function Pane({ pane, index }: { pane: PaneT; index: number }) {
 function virtualTitle(path: string) {
   const u = new URL(path.replace("folio://", "http://x/"));
   const q = u.searchParams;
+  if (u.pathname === "/flat") return flatTitle(path);
   return u.pathname === "/tag" ? `タグ: ${q.get("name")}` : (q.get("title") ?? `検索: ${q.get("q")}`);
 }
-const tabTitle = (t: Tab) => t.listing?.crumbs.at(-1)?.name || (t.path.startsWith("folio://") ? virtualTitle(t.path) : "") || t.path.split(/[\\/]/).filter(Boolean).pop() || t.path;
+const flatTitle = (path: string) => `${A.flatRoot(path)?.split(/[\\/]/).filter(Boolean).pop() ?? "/"}（中も）`;
+const tabTitle = (t: Tab) => (A.flatRoot(t.path) ? flatTitle(t.path) : "") || t.listing?.crumbs.at(-1)?.name || (t.path.startsWith("folio://") ? virtualTitle(t.path) : "") || t.path.split(/[\\/]/).filter(Boolean).pop() || t.path;
 
 function PinIcon() {
   return (
@@ -310,16 +315,34 @@ function ViewIcon({ view }: { view: ViewMode }) {
 }
 
 /** List / columns / thumbnails, at the end of the path bar. */
-function ViewSwitch({ tab }: { tab: Tab }) {
+function ViewSwitch({ tab, paneIdx }: { tab: Tab; paneIdx: number }) {
   const thumbs = useStore((s) => s.settings.thumbnails);
-  const cur = tab.view ?? "list";
+  const flat = !!A.flatRoot(tab.path);
+  // (Columns go folder by folder: there are none in a flat view, which then shows as a list.)
+  const cur = flat && tab.view === "columns" ? "list" : (tab.view ?? "list");
+  const key = bindingsOf("view-flat")[0];
+  const flatLabel = flat ? "元のフォルダの表示に戻す" : "サブフォルダの中も 1 つの一覧で表示";
   return (
     <div className="view-switch" onDoubleClick={(e) => e.stopPropagation()}>
-      {VIEWS.filter((v) => v.id !== "grid" || thumbs).map((v) => (
+      {VIEWS.filter((v) => (v.id !== "grid" || thumbs) && (v.id !== "columns" || !flat)).map((v) => (
         <button key={v.id} className={cur === v.id ? "on" : ""} title={`${v.label}表示`} onClick={() => A.setTabView(tab.id, v.id)}>
           <ViewIcon view={v.id} />
         </button>
       ))}
+      {A.canFlat(tab.path) && (
+        <button
+          className={`flat-toggle${flat ? " on" : ""}`}
+          aria-pressed={flat}
+          aria-label={flatLabel}
+          title={key ? `${flatLabel}（${formatBinding(key)}）` : flatLabel}
+          onClick={() => { useStore.getState().setActivePane(paneIdx); A.toggleFlat(); }}
+        >
+          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden>
+            {/* A folder's branches, drawn together into lines of one list. */}
+            <path d="M2.5 2v10.5M2.5 4h3M2.5 8.2h3M2.5 12.5h3M8 4h6M8 8.2h6M8 12.5h6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+          </svg>
+        </button>
+      )}
     </div>
   );
 }
@@ -382,8 +405,24 @@ function PathBar({ tab, paneIdx }: { tab: Tab; paneIdx: number }) {
         </div>
       )}
       {tab.polled && !tab.offline && !tab.path.startsWith("folio://") && <span className="badge" title="変更通知が使えない場所のため、数秒ごとに自動更新します（ネットワーク共有など）">NET</span>}
-      {!tab.editingPath && !tab.path.startsWith("folio://") && <ViewSwitch tab={tab} />}
+      {!tab.editingPath && (!tab.path.startsWith("folio://") || A.flatRoot(tab.path)) && <ViewSwitch tab={tab} paneIdx={paneIdx} />}
       {tab.loading && tab.listing && <span className="path-loading" aria-hidden />}
+    </div>
+  );
+}
+
+/** The rest of the renames, as offered (the new names are shown in the list). */
+function SuggestBar({ tab }: { tab: Tab }) {
+  useStore((s) => s.settings); // what is on the list depends on them
+  const items = suggested(tab);
+  if (!items.length) return null;
+  return (
+    <div className="suggest" role="status">
+      <span className="suggest-text">残り <b>{items.length}</b> 件も同じように変更</span>
+      {/* (On the left: messages come up over the right end.) */}
+      <button className="btn small primary" onClick={() => void A.acceptSuggestion(tab.id)}>確定 <kbd>Tab</kbd></button>
+      <button className="btn small" onClick={() => dropSuggestion(tab.id)}>やめる <kbd>Esc</kbd></button>
+      <span className="suggest-sample">{items[0].name} → {items[0].to}</span>
     </div>
   );
 }

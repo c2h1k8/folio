@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "test": "node --test tests/predict.test.ts",
     "tauri": "tauri",
     "app": "tauri dev --config src-tauri/tauri.dev.conf.json"
   },
