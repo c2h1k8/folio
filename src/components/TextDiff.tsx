@@ -107,12 +107,12 @@ export function useTextDiff(texts: [string[], string[]] | null, alwaysOnly = fal
     return true;
   };
   const buttons = (
-      <>
+      <span className="diff-buttons">
         <label className="check small"><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} />違うところだけ <kbd>o</kbd></label>
         <label className="check small"><input type="checkbox" checked={space} onChange={(e) => setSpace(e.target.checked)} />空白の違いを無視 <kbd>w</kbd></label>
         <button className="btn" disabled={!changes.length} onClick={() => step(-1)}>前へ <kbd>p</kbd></button>
         <button className="btn" disabled={!changes.length} onClick={() => step(1)}>次へ <kbd>n</kbd></button>
-      </>
+      </span>
   );
   const body = (
     <div ref={scroll} className="diff-body">

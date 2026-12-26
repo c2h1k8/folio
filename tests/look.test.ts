@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dateLabel, gridRows, moveInGrid } from "../src/dateLabels.ts";
-import { PALETTES } from "../src/palettes.ts";
+import { accentGrounds, accentText, contrast, PALETTES } from "../src/palettes.ts";
 
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime();
 
@@ -56,4 +56,15 @@ test("every theme can be read: 4.5 to 1 for text on its surfaces", () => {
         // (The standard light theme's faintest text on its darkest surface is 4.1.)
         assert.ok(ratio >= (c.id ? 4.5 : 4), `${c.label} ${text} on ${on}: ${ratio.toFixed(2)}`);
       }
+});
+
+test("text in the accent colour can be read on every theme", () => {
+  for (const accent of ["#8ea2ff", "#b48cff", "#5fd4a8", "#4cc9f0", "#f5b454", "#ff7a90", "#e8e8e8", "#101040", "#ffff00"])
+    for (const c of [...PALETTES.dark, ...PALETTES.light]) {
+      const t = accentText(accent, c);
+      const rgb = [1, 3, 5].map((i) => parseInt(t.slice(i, i + 2), 16));
+      for (const g of accentGrounds(accent, c)) assert.ok(contrast(rgb, g) >= 4.5, `${accent} → ${t} on ${c.label}: ${contrast(rgb, g).toFixed(2)}`);
+    }
+  // One that can be read already stays as it is.
+  assert.equal(accentText("#f5b454", PALETTES.dark[0]), "#f5b454");
 });

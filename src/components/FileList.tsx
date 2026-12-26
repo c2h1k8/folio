@@ -615,7 +615,7 @@ function ColumnHeader({ tab, cols }: { tab: Tab; cols: typeof COLUMNS }) {
     <button
       key={key}
       className={`${cls}${tab.sort.key === key ? " sorted" : ""}`}
-      onClick={() => A.setTabSort(tab.id, { key, asc: tab.sort.key === key ? !tab.sort.asc : true })}
+      onClick={() => A.setTabSort(tab.id, A.nextSort(tab.sort, key))}
     >
       {label}
       {tab.sort.key === key && <span className="arrow">{tab.sort.asc ? "↑" : "↓"}</span>}

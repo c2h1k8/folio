@@ -56,3 +56,28 @@ export function applyPalette(root: HTMLElement, dark: boolean, id: string) {
   if (c.id) root.style.setProperty("--glass", `color-mix(in srgb, ${dark ? c.panel2 : c.panel} 96%, transparent)`);
   else root.style.removeProperty("--glass");
 }
+
+const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const mix = (a: number[], b: number[], part: number) => a.map((v, i) => v * part + b[i] * (1 - part));
+const light = (c: number[]) => {
+  const [r, g, b] = c.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+export const contrast = (a: number[], b: number[]) => {
+  const [x, y] = [light(a), light(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+/** What accent-coloured text stands on: the theme's surfaces, plain and tinted with the accent. */
+export const accentGrounds = (accent: string, on: Palette) => [on.bg2, on.panel, on.panel2].flatMap((c) => [rgb(c), mix(rgb(accent), rgb(c), 0.16)]);
+
+/** The accent for text and icons: darker (or lighter, on dark) by as much as it takes to be read. */
+export function accentText(accent: string, on: Palette): string {
+  const to = light(rgb(on.panel)) > 0.4 ? [0, 0, 0] : [255, 255, 255];
+  const grounds = accentGrounds(accent, on);
+  let c = rgb(accent);
+  for (let part = 1; part >= 0; part -= 0.04) {
+    c = mix(rgb(accent), to, part).map(Math.round);
+    if (grounds.every((g) => contrast(c, g) >= 4.5)) break;
+  }
+  return `#${c.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}

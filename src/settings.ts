@@ -1,4 +1,4 @@
-import { applyPalette } from "./palettes";
+import { accentText, applyPalette, paletteOf } from "./palettes";
 import { api } from "./api";
 import type { Settings } from "./types";
 
@@ -197,6 +197,7 @@ export function applyAppearance(s: Settings) {
   root.dataset.theme = dark ? "dark" : "light";
   applyPalette(root, dark, dark ? s.darkPalette : s.lightPalette);
   root.style.setProperty("--accent", s.accent);
+  root.style.setProperty("--accent-text", accentText(s.accent, paletteOf(dark, dark ? s.darkPalette : s.lightPalette)));
   root.style.setProperty("--accent-soft", hexA(s.accent, 0.15));
   root.style.setProperty("--accent-glow", hexA(s.accent, 0.45));
   root.style.fontSize = `${s.fontSize}px`;

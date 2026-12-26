@@ -307,8 +307,12 @@ export function cycleLayout() {
 
 export function setSort(key: SortKey) {
   const { tab } = current();
-  setTabSort(tab.id, { key, asc: tab.sort.key === key ? !tab.sort.asc : true });
+  setTabSort(tab.id, nextSort(tab.sort, key));
 }
+
+/** Newest and biggest first; anything else from the start. The same one again turns it round. */
+export const nextSort = (now: Tab["sort"], key: SortKey): Tab["sort"] => ({ key, asc: now.key === key ? !now.asc : !DESC_FIRST.has(key) });
+const DESC_FIRST = new Set<SortKey>(["modified", "created", "taken", "size", "dims"]);
 
 /* ---------- sort and view, remembered per folder ---------- */
 
