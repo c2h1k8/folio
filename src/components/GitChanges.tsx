@@ -15,7 +15,7 @@ const keyOf = (i: Item) => `${i.staged ? "s" : "w"}:${i.file.path}`;
 
 /** Kept from one commit to the next. (Leaving the hooks out is for one commit only.) */
 const OPTIONS = "folio.commitOptions";
-const OPTION: [string, string, string][] = [["noVerify", "コミット前のチェック（フック）を省く。今回だけ", "フックを省く"], ["signoff", "「Signed-off-by」を付ける", "Signed-off-by"], ["sign", "GPG などで署名する", "署名"], ["push", "コミットしたら、すぐ送信する", "すぐ送信"]];
+const OPTION: [string, string, string][] = [["noVerify", "コミット前のチェック（フック）を省く。今回だけ", "フックを省く"], ["signoff", "「Signed-off-by」を付ける", "Signed-off-by"], ["sign", "GPG などで署名する", "署名"], ["push", "コミットしたら、すぐ Push する", "すぐ Push"]];
 
 export function Changes({ push, ctx, message, setMessage, close, stash }: { push: () => void; ctx: GitCtx; message: string; setMessage: (m: string) => void; close: () => void; stash: (files?: string[]) => void }) {
   const { git, busy, setErr } = ctx;
@@ -64,6 +64,11 @@ export function Changes({ push, ctx, message, setMessage, close, stash }: { push
     setSel(i);
   };
   const [asking, setAsking] = useState<Item[] | null>(null);
+  // (Enter has to answer it, and not press what was chosen on the left.)
+  useEffect(() => {
+    if (asking) ctx.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!asking]);
   const [amend, setAmend] = useState(false);
   const [texts, setTexts] = useState<[string[], string[]] | null>(null);
   const [note, setNote] = useState("");
@@ -213,7 +218,7 @@ export function Changes({ push, ctx, message, setMessage, close, stash }: { push
         if (options.includes("push") && !amend) push();
         else toast(amend ? "直前のコミットを直しました" : "コミットしました");
       });
-    if (amend && pushed) askFirst({ title: "送信済みのコミットを直しますか？", message: "直前のコミットはサーバーに送信済みです。直すと別のコミットになるため、そのままでは送信できなくなります。", confirmLabel: "それでも直す", danger: true, onConfirm: go });
+    if (amend && pushed) askFirst({ title: "Push 済みのコミットを直しますか？", message: "直前のコミットは Remote に Push 済みです。直すと別のコミットになるため、そのままでは Push できなくなります。", confirmLabel: "それでも直す", danger: true, onConfirm: go });
     else go();
   };
   const toggleAmend = () => {

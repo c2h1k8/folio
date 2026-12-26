@@ -290,7 +290,7 @@ pub async fn git_commit(root: String, message: String, amend: bool, options: Vec
 #[tauri::command]
 pub async fn git_sync(root: String, push: bool, upstream: bool) -> Result<(), String> {
     blocking(move || {
-        let args: &[&str] = if !push { &["pull", "--ff-only", "-q"] } else if upstream { &["push", "-q"] } else { &["push", "-q", "-u", &crate::gitlog::main_server(Path::new(&root)), "HEAD"] };
+        let args: &[&str] = if !push { &["pull", "--ff-only", "--prune", "-q"] } else if upstream { &["push", "-q"] } else { &["push", "-q", "-u", &crate::gitlog::main_server(Path::new(&root)), "HEAD"] };
         run(Path::new(&root), args).map(|_| ())
     })
     .await

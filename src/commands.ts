@@ -105,7 +105,7 @@ const COMMANDS: Command[] = [
   { id: "git-patch", category: "その他", title: "選んでいるパッチを Git のリポジトリに適用", keys: ["g a"], run: () => void openPatch() },
   { id: "git-file", category: "その他", title: "選んでいるファイルの Git の履歴", keys: ["g l"], run: () => void openGit("file") },
   { id: "git-blame", category: "その他", title: "選んでいるファイルの行ごとの作者（Git）", keys: ["g b"], run: () => void openGit("blame") },
-  { id: "git-repos", category: "その他", title: "Git のリポジトリの一覧（未コミット・未送信をまとめて見る）", keys: ["g r"], run: () => S().set({ gitRepos: true }) },
+  { id: "git-repos", category: "その他", title: "Git のリポジトリの一覧（未コミット・未 Push をまとめて見る）", keys: ["g r"], run: () => S().set({ gitRepos: true }) },
   { id: "git-clone", category: "その他", title: "Git のリポジトリをここに複製（クローン）…", keys: ["g shift+c"], run: () => void cloneRepo() },
   { id: "compare", category: "ペイン", title: "反対側のペインと比較（サブフォルダの中まで）", keys: ["= ="], run: () => void O.compare(keyHints([["compare-sync", "反対側へ同期"], ["compare-mark", "それらをマーク"]])) },
   { id: "compare-sync", category: "ペイン", title: "新しいもの・こちらにだけあるものを反対側へ同期", keys: ["= s"], run: () => void O.syncToOther() },

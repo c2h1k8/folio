@@ -216,6 +216,7 @@ pub fn run() {
             gitlog::git_commit_sides,
             gitlog::git_export,
             gitlog::git_refs,
+            gitlog::git_gone,
             gitlog::git_do,
             gitlog::git_patch,
             gitrepo::git_extras,

@@ -1310,8 +1310,12 @@ button.o-from:hover { color: var(--accent-text); text-decoration: underline; }
 .overlay.asking { z-index: 55; }
 .git-commit.picked { background: var(--accent-soft); }
 .git-refs button:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--accent); border-radius: var(--r-m); }
-.git-keys { position: absolute; inset: 0; z-index: 2; padding: 22px 26px; border-radius: inherit; background: var(--bg-2); overflow: auto; columns: 3 260px; column-gap: 28px; }
-.git-keys section { break-inside: avoid; margin-bottom: 18px; }
+.git-keys { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; border-radius: inherit; background: var(--bg-2); }
+.git-keys-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 14px 20px 14px 26px; border-bottom: 1px solid var(--line); }
+.git-keys-list { flex: 1; min-height: 0; overflow: hidden auto; padding: 18px 26px; }
+/* (Inside, so that what doesn't fit goes down and not to the side.) */
+.git-keys-cols { columns: 3 260px; column-gap: 28px; }
+.git-keys section { break-inside: avoid; padding-bottom: 18px; }
 .git-keys h4 { margin: 0 0 8px; font-size: var(--fs-m); color: var(--text-2); }
 .git-keys section div { display: flex; align-items: baseline; gap: 10px; padding: 3px 0; }
 .git-keys kbd { flex: none; min-width: 54px; text-align: center; }

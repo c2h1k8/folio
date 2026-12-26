@@ -409,7 +409,7 @@ pub async fn git_overview(roots: Vec<String>, fetch: bool) -> Result<Vec<Glance>
                         let failed = if fetch && Path::new(r).is_dir() { run(Path::new(r), &["fetch", "-q", "--all", "--prune"]).err() } else { None };
                         let mut g = glance(r.clone());
                         if let (Some(e), true) = (failed, g.error.is_empty()) {
-                            g.error = format!("サーバーを確認できませんでした: {e}");
+                            g.error = format!("Remote を確認できませんでした: {e}");
                         }
                         done.lock().unwrap().push(g);
                     }

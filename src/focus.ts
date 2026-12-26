@@ -94,6 +94,14 @@ export function onCapture(e: KeyboardEvent) {
   const text = !!target.closest?.(TEXT) || !!target.closest?.(".term-panel");
   if (useTerminal.getState().open && (is("terminal-taller") || is("terminal-shorter"))) return done(), resizeTerminal(is("terminal-taller") ? 60 : -60);
   const root = dialogInFront();
+  // What had the focus is gone (the last item of a list was deleted, say): the screen in front takes the key.
+  const left = root && target === document.body && !e.metaKey && !e.ctrlKey && !e.altKey && !useStore.getState().menu ? root.querySelector<HTMLElement>(".dialog[tabindex]") : null;
+  if (left) {
+    done();
+    left.focus();
+    left.dispatchEvent(new KeyboardEvent("keydown", { key: e.key, code: e.code, shiftKey: e.shiftKey, repeat: e.repeat, bubbles: true, cancelable: true }));
+    return;
+  }
   if (is("hints") && (/^(mod|ctrl|alt)\+/.test(chord!) || (root && !text))) return done(), showHints();
   if (!root || !root.contains(target === document.body ? root : target)) return;
   if (useStore.getState().menu) return;

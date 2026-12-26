@@ -491,6 +491,9 @@ function NextKeys({ pending }: { pending: string }) {
 
 export function Toasts() {
   const toasts = useStore((s) => s.toasts);
+  // (The Git screens press the last one with this key.)
+  const inGit = useStore((s) => !!s.gitView || s.gitRepos);
+  const last = toasts.filter((t) => t.action).at(-1)?.id;
   return (
     <div className="toasts">
       {toasts.map((t) => (
@@ -498,7 +501,7 @@ export function Toasts() {
           <span>{t.text}</span>
           {t.action && (
             <button className="toast-action" onClick={() => { t.action!.run(); useStore.getState().dismissToast(t.id); }}>
-              {t.action.label}
+              {t.action.label} {inGit && t.id === last && <kbd>z</kbd>}
             </button>
           )}
           {t.sticky && !t.action && <span className="spin" />}

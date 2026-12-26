@@ -88,7 +88,7 @@ export function Rewrite({ ctx, base, from, onDone, onRun }: { ctx: GitCtx; /** E
         <div className="git-side">
           <span className="git-hint">{lead < 0 ? "一番下のコミットは、まとめる相手がありません" : now?.how === "drop" ? "このコミットの変更は、履歴からもファイルからもなくなります" : lead !== sel ? `「${items[lead].message.split("\n")[0]}」とまとめた後のメッセージ` : "メッセージ（Enter で直す）"}</span>
           <textarea ref={field} className="text-input" disabled={lead < 0 || now?.how === "drop"} value={lead < 0 ? "" : messageOf(items, lead)} onChange={(e) => change(lead, { text: e.target.value })} />
-          {sent > 0 && <span className="git-hint">⚠ 送信済みのコミットが {sent} 件含まれています。整理すると別のコミットになり、送信するには「強制的に送信」が必要です。</span>}
+          {sent > 0 && <span className="git-hint">⚠ Push 済みのコミットが {sent} 件含まれています。整理すると別のコミットになり、Push するには「強制 Push」が必要です。</span>}
         </div>
       </div>
       <div className="dialog-buttons">
