@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 fn taken(path: &Path) -> Option<String> {
     let f = fs::File::open(path).ok()?;
     crate::cloud::allow(path);
-    let exif = exif::Reader::new().read_from_container(&mut std::io::BufReader::new(f)).ok()?;
+    taken_in(&exif::Reader::new().read_from_container(&mut std::io::BufReader::new(f)).ok()?)
+}
+
+pub fn taken_in(exif: &exif::Exif) -> Option<String> {
     let field = [exif::Tag::DateTimeOriginal, exif::Tag::DateTimeDigitized, exif::Tag::DateTime]
         .iter()
         .find_map(|t| exif.get_field(*t, exif::In::PRIMARY))?;

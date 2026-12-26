@@ -19,6 +19,10 @@ import { FileIcon, iconUrl, thumbUrl, useThumbSource } from "./Icon";
 import { ColumnsView } from "./Columns";
 import { EntryName } from "./Name";
 import { suggested } from "../suggest";
+import { colorOf } from "../colors";
+import { formatDuration, hasFact, isMediaKey, MEDIA_KEYS, mediaOf, type MediaKey } from "../media";
+import { loadMedia } from "../mediaLoad";
+import { compareFiles } from "../compareFiles";
 
 /** Paths Explorer's own menu can be shown for (real files, not views or zip contents). */
 function shellMenuPaths(entry: Entry | undefined): string[] | null {
@@ -105,6 +109,7 @@ export function fileMenu(entry: Entry | undefined, keyboard = false): (MenuItemD
     ...(entry && A.isArchiveFile(entry) ? [{ label: "ここに展開", cmd: "zip-extract", run: () => void A.zipExtractHere() }] : []),
     ...(entry && !entry.isDir && /^(jpe?g|png|webp|gif|bmp|tiff?|heic|heif)$/.test(entry.ext) ? [{ label: "画像を変換・縮小…", cmd: "image-batch", run: () => A.imageBatch() }, { label: "写真を撮影日で整理…", cmd: "photo-organize", run: A.photoOrganize }] : []),
     ...(entry && !entry.isDir && entry.ext === "pdf" ? [{ label: "PDF を結合（マークした順）…", cmd: "pdf-merge", run: () => A.pdfMerge() }] : []),
+    ...(entry && !entry.isDir && sel.length === 2 ? [{ label: "2 つの中身を比べる", cmd: "file-diff", run: () => void compareFiles() }] : []),
     ...(own.length ? [...own.map((c) => ({ label: c.name, cmd: userCommandId(c), run: () => runUserCommand(c) })), null] : []),
     ...(entry && !D.isTrash(here)
       ? [
@@ -163,7 +168,14 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
   }, [tab.cursor, entries.length, virt]);
 
   const [flistRef, width] = useWidth();
-  const layout = columnLayout(width, settings);
+  const facts = MEDIA_KEYS.filter((k) => (settings.columns[k] || tab.sort.key === k) && entries.some((e) => hasFact(e, k)));
+  const layout = columnLayout(width, settings, facts);
+  useStore((s) => s.mediaVersion);
+  const wanted = facts.length > 0;
+  useEffect(() => {
+    if (wanted) void loadMedia(entries);
+  }, [wanted, tab.listing, tab.expanded]); // eslint-disable-line
+  const now = Date.now();
 
   const marked = new Set(tab.marked);
   const moving = tab.suggestMove && new Set(tab.suggestMove.paths);
@@ -246,6 +258,15 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
           {sizeMax > 0 && sized(entry) && entry.size > 0 && <span className="size-bar" style={{ width: `${Math.max(4, Math.sqrt(entry.size / sizeMax) * 100)}%` }} />}
         </span>
       );
+      case "taken": return <span key={key} className="c-mod">{formatDate(mediaOf(entry)?.taken ?? 0, dateMode)}</span>;
+      case "dims": {
+        const m = mediaOf(entry);
+        return <span key={key} className="c-size">{m?.width ? `${m.width}×${m.height}` : "—"}</span>;
+      }
+      case "duration": {
+        const m = mediaOf(entry);
+        return <span key={key} className="c-size">{m?.duration ? formatDuration(m.duration) : "—"}</span>;
+      }
       case "ext": return <span key={key} className="c-ext">{entry.isDir ? "フォルダ" : entry.ext.toUpperCase() || "—"}</span>;
     }
   };
@@ -277,6 +298,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
             {virt.getVirtualItems().map((v) => {
               const entry = entries[v.index];
               const isCursor = v.index === tab.cursor;
+              const tint = colorOf(entry, settings.colorRules, now);
               const cls = [
                 "row",
                 isCursor && "cursor",
@@ -286,6 +308,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                 cut?.has(entry.path) && "cut",
                 tab.compare?.[entry.path] && `cmp-${tab.compare[entry.path]}`,
                 entry.group && (entry.group % 2 ? "grp-odd" : "grp-even"),
+                tint && "tinted",
               ]
                 .filter(Boolean)
                 .join(" ");
@@ -293,7 +316,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                 <div
                   key={entry.path}
                   className={cls}
-                  style={{ transform: `translateY(${v.start}px)`, height: row }}
+                  style={{ transform: `translateY(${v.start}px)`, height: row, "--tint": tint || undefined } as React.CSSProperties}
                   {...dropAttrs(entry)}
                   onMouseDown={(e) => onRowMouseDown(e, entry)}
                   onClick={(e) => !dragJustEnded() && onRowClick(e, v.index, entry)}
@@ -432,6 +455,8 @@ function GridView(props: {
   onRowMouseDown: (e: React.MouseEvent, entry: Entry) => void;
 }) {
   const { tab, entries, active, marked } = props;
+  const rules = useStore((s) => s.settings.colorRules);
+  const now = Date.now();
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   useEffect(() => {
@@ -455,12 +480,13 @@ function GridView(props: {
           <div key={r.index} className="grid-row" style={{ transform: `translateY(${r.start}px)` }}>
             {entries.slice(r.index * cols, r.index * cols + cols).map((entry, j) => {
               const i = r.index * cols + j;
-              const cls = ["cell", i === tab.cursor && "cursor", i === tab.cursor && active && "focused", marked.has(entry.path) && "marked"].filter(Boolean).join(" ");
+              const tint = colorOf(entry, rules, now);
+              const cls = ["cell", i === tab.cursor && "cursor", i === tab.cursor && active && "focused", marked.has(entry.path) && "marked", tint && "tinted"].filter(Boolean).join(" ");
               return (
                 <div
                   key={entry.path}
                   className={cls}
-                  style={{ width: THUMB - 8 }}
+                  style={{ width: THUMB - 8, "--tint": tint || undefined } as React.CSSProperties}
                   {...dropAttrs(entry)}
                   onMouseDown={(e) => props.onRowMouseDown(e, entry)}
                   onClick={(e) => !dragJustEnded() && props.onRowClick(e, i, entry)}
@@ -500,11 +526,14 @@ function Thumb({ entry }: { entry: Entry }) {
 export const COLUMNS: { key: ColumnKey; label: string; cls: string }[] = [
   { key: "modified", label: "更新日", cls: "c-mod" },
   { key: "created", label: "作成日", cls: "c-mod" },
+  { key: "taken", label: "撮影日", cls: "c-mod" },
+  { key: "dims", label: "大きさ", cls: "c-size" },
+  { key: "duration", label: "長さ", cls: "c-size" },
   { key: "size", label: "サイズ", cls: "c-size" },
   { key: "ext", label: "種類", cls: "c-ext" },
 ];
 /** When the pane is too narrow, columns are dropped in this order. */
-const DROP_ORDER: ColumnKey[] = ["ext", "created", "modified", "size"];
+const DROP_ORDER: ColumnKey[] = ["ext", "created", "modified", "dims", "size", "duration", "taken"];
 const NAME_MIN = 170;
 const SIDE = 36; // row padding and margins
 const GAP = 10;
@@ -513,14 +542,15 @@ const GAP = 10;
  * The columns that fit: every column chosen in the settings while the name keeps room; when it
  * doesn't, dates get a short form ("26/12/06") first, then columns go one by one.
  */
-export function columnLayout(width: number, settings: Settings) {
+export function columnLayout(width: number, settings: Settings, facts: MediaKey[]) {
   const dateW = (short: boolean) => (short ? 70 : settings.dateFormat === "relative" ? 84 : 132);
-  const widthOf = (k: ColumnKey, short: boolean) => (k === "size" ? 74 : k === "ext" ? 64 : dateW(short));
-  let keys = COLUMNS.filter((c) => settings.columns[c.key]).map((c) => c.key);
+  const widthOf = (k: ColumnKey, short: boolean) => (k === "size" ? 74 : k === "ext" || k === "duration" ? 64 : k === "dims" ? 92 : dateW(short));
+  // (Those about photos and videos only where there are some.)
+  let keys = COLUMNS.filter((c) => settings.columns[c.key] && (!isMediaKey(c.key) || facts.includes(c.key))).map((c) => c.key);
   const need = (ks: ColumnKey[], short: boolean) => SIDE + NAME_MIN + ks.reduce((n, k) => n + widthOf(k, short) + GAP, 0);
   let short = false;
   if (width && need(keys, false) > width) {
-    short = settings.dateFormat === "absolute" && keys.some((k) => k === "modified" || k === "created");
+    short = settings.dateFormat === "absolute" && keys.some((k) => k === "modified" || k === "created" || k === "taken");
     for (const k of DROP_ORDER) {
       if (need(keys, short) <= width) break;
       keys = keys.filter((x) => x !== k);

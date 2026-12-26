@@ -1,3 +1,5 @@
+import type { ColorRule } from "./colors";
+import type { RenameRule } from "./rename";
 export interface Entry {
   name: string;
   path: string;
@@ -111,10 +113,10 @@ export interface Place {
   ejectable: boolean;
 }
 
-export type SortKey = "name" | "ext" | "size" | "modified" | "created";
+export type SortKey = "name" | ColumnKey;
 
 /** Optional columns of the file list (the name is always shown). */
-export type ColumnKey = "modified" | "created" | "size" | "ext";
+export type ColumnKey = "modified" | "created" | "taken" | "dims" | "duration" | "size" | "ext";
 
 export type ViewMode = "list" | "grid" | "columns";
 
@@ -252,6 +254,9 @@ export interface Settings {
   /** After two renames alike, offer the same for the rest (Tab takes it). */
   predictRename: boolean;
   showNews: boolean;
+  /** Names coloured by kind, age, size… (the first that fits). */
+  colorRules: ColorRule[];
+  renamePresets: { name: string; rule: RenameRule }[];
   userCommands: UserCommand[];
   /** Folder (normalized path) → its sort and view. */
   folderViews: Record<string, FolderView>;

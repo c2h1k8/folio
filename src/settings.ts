@@ -71,7 +71,7 @@ export const DEFAULT_SETTINGS: Settings = {
   fontSize: 13,
   density: "normal",
   dateFormat: "absolute",
-  columns: { modified: true, created: false, size: true, ext: true },
+  columns: { modified: true, created: false, taken: false, dims: false, duration: false, size: true, ext: true },
   showSidebar: true,
   sidebarCollapsed: [],
   sidebarHidden: [],
@@ -84,6 +84,8 @@ export const DEFAULT_SETTINGS: Settings = {
   rememberFolderViews: true,
   predictRename: true,
   showNews: true,
+  colorRules: [],
+  renamePresets: [],
   userCommands: [],
   folderViews: {},
   springLoad: true,
@@ -232,6 +234,8 @@ export const TAG_COLORS = ["transparent", "#9a9aa0", "#5ac15e", "#b67ae0", "#4f9
 /** Saved settings over the defaults (nested groups too, so new options get their default). */
 export function mergeSettings(saved: Partial<Settings> | null | undefined): Settings {
   const s = { ...DEFAULT_SETTINGS, ...(saved ?? {}) } as Settings;
+  // (While in development a rule held the number of a tag colour.)
+  s.colorRules = s.colorRules.map((r) => (typeof r.color === "number" ? { ...r, color: TAG_COLORS[r.color] } : r));
   s.launcher = { ...DEFAULT_SETTINGS.launcher, ...(saved?.launcher ?? {}) };
   s.winSnapKeys = { ...DEFAULT_SNAP_KEYS, ...(saved?.winSnapKeys ?? {}) };
   s.columns = { ...DEFAULT_SETTINGS.columns, ...(saved?.columns ?? {}) };

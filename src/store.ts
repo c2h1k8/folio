@@ -3,6 +3,7 @@ import { api, errText } from "./api";
 import { toAccelerator } from "./platform";
 import { loadVisits, recordVisit } from "./frecency";
 import { applyAppearance, DEFAULT_SETTINGS, mergeSettings } from "./settings";
+import type { FileSide } from "./compareFiles";
 import type { Dialog, FolderView, Layout, Listing, MenuItemDef, Pane, Place, RulePlanItem, Server, Settings, SortKey, Tab, TabGroup, Toast, ViewMode } from "./types";
 import { visibleEntries } from "./view";
 
@@ -122,6 +123,10 @@ interface State {
   /** Checksum dialog: the files. */
   hashes: string[] | null;
   historyOpen: boolean;
+  /** The two files being compared. */
+  fileDiff: [FileSide, FileSide] | null;
+  /** Goes up when more is known about photos and videos (media.ts). */
+  mediaVersion: number;
   /** The file whose origin is shown. */
   originOf: string | null;
   /** Large preview of the item under the cursor (follows the cursor while open). */
@@ -218,6 +223,8 @@ export const useStore = create<State>((set, get) => ({
   rulesAutoFor: null,
   hashes: null,
   historyOpen: false,
+  fileDiff: null,
+  mediaVersion: 0,
   originOf: null,
   previewModal: false,
   drag: null,
