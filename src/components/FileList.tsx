@@ -6,6 +6,8 @@ import * as O from "../organize";
 import { beginDrag, dragJustEnded, dropAttrs } from "../dnd";
 import { api } from "../api";
 import { composing, isMac, isWindows, mod } from "../platform";
+import { headsOf } from "../dateHeads";
+import { gridRows, type Head, HEAD_H } from "../dateLabels";
 import { ROW_HEIGHT, TAG_COLORS } from "../settings";
 import { useStore } from "../store";
 import { isSftp } from "../sftp";
@@ -158,15 +160,18 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
   // ▸ to open folders in place: real folders only (not search results, tag views, zip contents…).
   const canExpand = !tab.path.startsWith("folio://") && !/\.zip([\\/]|$)/i.test(tab.path);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const heads = headsOf(entries, tab, settings);
+  const headAt = new Map(heads.map((h) => [h.at, h]));
 
   const virt = useVirtualizer({
     count: entries.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => row,
+    estimateSize: (i) => row + (headAt.has(i) ? HEAD_H : 0),
     overscan: 16,
   });
 
-  useEffect(() => virt.measure(), [row, virt]);
+  const headKey = heads.map((h) => h.at).join();
+  useLayoutEffect(() => virt.measure(), [row, virt, headKey]);
   useEffect(() => {
     if (entries.length) virt.scrollToIndex(tab.cursor, { align: "auto" });
   }, [tab.cursor, entries.length, virt]);
@@ -295,11 +300,13 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
               <div
                 key={tab.path}
                 className={`row-glide${active ? " focused" : ""}${marked.has(entries[tab.cursor]?.path) ? " on-marked" : ""}`}
-                style={{ transform: `translateY(${tab.cursor * row}px)`, height: row }}
+                style={{ transform: `translateY(${tab.cursor * row + heads.filter((h) => h.at <= tab.cursor).length * HEAD_H}px)`, height: row }}
                 aria-hidden
               />
             )}
+            {virt.getVirtualItems().map((v) => headAt.has(v.index) && <DateHead key={`h${v.index}`} tabId={tab.id} head={headAt.get(v.index)!} top={v.start} />)}
             {virt.getVirtualItems().map((v) => {
+              const top = v.start + (headAt.has(v.index) ? HEAD_H : 0);
               const entry = entries[v.index];
               const isCursor = v.index === tab.cursor;
               const tint = colorOf(entry, settings.colorRules, now);
@@ -320,7 +327,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                 <div
                   key={entry.path}
                   className={cls}
-                  style={{ transform: `translateY(${v.start}px)`, height: row, "--tint": tint || undefined } as React.CSSProperties}
+                  style={{ transform: `translateY(${top}px)`, height: row, "--tint": tint || undefined } as React.CSSProperties}
                   {...dropAttrs(entry)}
                   onMouseDown={(e) => onRowMouseDown(e, entry)}
                   onClick={(e) => !dragJustEnded() && onRowClick(e, v.index, entry)}
@@ -367,6 +374,16 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
         )}
       </div>
     </div>
+  );
+}
+
+/** 今日 / 昨日…: a click marks what is under it. */
+function DateHead({ tabId, head, top }: { tabId: string; head: Head; top: number }) {
+  return (
+    <button className="date-head" style={{ transform: `translateY(${top}px)` }} title="クリックでまとめて選択 / 解除" tabIndex={-1} onClick={() => A.markHead(tabId, head)}>
+      {head.label}
+      <span className="date-head-n">{head.end - head.at}</span>
+    </button>
   );
 }
 
@@ -471,19 +488,24 @@ function GridView(props: {
     return () => ro.disconnect();
   }, []);
   const cols = Math.max(1, Math.floor((width - 12) / THUMB));
-  A.gridCols.set(tab.id, cols);
-  const rows = Math.ceil(entries.length / cols);
-  const virt = useVirtualizer({ count: rows, getScrollElement: () => ref.current, estimateSize: () => A.GRID_ROW, overscan: 3 });
+  const heads = headsOf(entries, tab, useStore((s) => s.settings));
+  const rows = gridRows(entries.length, cols, heads);
+  A.gridLayout.set(tab.id, rows);
+  const at = rows.findIndex((r) => tab.cursor < r.end);
+  const headKey = rows.map((r) => (r.head ? 1 : 0)).join("");
+  const virt = useVirtualizer({ count: rows.length, getScrollElement: () => ref.current, estimateSize: (i) => A.GRID_ROW + (rows[i]?.head ? HEAD_H : 0), overscan: 3 });
+  useLayoutEffect(() => virt.measure(), [virt, headKey]);
   useEffect(() => {
-    if (entries.length) virt.scrollToIndex(Math.floor(tab.cursor / cols), { align: "auto" });
-  }, [tab.cursor, cols, entries.length, virt]);
+    if (at >= 0) virt.scrollToIndex(at, { align: "auto" });
+  }, [tab.cursor, at, entries.length, virt]);
   return (
     <div ref={ref} className="flist-scroll grid-view" data-drop="folder" data-path={tab.path} onContextMenu={(e) => props.onContext(e, null)}>
       <div style={{ height: virt.getTotalSize(), position: "relative" }}>
-        {virt.getVirtualItems().map((r) => (
-          <div key={r.index} className="grid-row" style={{ transform: `translateY(${r.start}px)` }}>
-            {entries.slice(r.index * cols, r.index * cols + cols).map((entry, j) => {
-              const i = r.index * cols + j;
+        {virt.getVirtualItems().map((v) => rows[v.index]?.head && <DateHead key={`h${v.index}`} tabId={tab.id} head={rows[v.index].head!} top={v.start} />)}
+        {virt.getVirtualItems().filter((v) => rows[v.index]).map((v) => ({ index: v.index, ...rows[v.index], top: v.start + (rows[v.index].head ? HEAD_H : 0) })).map((r) => (
+          <div key={r.index} className="grid-row" style={{ transform: `translateY(${r.top}px)` }}>
+            {entries.slice(r.start, r.end).map((entry, j) => {
+              const i = r.start + j;
               const tint = colorOf(entry, rules, now);
               const cls = ["cell", i === tab.cursor && "cursor", i === tab.cursor && active && "focused", marked.has(entry.path) && "marked", tint && "tinted"].filter(Boolean).join(" ");
               return (
@@ -548,7 +570,8 @@ const GAP = 10;
  */
 export function columnLayout(width: number, settings: Settings, facts: MediaKey[]) {
   const dateW = (short: boolean) => (short ? 70 : settings.dateFormat === "relative" ? 84 : 132);
-  const widthOf = (k: ColumnKey, short: boolean) => (k === "size" ? 74 : k === "ext" || k === "duration" ? 64 : k === "dims" ? 92 : dateW(short));
+  // (Widths for the standard size of text.)
+  const widthOf = (k: ColumnKey, short: boolean) => Math.round((settings.fontSize / 13) * (k === "size" ? 74 : k === "ext" || k === "duration" ? 64 : k === "dims" ? 92 : dateW(short)));
   // (Those about photos and videos only where there are some.)
   let keys = COLUMNS.filter((c) => settings.columns[c.key] && (!isMediaKey(c.key) || facts.includes(c.key))).map((c) => c.key);
   const need = (ks: ColumnKey[], short: boolean) => SIDE + NAME_MIN + ks.reduce((n, k) => n + widthOf(k, short) + GAP, 0);

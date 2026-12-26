@@ -14,7 +14,7 @@ import { resizeTerminal, useTerminal } from "./terminal";
 
 const USABLE = "button, a[href], input, select, textarea, video[controls], audio[controls], [role=button], [tabindex]";
 /** Buttons that are one choice. */
-const CHOICE = ".segments, .swatches, .keys-tabs, .settings-nav, .group-colors";
+const CHOICE = ".segments, .swatches, .keys-tabs, .settings-nav, .group-colors, .theme-cards";
 const TEXT = "textarea, select, input:not([type=checkbox]):not([type=radio]):not([type=button])";
 
 /** Focuses it when it appears. (As a ref: the same function each time, so not again after each change.) */
@@ -172,7 +172,7 @@ function handlersOf(el: Element): Record<string, unknown> {
 function clickable(el: HTMLElement): boolean {
   if (el.matches(":disabled") || el.closest(".click-hints")) return false;
   // (The rows of the file lists are what the cursor is for.)
-  if (el.closest(".flist-scroll, .col") && !el.matches("input")) return false;
+  if (el.closest(".flist-scroll, .col") && !el.matches("input, .date-head, .empty-actions button")) return false;
   if (el.matches("button, a[href], input, select, textarea, [role=button], video[controls], audio[controls]")) return true;
   const h = handlersOf(el);
   const big = el.offsetWidth * el.offsetHeight > (window.innerWidth * window.innerHeight) / 5;

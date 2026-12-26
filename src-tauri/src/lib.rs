@@ -241,6 +241,7 @@ pub fn run() {
             git::git_commit,
             git::git_sync,
             mediainfo::media_info,
+            mediainfo::media_facts,
             mediainfo::read_text,
             events::origin,
             events::note_created,

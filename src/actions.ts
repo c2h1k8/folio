@@ -10,6 +10,8 @@ import { isMac, pathKey, isWindows } from "./platform";
 import { mountRoot, onTabReloaded, remoteUrl, paneCount, samePath, useStore, viewKey, withSizes } from "./store";
 import type { Entry, Layout, SortKey, Tab, ViewMode } from "./types";
 import { depthOf, visibleEntries } from "./view";
+import { headsOf } from "./dateHeads";
+import { type Head, moveInGrid } from "./dateLabels";
 import { ROW_HEIGHT, sidebarOrderOf } from "./settings";
 
 const S = () => useStore.getState();
@@ -108,14 +110,14 @@ export function setCursor(i: number, extend = false) {
   }
 }
 
-/** Columns of each tab shown as a thumbnail grid (set by the grid view as it lays out). */
-export const gridCols = new Map<string, number>();
+/** The rows of each tab shown as a thumbnail grid (set by the grid view as it lays out). */
+export const gridLayout = new Map<string, { start: number; end: number }[]>();
 
 /** Up / down move a row; in the thumbnail grid a row is several items. */
 export const moveCursor = (delta: number, extend = false) => {
   const { tab } = current();
-  const cols = tab.view === "grid" ? (gridCols.get(tab.id) ?? 1) : 1;
-  setCursor(tab.cursor + delta * cols, extend);
+  const rows = tab.view === "grid" && gridLayout.get(tab.id);
+  setCursor(rows ? moveInGrid(rows, tab.cursor, delta) : tab.cursor + delta, extend);
 };
 
 /** Height of a row of thumbnails. */
@@ -129,7 +131,27 @@ export function movePage(pages: number) {
   const rows = Math.floor((el?.clientHeight ?? 0) / (grid ? GRID_ROW : ROW_HEIGHT[s.settings.density])) || 15;
   // A whole page keeps one row of the last one in sight.
   const n = Math.max(1, Math.abs(pages) >= 1 ? rows - 1 : Math.floor(rows / 2));
-  setCursor(tab.cursor + Math.sign(pages) * n * (grid ? (gridCols.get(tab.id) ?? 1) : 1));
+  const by = Math.sign(pages) * n;
+  setCursor(grid ? moveInGrid(gridLayout.get(tab.id) ?? [], tab.cursor, by) : tab.cursor + by);
+}
+
+/** ] / [: to the next / previous heading (今日, 昨日…). */
+export function nextHead(by: 1 | -1) {
+  const { s, tab, vis } = current();
+  const heads = headsOf(vis, tab, s.settings);
+  if (!heads.length) return S().toast({ kind: "info", text: "更新日・作成日・撮影日で並べると、日付の見出しの間を移動できます" });
+  const to = by > 0 ? heads.find((h) => h.at > tab.cursor) : [...heads].reverse().find((h) => h.at < tab.cursor);
+  if (to) setCursor(to.at);
+}
+
+/** Marks what is under a heading (all of it marked already: takes the marks off). */
+export function markHead(tabId: string, h: Head) {
+  const tab = S().findTab(tabId);
+  if (!tab) return;
+  const paths = visibleEntries(tab, S().settings).slice(h.at, h.end).map((e) => e.path);
+  const had = new Set(tab.marked);
+  const drop = paths.every((p) => had.has(p)) ? new Set(paths) : null;
+  S().patchTab(tabId, { cursor: h.at, anchor: h.at, marked: drop ? tab.marked.filter((p) => !drop.has(p)) : [...new Set([...tab.marked, ...paths])] });
 }
 
 export function toggleMark(advance = true) {
@@ -772,6 +794,9 @@ async function toClipboard(text: string, what: string) {
   await navigator.clipboard.writeText(text);
   S().toast({ kind: "info", text: `${what}をコピーしました` });
 }
+/** From the preview: about the item shown, whatever is marked. */
+export const copyPathOf = (path: string) => toClipboard(path, "パス");
+export const revealItem = (path: string) => tryRun(() => api.revealPath(path));
 export const copyPath = () => selection().length && toClipboard(selection().join("\n"), "パス");
 export const copyName = () => selection().length && toClipboard(selection().map(nameOf).join("\n"), "名前");
 

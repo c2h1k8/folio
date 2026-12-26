@@ -1,7 +1,7 @@
 import logo from "../assets/logo.svg";
 import { getVersion } from "@tauri-apps/api/app";
 import { disable as autostartOff, enable as autostartOn, isEnabled as autostartIsOn } from "@tauri-apps/plugin-autostart";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
 import { beginDrag } from "../dnd";
@@ -17,23 +17,25 @@ import { useStore } from "../store";
 import { NAME_COLORS, parseColor, type ColorRule } from "../colors";
 import type { Rule, Settings as SettingsT, UserCommand } from "../types";
 import { AUTO_TRASH_LIMIT, enableAutoTrash, intervalLabel, newRule, previewRules, RULE_INTERVALS } from "../rules";
+import { PALETTES } from "../palettes";
 import { checkForUpdate } from "../updater";
 
-const SECTIONS = [
-  { id: "general", label: "一般" },
-  { id: "appearance", label: "外観" },
-  { id: "keys", label: "キーボード" },
-  { id: "features", label: "機能" },
-  { id: "commands", label: "自分のコマンド" },
-  { id: "gestures", label: "マウスジェスチャー" },
-  { id: "resident", label: "常駐・クイック検索" },
-  { id: "launcher", label: "ランチャー" },
-  { id: "windows", label: "ウインドウ整列" },
-  { id: "search", label: "検索" },
-  { id: "favorites", label: "お気に入り" },
-  { id: "rules", label: "整理ルール" },
-  { id: "network", label: "ネットワーク" },
-  { id: "about", label: "情報" },
+/** (icon: a path in a 16 × 16 box) */
+const SECTIONS: { id: string; label: string; group?: string; icon: string }[] = [
+  { id: "general", label: "一般", group: "基本", icon: "M3 4.5h10M3 8h10M3 11.5h10M6 3v3M10 6.5v3M5 10v3" },
+  { id: "appearance", label: "外観", icon: "M8 2a6 6 0 1 0 0 12c1.2 0 1.5-.8 1-1.6-.6-1 .1-1.9 1.2-1.9H12a2 2 0 0 0 2-2C14 4.700 11.300 2 8 2ZM5 7h.01M7.500 5h.01M10.500 6h.01" },
+  { id: "features", label: "機能", icon: "M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM11 9v4M9 11h4" },
+  { id: "keys", label: "キーボード", group: "操作", icon: "M2 4.500h12v7.500H2zM4.500 7h.01M7 7h.01M9.500 7h.01M12 7h.01M5.500 9.800h5" },
+  { id: "commands", label: "自分のコマンド", icon: "M3 4l3.500 4L3 12M8.500 12H13" },
+  { id: "gestures", label: "マウスジェスチャー", icon: "M3 12c0-5 4-1 5-5s4-4 5-2M11 3l2 2-2.500 1" },
+  { id: "search", label: "検索", group: "検索と起動", icon: "M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM10 10l3.500 3.500" },
+  { id: "launcher", label: "ランチャー", icon: "M8.800 2 4 9h3.500L7 14l5-7H8.500z" },
+  { id: "resident", label: "常駐・クイック検索", icon: "M8 2.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11ZM8 5v3.200l2 1.300" },
+  { id: "favorites", label: "お気に入り", group: "整理", icon: "m8 2.500 1.700 3.500 3.800.5-2.800 2.700.7 3.800L8 11.200 4.600 13l.7-3.800L2.500 6.500 6.300 6z" },
+  { id: "rules", label: "整理ルール", icon: "M2.500 4.500h4l1.200 1.500h5.800v7h-11zM6 9.500l1.500 1.500L10.500 8.500" },
+  { id: "windows", label: "ウインドウ整列", icon: "M2.500 3h11v10h-11zM8 3v10M8 8h5.500" },
+  { id: "network", label: "ネットワーク", group: "その他", icon: "M8 2.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11ZM2.500 8h11M8 2.500c-3 3-3 8 0 11M8 2.500c3 3 3 8 0 11" },
+  { id: "about", label: "情報", icon: "M8 2.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11ZM8 7.500V11M8 5.200h.01" },
 ];
 
 const VIEWS: Record<string, () => React.ReactNode> = {
@@ -119,18 +121,23 @@ export function SettingsView() {
               else close();
             }}
           />
-          {SECTIONS.map((s) => (
-            <button
-              key={s.id}
-              className={!q.trim() && section === s.id ? "on" : ""}
-              onClick={() => {
-                setQ("");
-                useStore.getState().set({ settingsOpen: s.id });
-              }}
-            >
-              {s.label}
-            </button>
-          ))}
+          <div className="settings-list">
+            {SECTIONS.map((s) => (
+              <Fragment key={s.id}>
+                {s.group && <div className="settings-nav-group">{s.group}</div>}
+                <button
+                  className={!q.trim() && section === s.id ? "on" : ""}
+                  onClick={() => {
+                    setQ("");
+                    useStore.getState().set({ settingsOpen: s.id });
+                  }}
+                >
+                  <svg viewBox="0 0 16 16" aria-hidden><path d={s.icon} /></svg>
+                  {s.label}
+                </button>
+              </Fragment>
+            ))}
+          </div>
         </nav>
         <div className={`settings-body${q.trim() ? " searching" : ""}`} ref={bodyRef}>
           <button className="settings-close" onClick={close} aria-label="閉じる">×</button>
@@ -193,11 +200,20 @@ function General() {
   return (
     <>
       <h2>一般</h2>
+      <h2 className="sub">起動と更新</h2>
       <Row label="起動時" desc="「前回の続き」では、タブ・履歴・カーソル位置・レイアウト・ウインドウの位置を復元します">
         <Segments value={s.startup} options={[["restore", "前回の続きから"], ["home", "ホームフォルダ"]]} onChange={(v) => set({ startup: v })} />
       </Row>
+      <Row label="起動時に自動アップデート" desc="新しいバージョンがあれば自動でダウンロードしてインストールします。確認できなかったときは「もう一度確認」ボタンを出します">
+        <Toggle value={s.autoUpdate} onChange={(v) => set({ autoUpdate: v })} />
+      </Row>
+      <DefaultFiler />
+      <h2 className="sub">一覧</h2>
       <Row label="隠しファイルを表示">
         <Toggle value={s.showHidden} onChange={(v) => set({ showHidden: v })} />
+      </Row>
+      <Row label="フォルダを先頭に表示">
+        <Toggle value={s.foldersFirst} onChange={(v) => set({ foldersFirst: v })} />
       </Row>
       <Row label="フォルダごとに並び順と表示を記憶" desc="並べ替えや一覧 / カラム / サムネイルの切り替えをしたフォルダは、次に開いたときも同じ表示になります">
         <Toggle value={s.rememberFolderViews} onChange={(v) => set({ rememberFolderViews: v })} />
@@ -205,15 +221,10 @@ function General() {
       <Row label="前に見たときからの変化" desc="フォルダを開いたときに、新しい項目と変わった項目に印を付けます。Folio で自分が行った変更には付きません">
         <Toggle value={s.showNews} onChange={(v) => set({ showNews: v })} />
       </Row>
-      <Row label="名前の変更・移動の続きを提案" desc="似たファイルに同じ操作を 2 回すると、残りのファイルをどうするかを一覧に薄く表示します。名前の変更は Tab、移動は x r で確定、Esc でやめる">
-        <Toggle value={s.predictRename} onChange={(v) => set({ predictRename: v })} />
+      <Row label="ピン留めタブを固定" desc="ピン留めしたタブで別のフォルダを開くと、新しいタブで開きます">
+        <Toggle value={s.pinnedOpensNewTab} onChange={(v) => set({ pinnedOpensNewTab: v })} />
       </Row>
-      <Row label="ドラッグ中にフォルダの上で止めると開く" desc="ファイルをドラッグしたままフォルダやタブの上で少し待つと開くので、そのまま奥のフォルダへ入れられます">
-        <Toggle value={s.springLoad} onChange={(v) => set({ springLoad: v })} />
-      </Row>
-      <Row label="フォルダを先頭に表示">
-        <Toggle value={s.foldersFirst} onChange={(v) => set({ foldersFirst: v })} />
-      </Row>
+      <h2 className="sub">ファイルの操作</h2>
       <Row label="同じ名前の項目があるとき" desc="コピー・移動先に同じ名前があったときの扱い（フォルダは「置き換え」で中身を結合）">
         <Segments
           value={s.conflictPolicy}
@@ -224,18 +235,17 @@ function General() {
       <Row label="ゴミ箱に入れる前に確認" desc="⌘Z / Ctrl+Z で元に戻すこともできます">
         <Toggle value={s.confirmTrash} onChange={(v) => set({ confirmTrash: v })} />
       </Row>
-      <Row label="ピン留めタブを固定" desc="ピン留めしたタブで別のフォルダを開くと、新しいタブで開きます">
-        <Toggle value={s.pinnedOpensNewTab} onChange={(v) => set({ pinnedOpensNewTab: v })} />
+      <Row label="名前の変更・移動の続きを提案" desc="似たファイルに同じ操作を 2 回すると、残りのファイルをどうするかを一覧に薄く表示します。名前の変更は Tab、移動は x r で確定、Esc でやめる">
+        <Toggle value={s.predictRename} onChange={(v) => set({ predictRename: v })} />
       </Row>
-      <DefaultFiler />
+      <Row label="ドラッグ中にフォルダの上で止めると開く" desc="ファイルをドラッグしたままフォルダやタブの上で少し待つと開くので、そのまま奥のフォルダへ入れられます">
+        <Toggle value={s.springLoad} onChange={(v) => set({ springLoad: v })} />
+      </Row>
       {isWindows && (
         <Row label="右クリックで標準メニューを開く" desc="「VSCode で開く」など他のアプリが追加した項目も出ます。オンのときは Shift + 右クリックで Folio メニュー（オフのときは逆）。キーでは Shift+M で標準メニュー">
           <Toggle value={s.shellMenuFirst} onChange={(v) => set({ shellMenuFirst: v })} />
         </Row>
       )}
-      <Row label="起動時に自動アップデート" desc="新しいバージョンがあれば自動でダウンロードしてインストールします。確認できなかったときは「もう一度確認」ボタンを出します">
-        <Toggle value={s.autoUpdate} onChange={(v) => set({ autoUpdate: v })} />
-      </Row>
     </>
   );
 }
@@ -268,14 +278,52 @@ function DefaultFiler() {
   );
 }
 
+/** The key of a command as it is set now. */
+const keyOf = (id: string) => formatBinding(bindingsOf(id)[0] ?? "") || "（キーなし）";
+
+/** The colour themes for the mode in use (both when it follows the system). */
+function Palettes() {
+  const [s, set] = useSettings();
+  const of = (dark: boolean, now: string, choose: (id: string) => void) => (
+    <Row stack label={dark ? "ダークの配色" : "ライトの配色"}>
+      <div className="theme-cards">
+        {PALETTES[dark ? "dark" : "light"].map((c) => (
+          <button key={c.id} className={c.id === now ? "on" : ""} aria-pressed={c.id === now} onClick={() => choose(c.id)}>
+            <span className="theme-pic" style={{ background: c.bg }}>
+              <span style={{ background: c.panel, borderColor: c.line }}>
+                <i style={{ background: c.text }} />
+                <i style={{ background: s.accent }} />
+                <i style={{ background: c.dim }} />
+              </span>
+              <span style={{ background: c.panel, borderColor: c.line }}>
+                <i style={{ background: c.text2 }} />
+                <i style={{ background: c.dim }} />
+              </span>
+            </span>
+            {c.label}
+          </button>
+        ))}
+      </div>
+    </Row>
+  );
+  return (
+    <>
+      {s.theme !== "light" && of(true, s.darkPalette, (darkPalette) => set({ darkPalette }))}
+      {s.theme !== "dark" && of(false, s.lightPalette, (lightPalette) => set({ lightPalette }))}
+    </>
+  );
+}
+
 function Appearance() {
   const [s, set] = useSettings();
   return (
     <>
       <h2>外観</h2>
+      <h2 className="sub">色</h2>
       <Row label="テーマ">
-        <Segments value={s.theme} options={[["dark", "ダーク"], ["light", "ライト"], ["system", "システム"]]} onChange={(v) => set({ theme: v })} />
+        <Segments value={s.theme} options={[["dark", "ダーク"], ["light", "ライト"], ["system", "システムに合わせる"]]} onChange={(v) => set({ theme: v })} />
       </Row>
+      <Palettes />
       <Row label="アクセントカラー">
         <div className="swatches">
           {ACCENTS.map((c) => (
@@ -286,16 +334,22 @@ function Appearance() {
           </label>
         </div>
       </Row>
+      <ColorRules rules={s.colorRules} onChange={(colorRules) => set({ colorRules })} />
+      <Row label="ウインドウを半透明にする" desc={`タイトルバー・サイドバー・ペインのすき間に${isMac ? " macOS のすりガラス" : " Windows 11 の Mica"}を使います（Windows 10 では使えません）`}>
+        <Toggle value={s.translucent} onChange={(v) => set({ translucent: v })} />
+      </Row>
+      <h2 className="sub">文字と間隔</h2>
       <Row label="文字サイズ">
         <Segments value={s.fontSize} options={[[12, "小"], [13, "標準"], [14, "大"], [15, "特大"]]} onChange={(v) => set({ fontSize: v })} />
-      </Row>
-      <Row label="ファイルのアイコン" desc="アプリのアイコン: そのファイルを開くアプリのアイコン（Finder / エクスプローラと同じ）">
-        <Segments value={s.iconStyle} options={[["system", "アプリのアイコン"], ["simple", "シンプル"]]} onChange={(v) => set({ iconStyle: v })} />
       </Row>
       <Row label="行の間隔">
         <Segments value={s.density} options={[["compact", "詰める"], ["normal", "標準"], ["comfy", "ゆったり"]]} onChange={(v) => set({ density: v })} />
       </Row>
-      <Row label="表示する列" desc="ファイル一覧の列の見出しを右クリックしても選べます。撮影日・大きさ・長さは、写真や動画、音楽のあるフォルダでだけ出ます。ペインが狭いときは日付を短くし、種類から順に省きます">
+      <h2 className="sub">一覧</h2>
+      <Row label="ファイルのアイコン" desc="アプリのアイコン: そのファイルを開くアプリのアイコン（Finder / エクスプローラと同じ）">
+        <Segments value={s.iconStyle} options={[["system", "アプリのアイコン"], ["simple", "シンプル"]]} onChange={(v) => set({ iconStyle: v })} />
+      </Row>
+      <Row stack label="表示する列" desc="ファイル一覧の列の見出しを右クリックしても選べます。撮影日・大きさ・長さは、写真や動画、音楽のあるフォルダでだけ出ます。ペインが狭いときは日付を短くし、種類から順に省きます">
         <span className="checks">
           {COLUMNS.map((c) => (
             <label key={c.key} className="check">
@@ -305,22 +359,19 @@ function Appearance() {
           ))}
         </span>
       </Row>
-      <ColorRules rules={s.colorRules} onChange={(colorRules) => set({ colorRules })} />
       <Row label="日付の表示">
         <Segments value={s.dateFormat} options={[["absolute", "2026/12/06 10:30"], ["relative", "3日前"]]} onChange={(v) => set({ dateFormat: v })} />
       </Row>
-      <Row label="ウインドウを半透明にする" desc={`タイトルバー・サイドバー・ペインのすき間に${isMac ? " macOS のすりガラス" : " Windows 11 の Mica"}を使います（Windows 10 では使えません）`}>
-        <Toggle value={s.translucent} onChange={(v) => set({ translucent: v })} />
-      </Row>
-      <Row label="カーソルを滑らかに動かす" desc="行から行へカーソルが滑るように動きます（OS の「視差効果を減らす」がオンのときは動きません）">
-        <Toggle value={s.smoothCursor} onChange={(v) => set({ smoothCursor: v })} />
+      <Row label="日付の見出し" desc={`更新日・作成日・撮影日で並べたときに「今日」「昨日」「今週」などの見出しを出します。${keyOf("head-next")} と ${keyOf("head-prev")} で見出しの間を移動、見出しのクリックでまとめて選択`}>
+        <Toggle value={s.dateHeads} onChange={(v) => set({ dateHeads: v })} />
       </Row>
       <Row label="サイズを棒でも表示" desc="サイズの下に、このフォルダでいちばん大きい項目と比べた長さの線を引きます">
         <Toggle value={s.sizeBars} onChange={(v) => set({ sizeBars: v })} />
       </Row>
-      <Row label="ステータスバーにキーのヒントを表示" desc="オフにすると、カーソルの位置の項目の情報だけを表示します">
-        <Toggle value={s.statusHints} onChange={(v) => set({ statusHints: v })} />
+      <Row label="カーソルを滑らかに動かす" desc="行から行へカーソルが滑るように動きます（OS の「視差効果を減らす」がオンのときは動きません）">
+        <Toggle value={s.smoothCursor} onChange={(v) => set({ smoothCursor: v })} />
       </Row>
+      <h2 className="sub">まわりの表示</h2>
       <Row label="サイドバー">
         <Toggle value={s.showSidebar} onChange={(v) => set({ showSidebar: v })} />
       </Row>
@@ -345,6 +396,9 @@ function Appearance() {
       </Row>
       <Row label="プレビューパネル">
         <Toggle value={s.showPreview} onChange={(v) => set({ showPreview: v })} />
+      </Row>
+      <Row label="ステータスバーにキーのヒントを表示" desc="オフにすると、カーソルの位置の項目の情報だけを表示します">
+        <Toggle value={s.statusHints} onChange={(v) => set({ statusHints: v })} />
       </Row>
     </>
   );
@@ -629,21 +683,23 @@ function Features() {
       <Row label="タグ" desc={isMac ? "Finder と同じタグ。ファイル一覧の色の点とサイドバーの「タグ」" : "色ラベル（Folio 内で管理）。ファイル一覧の色の点とサイドバーの「タグ」"}>
         <Toggle value={s.showTags} onChange={(v) => set({ showTags: v })} />
       </Row>
-      <Row label="サムネイル表示" desc="v で一覧とサムネイルを切り替え（写真・動画・PDF など）">
+      <Row label="サムネイル表示" desc={`${keyOf("view-grid")} で一覧とサムネイルを切り替え（写真・動画・PDF など）`}>
         <Toggle value={s.thumbnails} onChange={(v) => set({ thumbnails: v })} />
       </Row>
+      <Row label="zip の中を見る" desc={`Enter で zip をフォルダのように開き、中身をコピーで取り出せます（${keyOf("zip-create")} で圧縮、${keyOf("zip-extract")} で展開）`}>
+        <Toggle value={s.zipBrowse} onChange={(v) => set({ zipBrowse: v })} />
+      </Row>
+      <Row label="Git の状態" desc="フォルダが Git 管理下のとき、ブランチと変更のある項目を表示（git コマンドが必要）">
+        <Toggle value={s.gitStatus} onChange={(v) => set({ gitStatus: v })} />
+      </Row>
+      <h2 className="sub">ほかのアプリとの連携</h2>
       <Row label="OS のクリップボードと連携" desc={`Folio でコピーしたファイルを ${isMac ? "Finder" : "エクスプローラー"}・メール・チャットに貼り付け、ほかのアプリでコピーしたファイルを Folio に貼り付け`}>
         <Toggle value={s.osClipboard} onChange={(v) => set({ osClipboard: v })} />
       </Row>
       <Row label="ほかのアプリへドラッグ" desc={`ファイルをウインドウの外までドラッグすると、ほかのアプリにドロップできます。${isMac ? "Finder" : "エクスプローラー"}へは、同じドライブなら移動・別のドライブならコピー（${isMac ? "Option でコピー・⌘ で移動" : "Ctrl でコピー・Shift で移動"}）`}>
         <Toggle value={s.dragOut} onChange={(v) => set({ dragOut: v })} />
       </Row>
-      <Row label="zip の中を見る" desc="Enter で zip をフォルダのように開き、中身をコピーで取り出せます（z c で圧縮、z x で展開）">
-        <Toggle value={s.zipBrowse} onChange={(v) => set({ zipBrowse: v })} />
-      </Row>
-      <Row label="Git の状態" desc="フォルダが Git 管理下のとき、ブランチと変更のある項目を表示（git コマンドが必要）">
-        <Toggle value={s.gitStatus} onChange={(v) => set({ gitStatus: v })} />
-      </Row>
+      <h2 className="sub">ターミナル</h2>
       <Row label="内蔵ターミナル" desc={`${isMac ? "⌃`" : "Ctrl+`"} で表示 / 隠す、${isMac ? "⇧T" : "Shift+T"} で今のフォルダへ移動`}>
         <Toggle value={s.terminal} onChange={(v) => set({ terminal: v })} />
       </Row>
@@ -991,7 +1047,7 @@ function Gestures() {
             <button key={d} className="btn small" onClick={() => setDraft((v) => (v.endsWith(d) || v.length >= 4 ? v : v + d))}>{gestureLabel(d)}</button>
           ))}
         </span>
-        <span className="gesture-arrows draft">{draft ? gestureLabel(draft) : "矢印を押して形を作る"}</span>
+        <span className={`gesture-arrows draft${draft ? "" : " hint"}`}>{draft ? gestureLabel(draft) : "矢印を押して形を作る"}</span>
         {draft && <button className="btn small ghost" onClick={() => setDraft("")}>やり直す</button>}
         <select className="text-input small" value={cmd} onChange={(e) => setCmd(e.target.value)}>
           {allCommands().map((c) => (

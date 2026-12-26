@@ -37,9 +37,13 @@ export function mediaValue(e: Entry, k: MediaKey): number {
 /** The files among these whose facts aren't known yet. */
 export const missing = (entries: Entry[]) => entries.filter((e) => (hasFact(e, "taken") || hasFact(e, "duration")) && !mediaOf(e));
 
+/** Photos say it in local time, videos in seconds since 1970 (UTC). */
+export const takenAt = (t: string | null) => (!t ? 0 : t.startsWith("@") ? Number(t.slice(1)) * 1000 : new Date(t.replace(" ", "T")).getTime() || 0);
+/** Kinds of file the preview says more about. */
+export const factsOf = (ext: string) => PICTURE.has(ext) || VIDEO.has(ext) || AUDIO.has(ext);
+
 export function learn(e: Entry, raw: { taken: string | null; width: number; height: number; duration: number }) {
-  // Photos say it in local time, videos in seconds since 1970 (UTC).
-  const taken = !raw.taken ? 0 : raw.taken.startsWith("@") ? Number(raw.taken.slice(1)) * 1000 : new Date(raw.taken.replace(" ", "T")).getTime() || 0;
+  const taken = takenAt(raw.taken);
   if (known.size > 50_000) known.clear();
   known.set(e.path, { modified: e.modified, info: { ...raw, taken } });
   version++;

@@ -354,6 +354,8 @@ export const api = {
   migemoInstallFile: (path: string) => invoke<void>("migemo_install_file", { path }),
   migemoUninstall: () => invoke<void>("migemo_uninstall"),
   mediaInfo: (paths: string[]) => invoke<{ taken: string | null; width: number; height: number; duration: number }[]>("media_info", { paths }),
+  mediaFacts: (path: string) =>
+    invoke<{ info: { taken: string | null; width: number; height: number; duration: number }; rows: [string, string][]; place: [number, number] | null; cover: string | null }>("media_facts", { path }),
   readDocument: (path: string) => invoke<DocumentText>("read_document", { path }),
   gitChanges: (path: string) => invoke<GitChanges>("git_changes", { path }),
   gitSides: (root: string, file: GitChange, staged: boolean) => invoke<[string | null, string | null]>("git_sides", { root, file, staged }),

@@ -227,6 +227,11 @@ export interface Settings {
   /** Windows: plain right-click shows Explorer's menu (Shift + right-click shows Folio's). */
   shellMenuFirst: boolean;
   theme: "dark" | "light" | "system";
+  /** Colour themes (palettes.ts) while dark and while light; "" = the standard one. */
+  darkPalette: string;
+  lightPalette: string;
+  /** 今日 / 昨日… in lists sorted by a date. */
+  dateHeads: boolean;
   accent: string;
   fontSize: number;
   density: "compact" | "normal" | "comfy";

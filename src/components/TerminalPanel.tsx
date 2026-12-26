@@ -71,20 +71,14 @@ function XTerm({ cdTo, run, focusNonce, visible, wide }: { cdTo: string | null; 
     void (async () => {
       const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
       if (disposed || !host.current) return;
-      const css = getComputedStyle(document.documentElement);
       const t = new Terminal({
         fontFamily: isMac ? "Menlo, 'SF Mono', monospace" : "'Cascadia Mono', Consolas, 'MS Gothic', monospace",
-        fontSize: 12.5,
+        fontSize: useStore.getState().settings.fontSize - 0.5,
         cursorBlink: true,
         allowProposedApi: true,
         macOptionIsMeta: true,
         scrollback: 5000,
-        theme: {
-          background: css.getPropertyValue("--bg").trim() || "#16181d",
-          foreground: css.getPropertyValue("--text").trim() || "#e6e6e6",
-          cursor: css.getPropertyValue("--accent").trim() || "#f5a03c",
-          selectionBackground: "rgba(245,160,60,.3)",
-        },
+        theme: themeNow(),
       });
       const fit = new FitAddon();
       t.loadAddon(fit);
@@ -174,5 +168,21 @@ function XTerm({ cdTo, run, focusNonce, visible, wide }: { cdTo: string | null; 
     useTerminal.setState({ cdTo: null });
   }, [cdTo]);
 
+  // The look follows the settings while it is open.
+  const look = useStore(({ settings: x }) => [x.theme, x.darkPalette, x.lightPalette, x.accent, x.fontSize].join());
+  useEffect(() => {
+    if (!term.current) return;
+    term.current.t.options.theme = themeNow();
+    term.current.t.options.fontSize = useStore.getState().settings.fontSize - 0.5;
+    if (visible) term.current.fit.fit();
+  }, [look]); // eslint-disable-line
+
   return <div ref={host} className="term-host" onKeyDown={(e) => e.stopPropagation()} />;
+}
+
+/** The colours of the theme in use. */
+function themeNow() {
+  const css = getComputedStyle(document.documentElement);
+  const of = (name: string, or: string) => css.getPropertyValue(name).trim() || or;
+  return { background: of("--bg", "#16181d"), foreground: of("--text", "#e6e6e6"), cursor: of("--accent", "#f5a03c"), selectionBackground: "rgba(245,160,60,.3)" };
 }
