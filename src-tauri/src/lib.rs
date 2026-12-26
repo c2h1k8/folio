@@ -28,6 +28,7 @@ mod sftp;
 mod shelf;
 mod events;
 mod mediainfo;
+mod document;
 mod tags;
 // (macOS keeps tags on the files themselves: only its path keys are used there.)
 #[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
@@ -197,6 +198,13 @@ pub fn run() {
             migemo::migemo_install_file,
             migemo::migemo_uninstall,
             tags::set_tag,
+            document::read_document,
+            git::git_changes,
+            git::git_sides,
+            git::git_stage,
+            git::git_restore,
+            git::git_commit,
+            git::git_sync,
             mediainfo::media_info,
             mediainfo::read_text,
             events::origin,

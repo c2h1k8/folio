@@ -1,3 +1,4 @@
+import { openGit } from "./components/GitView";
 import * as A from "./actions";
 import { api } from "./api";
 import { isMac, isWindows } from "./platform";
@@ -99,6 +100,7 @@ const COMMANDS: Command[] = [
   { id: "shelf-empty", category: "置き場", title: "置き場を空にする（ファイルは消えません）", keys: ["y e"], run: () => Shelf.emptyShelf() },
   { id: "user-commands", category: "その他", title: "自分のコマンドの設定", keys: [], run: () => S().set({ settingsOpen: "commands" }) },
   { id: "file-diff", category: "ペイン", title: "2 つのファイルの中身を比べる（マークした 2 つ、または左右のペイン）", keys: ["= d"], run: () => void compareFiles() },
+  { id: "git", category: "その他", title: "Git の変更を見る（差分・ステージ・コミット）", keys: ["g s"], run: () => void openGit() },
   { id: "compare", category: "ペイン", title: "反対側のペインと比較（サブフォルダの中まで）", keys: ["= ="], run: () => void O.compare(keyHints([["compare-sync", "反対側へ同期"], ["compare-mark", "それらをマーク"]])) },
   { id: "compare-sync", category: "ペイン", title: "新しいもの・こちらにだけあるものを反対側へ同期", keys: ["= s"], run: () => void O.syncToOther() },
   { id: "compare-mark", category: "ペイン", title: "比較で違うものをマーク", keys: ["= m"], run: () => O.markDifferences() },

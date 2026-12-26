@@ -107,6 +107,8 @@ export interface GrepHit {
   column: number;
   parts: [string, boolean][];
   encoding: string;
+  /** In a document: the cell, slide or page. */
+  place?: string;
 }
 export interface GrepDone {
   id: number;
@@ -132,6 +134,32 @@ export interface GrepOpts {
   excludes: string[];
   /** Also search online-only files, downloading them. */
   online: boolean;
+  /** Also the text in Office and PDF files. */
+  documents: boolean;
+}
+
+/** The text in an Office, OpenDocument or PDF file (document.rs). */
+export interface DocumentText {
+  kind: "text" | "slides" | "sheets" | "pages";
+  parts: { name: string; lines: string[]; cells?: string[][]; at: [number, number] }[];
+}
+
+export type GitMark = "M" | "A" | "D" | "R" | "C" | "T" | "?" | "U" | "";
+export interface GitChange {
+  /** From the top of the repository, with "/". */
+  path: string;
+  old: string | null;
+  /** What is staged, and what isn't. */
+  index: GitMark;
+  work: GitMark;
+}
+export interface GitChanges {
+  root: string;
+  branch: string;
+  ahead: number;
+  behind: number;
+  upstream: boolean;
+  files: GitChange[];
 }
 
 export interface GitInfo {
@@ -211,6 +239,13 @@ export const api = {
   migemoInstallFile: (path: string) => invoke<void>("migemo_install_file", { path }),
   migemoUninstall: () => invoke<void>("migemo_uninstall"),
   mediaInfo: (paths: string[]) => invoke<{ taken: string | null; width: number; height: number; duration: number }[]>("media_info", { paths }),
+  readDocument: (path: string) => invoke<DocumentText>("read_document", { path }),
+  gitChanges: (path: string) => invoke<GitChanges>("git_changes", { path }),
+  gitSides: (root: string, file: GitChange, staged: boolean) => invoke<[string | null, string | null]>("git_sides", { root, file, staged }),
+  gitStage: (root: string, files: string[], on: boolean) => invoke<void>("git_stage", { root, files, on }),
+  gitRestore: (root: string, files: string[]) => invoke<void>("git_restore", { root, files }),
+  gitCommit: (root: string, message: string) => invoke<void>("git_commit", { root, message }),
+  gitSync: (root: string, push: boolean, upstream: boolean) => invoke<void>("git_sync", { root, push, upstream }),
   readText: (path: string) => invoke<string | null>("read_text", { path }),
   origin: (path: string) => invoke<Origin>("origin", { path }),
   noteCreated: (paths: string[], how: string) => invoke<void>("note_created", { paths, how }),

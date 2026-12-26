@@ -1,3 +1,4 @@
+import { openGit } from "./GitView";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
@@ -575,13 +576,13 @@ function GitBranch({ tab }: { tab: Tab }) {
   if (!on || !git) return null;
   const changed = Object.keys(git.items).length;
   return (
-    <span className="footer-git" title={`Git ブランチ ${git.branch}${changed ? ` ・ 変更 ${changed} 項目` : ""}`}>
+    <button className="footer-git" title={`Git ブランチ ${git.branch}${changed ? ` ・ 変更 ${changed} 項目` : ""}\nクリックすると変更を見られます`} onClick={() => void openGit()}>
       <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden><path d="M5 3v7M5 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5 3a1.5 1.5 0 1 0 0-.01M11 5a2 2 0 1 0 0-.01M11 7c0 3-6 2-6 4" fill="none" stroke="currentColor" strokeWidth="1.3" /></svg>
       {git.branch}
       {git.ahead > 0 && <span className="git-ab">↑{git.ahead}</span>}
       {git.behind > 0 && <span className="git-ab">↓{git.behind}</span>}
       {changed > 0 && <span className="git-dirty">●</span>}
-    </span>
+    </button>
   );
 }
 

@@ -52,7 +52,7 @@ export function onKeyDown(e: KeyboardEvent) {
   if (e.key === "F5") e.preventDefault();
   if (!s.ready || composing(e)) return;
   // Dialogs and text fields handle their own keys.
-  if (s.paletteOpen || s.settingsOpen || s.dialog || s.groupEditor || s.folderPicker || s.imageBatch || s.hashes || s.historyOpen || s.fileDiff || s.originOf || s.searchOpen || s.batchRename || useJobs.getState().conflicts.length) return;
+  if (s.paletteOpen || s.settingsOpen || s.dialog || s.groupEditor || s.folderPicker || s.imageBatch || s.hashes || s.historyOpen || s.fileDiff || s.gitView || s.originOf || s.searchOpen || s.batchRename || useJobs.getState().conflicts.length) return;
   if ((e.target as HTMLElement).closest("input, textarea, select")) return;
   if (s.previewModal && e.key === "Escape") {
     e.preventDefault();

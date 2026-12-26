@@ -448,6 +448,7 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
   };
   const [word, setWord] = useState(false);
   const [subdirs, setSubdirs] = useState(true);
+  const [documents, flipDocuments] = useRememberedSwitch("folio.grepDocuments", true);
   const [hits, setHits] = useState<GrepHit[]>([]);
   const [running, setRunning] = useState(false);
   const [done, setDone] = useState<GrepDone | null>(null);
@@ -517,7 +518,7 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
     try {
       await api.grepStart(id, {
         pattern: text, regex, caseSensitive, wholeWord: word, root, include, subdirs,
-        hidden: settings.searchHidden, excludes: settings.searchExcludes, online,
+        hidden: settings.searchHidden, excludes: settings.searchExcludes, online, documents,
       });
     } catch (e) {
       setErr(String(e));
@@ -551,7 +552,8 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
     if (!r) return;
     const path = r.kind === "file" ? r.path : r.hit.path;
     if (how === "show") return actions.reveal(path, false);
-    if (how === "edit" && settings.editorCommand && r.kind === "hit") {
+    // (Office and PDF files open in their own app.)
+    if (how === "edit" && settings.editorCommand && r.kind === "hit" && r.hit.place === undefined) {
       void api.openInEditor(settings.editorCommand, path, r.hit.line).catch((e) => setErr(String(e)));
       actions.close();
       return;
@@ -615,6 +617,10 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
           <input type="checkbox" checked={subdirs} onChange={(e) => setSubdirs(e.target.checked)} />
           サブフォルダも
         </label>
+        <label className="check small" title="Word・Excel・PowerPoint・OpenDocument・PDF の中の文字も検索します">
+          <input type="checkbox" checked={documents} onChange={() => { flipDocuments(); setDone(null); }} />
+          Office・PDF の中も
+        </label>
       </div>
       <div className="search-bar">
         <span className="search-stat left">
@@ -650,7 +656,7 @@ function GrepSearch({ settings, actions, folder, focusKey }: Props) {
                 onClick={() => setSel(v.index)}
                 onDoubleClick={() => openHit(r, "edit")}
               >
-                <span className="grep-line">{r.hit.line}</span>
+                {r.hit.place === undefined ? <span className="grep-line">{r.hit.line}</span> : <span className="grep-line place" title={r.hit.place}>{r.hit.place}</span>}
                 <span className="grep-text">
                   {r.hit.parts.map(([t, m], i) => (m ? <mark key={i}>{t}</mark> : <span key={i}>{t}</span>))}
                 </span>
