@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api, errText } from "../api";
 import { composing } from "../platform";
 import { useStore } from "../store";
+import { focusOnce } from "../focus";
 
 const SIZES: [number, string][] = [
   [0, "そのまま"],
@@ -48,7 +49,7 @@ export function ImageBatch() {
           if (e.key === "Enter" && !busy) void run();
         }}
         tabIndex={-1}
-        ref={(el) => el?.focus()}
+        ref={focusOnce}
       >
         <h3>{paths.length} 枚の画像を変換</h3>
         <div className="form-grid">

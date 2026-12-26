@@ -161,3 +161,10 @@ export const ungroupActive = () => {
   const { pi, ti } = activeTab();
   ungroup(pi, ti);
 };
+
+export const editActiveGroup = () => {
+  const s = useStore.getState();
+  const id = s.tab().group;
+  if (id) return editGroup(s.activePane, id);
+  s.toast({ kind: "info", text: "このタブはグループに入っていません（t g で新しいグループに入れられます）" });
+};

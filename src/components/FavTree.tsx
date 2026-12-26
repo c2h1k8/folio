@@ -95,6 +95,9 @@ export function FavTree({ activePath, onOpen }: { activePath: string; onOpen: (p
               { label: "名前を変更", run: () => A.renameFavorite(f.path) },
               { label: "フォルダへ移動…", run: () => A.pickFavoriteGroup(f.path, e.clientX, e.clientY) },
               { label: "フォルダを作成…", run: () => A.newFavoriteGroup(f.group ?? "") },
+              { label: "上へ移動", disabled: n.items[0].index === i, run: () => A.moveFavorite(i, n.items[n.items.findIndex((x) => x.index === i) - 1].index) },
+              { label: "下へ移動", disabled: n.items.at(-1)!.index === i, run: () => A.moveFavorite(i, n.items[n.items.findIndex((x) => x.index === i) + 1].index + 1) },
+              null,
               { label: "お気に入りから削除", danger: true, run: () => A.removeFavorite(f.path) },
             ])
           }

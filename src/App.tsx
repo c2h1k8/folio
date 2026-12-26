@@ -20,6 +20,7 @@ import { ConflictDialog, JobsPanel } from "./components/Jobs";
 import { BatchRename } from "./components/BatchRename";
 import { SearchView } from "./components/Search";
 import { SettingsView } from "./components/Settings";
+import { onCapture, onRest } from "./focus";
 import { onKeyDown, onMenu } from "./keys";
 import { installGestures } from "./gestures";
 import { setupMigemo } from "./organize";
@@ -67,7 +68,9 @@ export default function App() {
         watchServers();
         if (import.meta.env.DEV) void import("./devDriver").then((d) => d.startDevDriver());
       });
+    window.addEventListener("keydown", onCapture, true);
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onRest);
     installGestures();
     const unlisten = [
       listen<string>("winmgmt-error", (e) => useStore.getState().toast({ kind: "error", text: e.payload })),
@@ -110,7 +113,9 @@ export default function App() {
     };
     document.addEventListener("visibilitychange", onHide);
     return () => {
+      window.removeEventListener("keydown", onCapture, true);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onRest);
       unlisten.forEach((p) => void p.then((f) => f()));
       timers.forEach(clearInterval);
       media.removeEventListener("change", onScheme);

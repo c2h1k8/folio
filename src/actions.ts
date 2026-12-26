@@ -196,6 +196,14 @@ export function goParent() {
   void s.navigate(s.activePane, parent, { focus: tab.listing!.crumbs.at(-1)?.name });
 }
 
+/** The tab in front goes to the pane that "the other pane" means for copying. */
+export function tabToOther() {
+  const s = S();
+  const to = otherPane();
+  if (to === null) return void s.toast({ kind: "info", text: "ペインが 1 つだけです（w v で左右に分けられます）" });
+  s.moveTab(s.activePane, s.panes[s.activePane].active, to, s.panes[to].tabs.length);
+}
+
 /** The folder `p` is in: `C:\a\b.txt` → `C:\a`, `C:\a` → `C:\`, `/a` → `/`. */
 export function dirOf(p: string): string {
   const t = p.replace(/(?<=[^\\/:])[\\/]+$/, "");

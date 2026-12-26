@@ -1,6 +1,7 @@
 import * as A from "./actions";
 import { useJobs } from "./jobs";
 import { bindingsOf, chordOf, allCommands, runCommand } from "./commands";
+import { dialogInFront } from "./focus";
 import { composing } from "./platform";
 import { useStore } from "./store";
 import { dropSuggestion, suggested, suggestedMove } from "./suggest";
@@ -52,6 +53,7 @@ export function onKeyDown(e: KeyboardEvent) {
   if (e.key === "F5") e.preventDefault();
   if (!s.ready || composing(e)) return;
   // Dialogs and text fields handle their own keys.
+  if (dialogInFront()) return;
   if (s.paletteOpen || s.settingsOpen || s.dialog || s.groupEditor || s.folderPicker || s.imageBatch || s.hashes || s.inUse || s.attrsOf || s.zipLock || s.historyOpen || s.fileDiff || s.gitView || s.gitRepos || s.originOf || s.searchOpen || s.batchRename || useJobs.getState().conflicts.length) return;
   if ((e.target as HTMLElement).closest("input, textarea, select")) return;
   if (s.previewModal && e.key === "Escape") {
@@ -134,7 +136,7 @@ function swallowNativeMenu() {
 }
 
 /** Commands that keep the large preview open: it follows the cursor, as Quick Look does. */
-const IN_PREVIEW = new Set(["down", "up", "extend-down", "extend-up", "top", "bottom", "pagedown", "pageup", "halfdown", "halfup", "mark"]);
+const IN_PREVIEW = new Set(["down", "up", "extend-down", "extend-up", "top", "bottom", "pagedown", "pageup", "halfdown", "halfup", "mark", "preview-down", "preview-up", "preview-play"]);
 
 /** While the large preview is open, only cursor moves, open and close do anything. */
 function runInPreview(id: string) {

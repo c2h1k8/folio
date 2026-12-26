@@ -1349,3 +1349,12 @@ button.o-from:hover { color: var(--accent); text-decoration: underline; }
 .attr-flags { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .form-grid > .segments { justify-self: start; }
 .dialog > p.err { color: var(--err); }
+
+/* Where the keyboard is */
+:is(button, a, [role=button], input[type=checkbox], input[type=radio], input[type=range], input[type=color], summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.settings-nav button:focus-visible { outline-offset: -2px; }
+
+/* Hints: letters on what can be clicked */
+.click-hints { position: fixed; inset: 0; z-index: 200; pointer-events: none; }
+.click-hints span { position: absolute; padding: 0 4px; border-radius: 4px; background: #ffd75e; color: #2a2000; font: 700 11px/16px var(--mono); box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+.click-hints i { opacity: .4; font-style: normal; }

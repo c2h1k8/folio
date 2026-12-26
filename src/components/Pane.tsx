@@ -118,6 +118,7 @@ function TabBar({ pane, index }: { pane: PaneT; index: number }) {
             .filter((g) => g.id !== t.group)
             .map((g): MenuItemDef => ({ label: `グループ「${G.groupLabel(pane, g)}」に入れる`, color: G.GROUP_COLORS[g.color], run: () => G.addToGroup(index, i, g.id) })),
           ...(t.group ? [{ label: "グループから外す", run: () => G.ungroup(index, i) }] : []),
+          ...(s().layout !== "single" ? [{ label: "反対側のペインへ移す", cmd: "tab-to-other", run: () => A.tabToOther() }] : []),
           null,
           { label: "タブを閉じる", cmd: "closetab", disabled: t.pinned, run: () => s().closeTab(index, i) },
           { label: "ほかのタブを閉じる", cmd: "closeothers", disabled: pane.tabs.length < 2, run: () => s().closeOtherTabs(index, i) },
