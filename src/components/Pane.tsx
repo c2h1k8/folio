@@ -456,9 +456,11 @@ function OfflineBanner({ tab }: { tab: Tab }) {
         <strong>このフォルダに接続できません</strong>
         <span>{tab.listing ? "最後に読み込んだ内容を表示中。" : ""}接続が戻ると自動で再表示します。</span>
       </div>
-      <button className="btn primary" disabled={busy} onClick={() => run(() => A.reconnect(tab.id))}>{busy ? <span className="spin" /> : "再接続"}</button>
-      <button className="btn" disabled={busy} onClick={() => run(() => useStore.getState().refresh(tab.id))}>再読み込み</button>
-      <button className="btn ghost" onClick={() => A.leaveOffline(tab.id)}>ホームへ</button>
+      <div className="offline-btns">
+        <button className="btn primary" disabled={busy} onClick={() => run(() => A.reconnect(tab.id))}>{busy ? <span className="spin" /> : "再接続"}</button>
+        <button className="btn" disabled={busy} onClick={() => run(() => useStore.getState().refresh(tab.id))}>再読み込み</button>
+        <button className="btn ghost" onClick={() => A.leaveOffline(tab.id)}>ホームへ</button>
+      </div>
     </div>
   );
 }

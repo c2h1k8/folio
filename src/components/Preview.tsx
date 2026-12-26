@@ -4,6 +4,9 @@ import { api, type Preview as PreviewData } from "../api";
 import { useStore } from "../store";
 import { isSftp, localCopy } from "../sftp";
 import type { Entry } from "../types";
+import { factsOf, formatDuration, takenAt } from "../media";
+import * as A from "../actions";
+import { isMac } from "../platform";
 import { formatDate, formatSize, visibleEntries } from "../view";
 import { DocPreview, OFFICE } from "./DocPreview";
 import { FileIcon, kindOf } from "./Icon";
@@ -131,6 +134,19 @@ function PreviewBody({ entry, dateFormat, large = false }: { entry: Entry; dateF
     return () => clearTimeout(t);
   }, [entry.path, mediaKind, held]);
 
+  // About the photo, video or song: camera, length, title…
+  const [facts, setFacts] = useState<Awaited<ReturnType<typeof api.mediaFacts>> | null>(null);
+  const hasFacts = !!local && !held && !entry.isDir && !/\.zip[\\/]/i.test(entry.path) && factsOf(ext);
+  useEffect(() => {
+    if (!hasFacts || !local) return;
+    let alive = true;
+    const t = setTimeout(() => void api.mediaFacts(local).then((f) => alive && setFacts(f), () => {}), 120);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [local, hasFacts]);
+
   const src = media && local ? convertFileSrc(local) : "";
   let body: React.ReactNode;
   if (held)
@@ -163,7 +179,13 @@ function PreviewBody({ entry, dateFormat, large = false }: { entry: Entry; dateF
       />
     );
   else if (VIDEO.has(ext)) body = <video className="preview-img" src={src} controls muted={!large} />;
-  else if (AUDIO.has(ext)) body = <audio src={src} controls />;
+  else if (AUDIO.has(ext))
+    body = (
+      <div className="preview-song">
+        {facts?.cover ? <img src={facts.cover} alt="" draggable={false} /> : <FileIcon entry={entry} />}
+        <audio src={src} controls />
+      </div>
+    );
   else if (ext === "pdf" && pdfOk) body = <iframe className="preview-pdf" src={src} title={entry.name} />;
   else if (ext === "pdf")
     body = (
@@ -192,11 +214,18 @@ function PreviewBody({ entry, dateFormat, large = false }: { entry: Entry; dateF
   const rows: [string, string][] = [
     ["種類", entry.isDir ? "フォルダ" : entry.ext ? `${entry.ext.toUpperCase()} ファイル` : "ファイル"],
     ...(entry.isDir ? (data?.count !== undefined ? [["項目数", `${data.count} 項目`] as [string, string]] : []) : [["サイズ", formatSize(entry.size)] as [string, string]]),
-    ...(dims ? [["大きさ", `${dims} px`] as [string, string]] : []),
+    ...(facts?.info.width ? [["大きさ", `${facts.info.width} × ${facts.info.height} px`] as [string, string]] : dims ? [["大きさ", `${dims} px`] as [string, string]] : []),
+    ...(facts?.info.duration ? [["長さ", formatDuration(facts.info.duration)] as [string, string]] : []),
+    ...(facts?.info.taken ? [["撮影日", formatDate(takenAt(facts.info.taken), dateFormat)] as [string, string]] : []),
+    ...(facts?.rows ?? []),
     ["更新日", formatDate(entry.modified, dateFormat)],
     ...(entry.created ? [["作成日", formatDate(entry.created, dateFormat)] as [string, string]] : []),
     ["場所", entry.path],
   ];
+  const real = !entry.path.startsWith("folio://") && !/\.zip[\\/]/i.test(entry.path);
+  const map = facts?.place && (
+    <button className="btn small" title={facts.place.map((n) => n.toFixed(5)).join(", ")} onClick={() => void api.openUrl(`https://www.google.com/maps?q=${facts.place!.join(",")}`)}>撮影場所を地図で見る</button>
+  );
   const textual = (office && !!local && !held) || data?.kind === "text" || (data?.kind === "dir" && !!data.items?.length);
   if (large)
     // Name and details on top, the contents below in the rest of the window.
@@ -206,8 +235,9 @@ function PreviewBody({ entry, dateFormat, large = false }: { entry: Entry; dateF
           <div className="preview-name">{entry.name}</div>
           <div className="preview-facts">
             {rows.filter(([k]) => k !== "場所" && k !== "種類").map(([k, v]) => (
-              <span key={k}>{v}</span>
+              <span key={k} title={k}>{v}</span>
             ))}
+            {map}
           </div>
         </header>
         <div className={`preview-media k-${kindOf(entry)}${textual ? " textual" : ""}`}>{body}</div>
@@ -217,6 +247,13 @@ function PreviewBody({ entry, dateFormat, large = false }: { entry: Entry; dateF
     <>
       <div className={`preview-media k-${kindOf(entry)}${textual ? " textual" : ""}`}>{body}</div>
       <div className="preview-name">{entry.name}</div>
+      <div className="preview-actions">
+        <button className="btn small" onClick={() => void A.openEntry(entry)}>開く</button>
+        <button className="btn small" onClick={() => useStore.getState().set({ previewModal: true })}>大きく表示</button>
+        {real && <button className="btn small" onClick={() => void A.copyPathOf(entry.path)}>パスをコピー</button>}
+        {real && !remote && <button className="btn small" onClick={() => void A.revealItem(entry.path)}>{isMac ? "Finder で表示" : "エクスプローラで表示"}</button>}
+        {map}
+      </div>
       <dl className="preview-meta">
         {rows.map(([k, v]) => (
           <div key={k}>

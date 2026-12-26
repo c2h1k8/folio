@@ -1,3 +1,4 @@
+import { accentText, applyPalette, paletteOf } from "./palettes";
 import { api } from "./api";
 import type { Settings } from "./types";
 
@@ -67,6 +68,9 @@ export const DEFAULT_SETTINGS: Settings = {
   autoUpdate: true,
   shellMenuFirst: false,
   theme: "dark",
+  darkPalette: "",
+  lightPalette: "",
+  dateHeads: true,
   accent: "#8ea2ff",
   fontSize: 13,
   density: "normal",
@@ -191,7 +195,9 @@ export function applyAppearance(s: Settings) {
   const root = document.documentElement;
   const dark = s.theme === "system" ? matchMedia("(prefers-color-scheme: dark)").matches : s.theme === "dark";
   root.dataset.theme = dark ? "dark" : "light";
+  applyPalette(root, dark, dark ? s.darkPalette : s.lightPalette);
   root.style.setProperty("--accent", s.accent);
+  root.style.setProperty("--accent-text", accentText(s.accent, paletteOf(dark, dark ? s.darkPalette : s.lightPalette)));
   root.style.setProperty("--accent-soft", hexA(s.accent, 0.15));
   root.style.setProperty("--accent-glow", hexA(s.accent, 0.45));
   root.style.fontSize = `${s.fontSize}px`;

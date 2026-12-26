@@ -185,6 +185,131 @@ pub async fn media_info(paths: Vec<String>) -> Vec<Info> {
     .unwrap_or_default()
 }
 
+/// What the preview shows about one photo, video or song, as (name, value) in the order to show.
+#[derive(Serialize, Default, Debug)]
+pub struct Facts {
+    info: Info,
+    rows: Vec<(String, String)>,
+    /// Latitude and longitude.
+    place: Option<(f64, f64)>,
+    /// The cover of a song, as a data: address.
+    cover: Option<String>,
+}
+
+fn facts(path: &Path) -> Facts {
+    let mut out = Facts { info: read(path), ..Default::default() };
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if crate::cloud::is_online_only(path) {
+        return out;
+    }
+    if AUDIO.contains(&ext.as_str()) || ext == "m4a" {
+        song(path, &mut out);
+    } else if !VIDEO.contains(&ext.as_str()) {
+        let exif = File::open(path).ok().and_then(|f| exif::Reader::new().read_from_container(&mut BufReader::new(f)).ok());
+        if let Some(e) = exif {
+            shot(&e, &mut out);
+        }
+    }
+    out
+}
+
+/// The camera and how the photo was taken.
+fn shot(e: &exif::Exif, out: &mut Facts) {
+    use exif::{In, Tag, Value};
+    let text = |t: Tag| match &e.get_field(t, In::PRIMARY)?.value {
+        Value::Ascii(v) => {
+            let s = String::from_utf8_lossy(v.first()?).trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string();
+            (!s.is_empty()).then_some(s)
+        }
+        _ => None,
+    };
+    let ratio = |t: Tag| match &e.get_field(t, In::PRIMARY)?.value {
+        Value::Rational(v) => v.first().map(|r| r.to_f64()).filter(|n| n.is_finite() && *n > 0.0),
+        _ => None,
+    };
+    let number = |t: Tag| e.get_field(t, In::PRIMARY).and_then(|f| f.value.get_uint(0)).filter(|n| *n > 0);
+    let short = |n: f64| format!("{:.1}", n).trim_end_matches(".0").to_string();
+    let camera = match (text(Tag::Make), text(Tag::Model)) {
+        // (Many say the maker in the model's name too.)
+        (Some(make), Some(model)) => {
+            let first = make.split_whitespace().next().unwrap_or("").to_lowercase();
+            Some(if model.to_lowercase().starts_with(&first) { model } else { format!("{make} {model}") })
+        }
+        (a, b) => b.or(a),
+    };
+    let how: Vec<String> = [
+        ratio(Tag::FNumber).map(|n| format!("f/{}", short(n))),
+        ratio(Tag::ExposureTime).map(|n| if n < 0.4 { format!("1/{} 秒", (1.0 / n).round()) } else { format!("{} 秒", short(n)) }),
+        number(Tag::PhotographicSensitivity).map(|n| format!("ISO {n}")),
+        number(Tag::FocalLengthIn35mmFilm).map(|n| format!("{n}mm（35mm 換算）")).or_else(|| ratio(Tag::FocalLength).map(|n| format!("{}mm", short(n)))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    for (name, value) in [("カメラ", camera), ("レンズ", text(Tag::LensModel)), ("撮影設定", (!how.is_empty()).then(|| how.join("・")))] {
+        if let Some(v) = value {
+            out.rows.push((name.into(), v));
+        }
+    }
+    let degrees = |at: Tag, side: Tag, minus: &str| {
+        let Value::Rational(v) = &e.get_field(at, In::PRIMARY)?.value else { return None };
+        let [d, m, s] = [v.first()?.to_f64(), v.get(1)?.to_f64(), v.get(2)?.to_f64()];
+        let n = d + m / 60.0 + s / 3600.0;
+        n.is_finite().then(|| if text(side).as_deref() == Some(minus) { -n } else { n })
+    };
+    out.place = degrees(Tag::GPSLatitude, Tag::GPSLatitudeRef, "S")
+        .zip(degrees(Tag::GPSLongitude, Tag::GPSLongitudeRef, "W"))
+        // (0, 0: a camera without a fix.)
+        .filter(|(a, b)| a.abs() <= 90.0 && b.abs() <= 180.0 && (*a != 0.0 || *b != 0.0));
+}
+
+/// Title, artist and so on, and the cover.
+fn song(path: &Path, out: &mut Facts) {
+    use base64::Engine;
+    use lofty::file::{AudioFile, TaggedFileExt};
+    use lofty::tag::{Accessor, ItemKey};
+    const COVER_MAX: usize = 4 * 1024 * 1024;
+    let Ok(file) = lofty::read_from_path(path) else { return };
+    if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
+        let year = tag.get_string(ItemKey::RecordingDate).or_else(|| tag.get_string(ItemKey::Year)).map(|s| s.chars().take(4).collect::<String>());
+        let rows = [
+            ("曲名", tag.title().map(|s| s.to_string())),
+            ("アーティスト", tag.artist().map(|s| s.to_string())),
+            ("アルバム", tag.album().map(|s| s.to_string())),
+            ("トラック", tag.track().map(|n| n.to_string())),
+            ("年", year),
+            ("ジャンル", tag.genre().map(|s| s.to_string())),
+        ];
+        for (name, value) in rows {
+            if let Some(v) = value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+                out.rows.push((name.into(), v));
+            }
+        }
+        // (The kind is told from the bytes, not from what the file says.)
+        out.cover = tag.pictures().iter().find(|p| p.data().len() <= COVER_MAX).and_then(|p| {
+            let kind = image::guess_format(p.data()).ok()?.to_mime_type();
+            Some(format!("data:{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(p.data())))
+        });
+    }
+    let p = file.properties();
+    let sound: Vec<String> = [
+        p.audio_bitrate().filter(|n| *n > 0).map(|n| format!("{n} kbps")),
+        p.sample_rate().filter(|n| *n > 0).map(|n| format!("{} kHz", n as f64 / 1000.0)),
+        p.channels().map(|n| match n { 1 => "モノラル".into(), 2 => "ステレオ".into(), n => format!("{n} ch") }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !sound.is_empty() {
+        out.rows.push(("音質".into(), sound.join("・")));
+    }
+}
+
+#[tauri::command]
+pub async fn media_facts(path: String) -> Facts {
+    tauri::async_runtime::spawn_blocking(move || facts(Path::new(&path))).await.unwrap_or_default()
+}
+
 /// The whole text of a file for comparing (any encoding), or null for a binary file.
 #[tauri::command]
 pub async fn read_text(path: String) -> Result<Option<String>, String> {

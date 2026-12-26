@@ -389,29 +389,30 @@ export function Changes({ push, ctx, message, setMessage, close, stash }: { push
         ) : (
           <>
             {pick.on ? <span className="git-hint"><kbd>j</kbd> <kbd>k</kbd> 行（<kbd>⇧</kbd> で広げる）　<kbd>n</kbd> <kbd>p</kbd> まとまり　<kbd>Esc</kbd> ファイルへ戻る</span> : texts && diff.buttons}
-            <span className="grow" />
-            {pick.on && conflict && clash ? (
-              <>
-                <button className="btn" disabled={!!busy} onClick={() => settle("ours")}>左を使う <kbd>[</kbd></button>
-                <button className="btn" disabled={!!busy} onClick={() => settle("theirs")}>右を使う <kbd>]</kbd></button>
-                <button className="btn" disabled={!!busy} title="⇧B なら右、左の順" onClick={() => settle("both")}>両方（左、右の順） <kbd>b</kbd></button>
-              </>
-            ) : pick.on && !conflict ? (
-              <>
-                <button className="btn" disabled={!!busy || now?.staged} onClick={askLines}>{pick.chosen.length} 行の変更を取り消す… <kbd>x</kbd></button>
-                <button className="btn primary" disabled={!!busy} onClick={() => lines(now!.staged ? "unstage" : "stage")}>{pick.chosen.length} 行を{now!.staged ? "ステージから外す" : "ステージ"} <kbd>Space</kbd></button>
-              </>
-            ) : conflict ? (
-              sides.map(([label, ours], i) => <button key={label} className="btn" disabled={!!busy} onClick={() => take(now, ours)}>{label} <kbd>{"[]"[i]}</kbd></button>)
-            ) : (
-              <>
-                <button className="btn" disabled={!items.length || !!busy || !!state} title="変更をいったんしまい、前回のコミットの状態に戻します" onClick={() => stash()}>すべて退避… <kbd>⇧S</kbd></button>
-                <button className="btn" disabled={!chosen.length || !!busy || !!state} title="選んでいるファイルの変更だけをしまいます。⇧↑↓ や ⇧クリックで複数選べます" onClick={stashChosen}>{many.length > 1 ? `${many.length} 件を退避…` : "退避…"} <kbd>s</kbd></button>
-                <button className="btn" disabled={!chosen.length || !!busy} onClick={ask}>変更を取り消す <kbd>x</kbd></button>
-              </>
-            )}
-            {!pick.on && texts && diff.verdict && <button className="btn" title={conflict ? "競合を 1 か所ずつ選びます" : "一部の行だけをステージしたり、取り消したりします"} onClick={pick.enter}>{conflict ? "1 か所ずつ選ぶ" : "行を選ぶ"} <kbd>l</kbd></button>}
-            {!pick.on && <button className="btn" disabled={!now || !!busy} onClick={flip}>{chosen.length && chosen.every((i) => i.staged) ? "ステージから外す" : conflict ? "解決済みにする" : "ステージ"} <kbd>Space</kbd></button>}
+            <span className="git-acts">
+              {pick.on && conflict && clash ? (
+                <>
+                  <button className="btn" disabled={!!busy} onClick={() => settle("ours")}>左を使う <kbd>[</kbd></button>
+                  <button className="btn" disabled={!!busy} onClick={() => settle("theirs")}>右を使う <kbd>]</kbd></button>
+                  <button className="btn" disabled={!!busy} title="⇧B なら右、左の順" onClick={() => settle("both")}>両方（左、右の順） <kbd>b</kbd></button>
+                </>
+              ) : pick.on && !conflict ? (
+                <>
+                  <button className="btn" disabled={!!busy || now?.staged} onClick={askLines}>{pick.chosen.length} 行の変更を取り消す… <kbd>x</kbd></button>
+                  <button className="btn primary" disabled={!!busy} onClick={() => lines(now!.staged ? "unstage" : "stage")}>{pick.chosen.length} 行を{now!.staged ? "ステージから外す" : "ステージ"} <kbd>Space</kbd></button>
+                </>
+              ) : conflict ? (
+                sides.map(([label, ours], i) => <button key={label} className="btn" disabled={!!busy} onClick={() => take(now, ours)}>{label} <kbd>{"[]"[i]}</kbd></button>)
+              ) : (
+                <>
+                  <button className="btn" disabled={!items.length || !!busy || !!state} title="変更をいったんしまい、前回のコミットの状態に戻します" onClick={() => stash()}>すべて退避… <kbd>⇧S</kbd></button>
+                  <button className="btn" disabled={!chosen.length || !!busy || !!state} title="選んでいるファイルの変更だけをしまいます。⇧↑↓ や ⇧クリックで複数選べます" onClick={stashChosen}>{many.length > 1 ? `${many.length} 件を退避…` : "退避…"} <kbd>s</kbd></button>
+                  <button className="btn" disabled={!chosen.length || !!busy} onClick={ask}>変更を取り消す <kbd>x</kbd></button>
+                </>
+              )}
+              {!pick.on && texts && diff.verdict && <button className="btn" title={conflict ? "競合を 1 か所ずつ選びます" : "一部の行だけをステージしたり、取り消したりします"} onClick={pick.enter}>{conflict ? "1 か所ずつ選ぶ" : "行を選ぶ"} <kbd>l</kbd></button>}
+              {!pick.on && <button className="btn" disabled={!now || !!busy} onClick={flip}>{chosen.length && chosen.every((i) => i.staged) ? "ステージから外す" : conflict ? "解決済みにする" : "ステージ"} <kbd>Space</kbd></button>}
+            </span>
           </>
         )}
       </div>
