@@ -1,4 +1,4 @@
-import { openGit, openPatch } from "./components/GitView";
+import { cloneRepo, openGit, openPatch } from "./components/GitView";
 import * as A from "./actions";
 import { api } from "./api";
 import { isMac, isWindows } from "./platform";
@@ -102,7 +102,9 @@ const COMMANDS: Command[] = [
   { id: "file-diff", category: "ペイン", title: "2 つのファイルの中身を比べる（マークした 2 つ、または左右のペイン）", keys: ["= d"], run: () => void compareFiles() },
   { id: "git", category: "その他", title: "Git（変更・履歴・ブランチ・スタッシュ）", keys: ["g s"], run: () => void openGit() },
   { id: "git-patch", category: "その他", title: "選んでいるパッチを Git のリポジトリに適用", keys: ["g a"], run: () => void openPatch() },
-  { id: "git-file", category: "その他", title: "選んでいるファイルの Git の履歴", keys: ["g l"], run: () => void openGit(true) },
+  { id: "git-file", category: "その他", title: "選んでいるファイルの Git の履歴", keys: ["g l"], run: () => void openGit("file") },
+  { id: "git-blame", category: "その他", title: "選んでいるファイルの行ごとの作者（Git）", keys: ["g b"], run: () => void openGit("blame") },
+  { id: "git-clone", category: "その他", title: "Git のリポジトリをここに複製（クローン）…", keys: ["g shift+c"], run: () => void cloneRepo() },
   { id: "compare", category: "ペイン", title: "反対側のペインと比較（サブフォルダの中まで）", keys: ["= ="], run: () => void O.compare(keyHints([["compare-sync", "反対側へ同期"], ["compare-mark", "それらをマーク"]])) },
   { id: "compare-sync", category: "ペイン", title: "新しいもの・こちらにだけあるものを反対側へ同期", keys: ["= s"], run: () => void O.syncToOther() },
   { id: "compare-mark", category: "ペイン", title: "比較で違うものをマーク", keys: ["= m"], run: () => O.markDifferences() },

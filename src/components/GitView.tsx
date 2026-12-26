@@ -3,27 +3,34 @@ import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { current, otherPane } from "../actions";
-import { api, errText, type GitAction, type GitBranch, type GitChanges, type GitNamed, type GitRefs, type GitStash } from "../api";
+import { api, errText, type GitAction, type GitBranch, type GitChanges, type GitNamed, type GitRefs, type GitServer, type GitStash } from "../api";
 import { bindingsOf, chordOf } from "../commands";
-import { composing } from "../platform";
+import { composing, join } from "../platform";
 import { terminalHere, toggleTerminal, useTerminal } from "../terminal";
 import { useStore } from "../store";
 import { formatDate } from "../view";
+import { runJob } from "../jobs";
+import { Blame } from "./GitBlame";
 import { Changes } from "./GitChanges";
+import { Rewrite } from "./GitRewrite";
 import { CommitDetail } from "./GitCommit";
 import { GitLog } from "./GitLog";
 import { ask, nameOf, openMenu, toast, type GitCtx } from "./GitParts";
 
-type View = { kind: "changes" } | { kind: "log"; rev: string; file: string } | { kind: "stash"; id: string };
+type View =
+  | { kind: "blame"; at: string; path: string }
+  | { kind: "compare"; from: [string, string]; to: [string, string] }
+  | { kind: "commit"; commit: { id: string; at: number; author: string; path?: string } }
+  | { kind: "rewrite"; base: string; from: string }
+  | { kind: "changes" } | { kind: "log"; rev: string; file: string } | { kind: "stash"; id: string };
 /** Whether new files go into a stash of everything, as chosen last. */
 const UNTRACKED = "folio.stashUntracked";
 const PATCH = ["patch", "diff", "mbox"];
-const NO_REFS: GitRefs = { branches: [], remotes: [], tags: [], stashes: [], state: "" };
-const DOING: Record<string, string> = { merge: "マージ", "cherry-pick": "チェリーピック", revert: "打ち消し", rebase: "リベース", am: "パッチの適用" };
+const NO_REFS: GitRefs = { branches: [], remotes: [], tags: [], stashes: [], servers: [], state: "" };
+const DOING: Record<string, string> = { merge: "マージ", "cherry-pick": "チェリーピック", revert: "打ち消し", rebase: "リベース", am: "パッチの適用", unstash: "退避した変更を戻す操作", patch: "パッチの適用" };
 /** "WIP on main: 1a2b3c4 subject" / "On main: what was typed" */
 const stashName = (s: GitStash) => s.message.replace(/^On [^:]+: /, "").replace(/^WIP on ([^:]+): \w+ /, "$1 の途中: ");
 
-/** `file`: the history of the item under the cursor. */
 /** Applies the patch under the cursor: to the repository on screen, or else the one in the other pane. */
 export async function openPatch() {
   const s = useStore.getState();
@@ -37,18 +44,48 @@ export async function openPatch() {
   s.toast({ kind: "info", text: "適用先のリポジトリを、このペインか反対側のペインで開いてください" });
 }
 
-export async function openGit(file = false) {
+/** Copies a repository from a server into the folder on screen. */
+export async function cloneRepo() {
+  const s = useStore.getState();
+  const parent = s.tab().path;
+  if (parent.includes("://") || /\.zip([\\/]|$)/i.test(parent)) return void s.toast({ kind: "info", text: "このフォルダには複製できません" });
+  const copied = (await navigator.clipboard.readText().catch(() => "")).trim();
+  ask({
+    title: "リポジトリを複製（クローン）",
+    message: `開いているフォルダの中に作ります: ${parent}`,
+    input: { value: /^(https?:\/\/|ssh:\/\/|git@)\S+$/.test(copied) ? copied : "", placeholder: "https://github.com/…/….git" },
+    confirmLabel: "複製する",
+    onConfirm: (text) => {
+      const url = text.trim();
+      const name = url.replace(/[\\/]+$/, "").replace(/\.git$/, "").split(/[\\/:]/).pop() ?? "";
+      if (!name) return;
+      void runJob(`「${name}」を複製`, () => api.gitClone(parent, url, name)).then(
+        (d) => {
+          if (d.error) s.toast({ kind: "error", text: d.error });
+          else if (!d.cancelled) toast(`「${name}」を複製しました`, { label: "開く", run: () => void useStore.getState().navigate(useStore.getState().activePane, join(parent, name)) });
+        },
+        (e) => s.toast({ kind: "error", text: errText(e) }),
+      );
+    },
+  });
+}
+
+/** `how`: "file": the history of the item under the cursor. "blame": who wrote its lines. */
+export async function openGit(how: "" | "file" | "blame" = "") {
   const s = useStore.getState();
   const { path } = s.tab();
   const { entry } = current();
   if (path.includes("://") || /\.zip([\\/]|$)/i.test(path)) return void s.toast({ kind: "info", text: "このフォルダでは Git を使えません" });
-  if (file && !entry) return;
+  if (how && (!entry || (how === "blame" && entry.isDir))) return;
   try {
     const git = await api.gitChanges(path);
     // (In the flat view, an item may be deeper than the folder on screen.)
     const inner = entry?.path.slice(path.length).replace(/\\/g, "/").replace(/^\//, "");
-    s.set({ gitView: { ...git, file: file ? git.prefix + inner + (entry!.isDir ? "/" : "") : undefined } });
+    const item = how ? git.prefix + inner + (entry!.isDir ? "/" : "") : undefined;
+    s.set({ gitView: { ...git, file: how === "file" ? item : undefined, blame: how === "blame" ? item : undefined } });
   } catch (e) {
+    if (!how && errText(e).includes("Git で管理されているフォルダではありません"))
+      return ask({ title: "ここを Git で管理しますか？", message: `${path}\n\nこのフォルダを Git のリポジトリにします（git init）。中のファイルは変わりません。`, confirmLabel: "Git で管理する", onConfirm: () => void api.gitInit(path).then(() => openGit(), (e) => s.toast({ kind: "error", text: errText(e) })) });
     s.toast({ kind: "info", text: errText(e) });
   }
 }
@@ -65,13 +102,24 @@ function refreshMarks() {
 
 export function GitView() {
   const start = useStore((s) => s.gitView);
-  return start && <Git key={start.root + (start.file ?? "") + (start.patch ?? "")} start={start} />;
+  return start && <Git key={start.root + (start.file ?? "") + (start.patch ?? "") + (start.blame ?? "")} start={start} />;
 }
 
-function Git({ start }: { start: GitChanges & { file?: string; patch?: string } }) {
+function Git({ start }: { start: GitChanges & { file?: string; patch?: string; blame?: string } }) {
   const [git, setGit] = useState<GitChanges>(start);
   const [refs, setRefs] = useState(NO_REFS);
-  const [view, setView] = useState<View>(start.file ? { kind: "log", rev: "", file: start.file } : { kind: "changes" });
+  const [view, putView] = useState<View>(start.blame ? { kind: "blame", at: "", path: start.blame } : start.file ? { kind: "log", rev: "", file: start.file } : { kind: "changes" });
+  /** What was on show before a commit, a comparison and so on. */
+  const back = useRef<View[]>([]);
+  const setView = useCallback((v: View) => {
+    back.current = [];
+    putView(v);
+  }, []);
+  const visit = (v: View) => {
+    back.current.push(view);
+    putView(v);
+  };
+  const lastCommit = useRef("");
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [message, setMessage] = useState("");
@@ -114,7 +162,7 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
           setErr(
             /resolve your current index|unmerged|not possible because|needs merge/.test(err)
               ? "競合しているファイルが残っています。先に解決してから、もう一度行ってください。"
-              : `同じところが両方で変わっていて、自動では決められないファイルがあります。「競合」のファイルを 1 つずつ解決して${r.state ? "から「続ける」を押して" : ""}ください。${r.state ? "" : ""}`,
+              : `同じところが両方で変わっていて、自動では決められないファイルがあります。「競合」のファイルを 1 つずつ解決して${r.state && r.state !== "unstash" && r.state !== "patch" ? "から「続ける」を押して" : ""}ください。`,
           );
           working.current = false;
           setBusy("");
@@ -209,11 +257,51 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
   useEffect(() => {
     if (start.patch) void applyPatch(start.patch);
   }, []); // eslint-disable-line
-  const ctx = useMemo<GitCtx>(() => ({ git, refs, busy, run, act, setErr, keys, focus, makePatch }), [git, refs, busy, run, act, focus, makePatch]);
+  const ctx = useMemo<GitCtx>(() => ({ git, refs, busy, run, act, setErr, keys, focus, makePatch, blame: (path, at = "") => visitRef.current({ kind: "blame", at, path }) }), [git, refs, busy, run, act, focus, makePatch]);
+  const visitRef = useRef(visit);
+  visitRef.current = visit;
 
   const head = refs.branches.find((b) => b.current);
   const conflicts = git.files.filter((f) => f.work === "U").length;
-  const localOf = (remote: string) => remote.slice(remote.indexOf("/") + 1);
+  const localOf = (remote: string) => {
+    const server = refs.servers.map((s) => s.name).filter((n) => remote.startsWith(`${n}/`)).sort((a, b) => b.length - a.length)[0];
+    return remote.slice(server ? server.length + 1 : remote.indexOf("/") + 1);
+  };
+  const here = head ? `「${head.name}」` : "今いる場所";
+  const logOf = (rev: string, limit = 100) => api.gitLog(root, { rev, file: "", query: "", by: "message", skip: 0, limit });
+  const listOf = (l: { subject: string }[]) => `${l.slice(0, 8).map((c) => `・${c.subject}`).join("\n")}${l.length > 8 ? "\n・ほか" : ""}`;
+  /** Something that moves the branch on: can be taken back as long as nothing clashed. */
+  const moving = async (what: string, f: () => Promise<unknown>, done: string) => {
+    const [from] = await logOf("HEAD", 1).catch(() => []);
+    const err = await run(what, f);
+    if (err) return err;
+    if ((await api.gitRefs(root)).state) return "";
+    toast(done, from && { label: "元に戻す", run: () => void act("戻しています", { do: "reset", id: from.id, mode: "keep" }, "元に戻しました") });
+    return "";
+  };
+  const rebase = (onto: string, label: string) =>
+    void logOf(`${onto}..HEAD`).then(
+      (mine) =>
+        ask({
+          title: `${here}を「${label}」の上に載せ替えますか？`,
+          message: mine.length ? `次の ${mine.length === 100 ? "100 件以上" : `${mine.length} 件`}のコミットを、「${label}」の続きとして作り直します（rebase）。\n${listOf(mine)}${git.upstream && mine.length > git.ahead ? "\n\n送信済みのコミットも含まれています。載せ替えると、送信するには「強制的に送信」が必要になります。" : ""}` : `${here}だけにあるコミットはないので、「${label}」まで進むだけです。`,
+          confirmLabel: "載せ替える",
+          onConfirm: () => void moving("載せ替えています", () => api.gitDo(root, { do: "rebase", onto }), `「${label}」の上に載せ替えました`),
+        }),
+      (e) => setErr(errText(e)),
+    );
+  const openFolder = async (c: { id: string; subject: string }, zip: boolean) => {
+    const dest = zip ? await saveDialog({ defaultPath: `${nameOf(root.replace(/\\/g, "/"))}-${c.id.slice(0, 7)}.zip`, filters: [{ name: "zip", extensions: ["zip"] }] }) : "";
+    focus();
+    if (dest === null) return;
+    let made = "";
+    const err = await run(zip ? "書き出しています" : "取り出しています", async () => (made = await api.gitFolder(root, c.id, dest)));
+    if (err) return;
+    if (zip) return toast(`zip に書き出しました: ${made}`);
+    close();
+    useStore.getState().newTab(useStore.getState().activePane, made);
+    toast("この時点のファイルの写しを、新しいタブで開きました（元のリポジトリは変わりません）");
+  };
 
   const switchTo = async (name: string, remote: boolean) => {
     const local = remote ? refs.branches.find((b) => b.name === localOf(name)) : undefined;
@@ -228,17 +316,7 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
       message: `まだコミットしていない変更が、「${label}」のファイルとぶつかります。変更をいったん退避し、切り替えたあとに戻します。`,
       confirmLabel: "退避して切り替える",
       onConfirm: () =>
-        void run("切り替えています", async () => {
-          await api.gitDo(root, { do: "stashPush", message: `「${label}」への切り替え`, files: [], untracked: true });
-          const [kept] = (await api.gitRefs(root)).stashes;
-          try {
-            await api.gitDo(root, action);
-          } finally {
-            // Clashes stay in the files, and the stash is kept then.
-            await api.gitDo(root, { do: "stashApply", index: 0, id: kept.id, drop: true });
-          }
-          toast(`「${label}」に切り替えました`);
-        }),
+        void act("切り替えています", { do: "switchWith", name: action.do === "track" ? name : (local?.name ?? name), track: action.do === "track", message: `「${label}」への切り替え` }, `「${label}」に切り替え、変更を戻しました`),
     });
   };
   const newBranch = (at: string, label: string) =>
@@ -258,7 +336,7 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
       onConfirm: () => void run("削除しています", () => api.gitDo(root, { do: "delete", name: b.name, force: true })).then((e) => !e && toast(`ブランチ「${b.name}」を削除しました`, undo)),
     });
   };
-  const merge = (name: string) => void act("マージしています", { do: "merge", name }, `「${name}」を${head ? `「${head.name}」に` : ""}マージしました`);
+  const merge = (name: string) => void moving("マージしています", () => api.gitDo(root, { do: "merge", name }), `「${name}」を${here}にマージしました`);
 
   /** Moves the branch back. With `hard` the files too: what isn't committed is put in a stash first. */
   const reset = (id: string, hard: boolean) =>
@@ -313,20 +391,62 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
   const branchMenu = (b: GitBranch) => [
     { label: "切り替える", disabled: b.current, run: () => void switchTo(b.name, false) },
     { label: `${head ? `「${head.name}」` : "今いる場所"}にマージする`, disabled: b.current, run: () => merge(b.name) },
+    { label: `${here}を、この上に載せ替える（rebase）…`, disabled: b.current || !!refs.state, run: () => rebase(b.name, b.name) },
+    { label: `${here}と比べる`, disabled: b.current, run: () => visit({ kind: "compare", from: ["HEAD", head?.name ?? "今いる場所"], to: [b.name, b.name] }) },
     { label: "ここから新しいブランチ…", run: () => newBranch(b.name, `「${b.name}」`) },
     null,
+    { label: "このブランチをサーバーに送信", disabled: !refs.servers.length, run: () => pushBranch(b) },
+    { label: `相手のブランチを決める…${b.upstream ? `（今は ${b.upstream}）` : ""}`, disabled: !refs.remotes.length, run: () => openMenu(box.current?.querySelector(".git-refs"), [...refs.remotes.map((r) => ({ label: r.name, disabled: r.name === b.upstream, run: () => void act("決めています", { do: "upstream", branch: b.name, to: r.name }, `「${b.name}」の相手を「${r.name}」にしました`) })), null, { label: "相手をなくす", disabled: !b.upstream, run: () => void act("外しています", { do: "upstream", branch: b.name, to: "" }) }]) },
     { label: "名前を変更…", run: () => ask({ title: "ブランチの名前を変更", input: { value: b.name }, confirmLabel: "変更", onConfirm: (to) => void (to.trim() && to.trim() !== b.name && act("変更しています", { do: "rename", from: b.name, to: to.trim() })) }) },
     { label: "削除", danger: true, disabled: b.current, run: () => void remove(b) },
   ];
   const remoteMenu = (r: GitNamed) => [
     { label: "切り替える（手元にブランチを作る）", run: () => void switchTo(r.name, true) },
     { label: `${head ? `「${head.name}」` : "今いる場所"}にマージする`, run: () => merge(r.name) },
+    { label: `${here}を、この上に載せ替える（rebase）…`, disabled: !!refs.state, run: () => rebase(r.name, r.name) },
+    { label: `${here}と比べる`, run: () => visit({ kind: "compare", from: ["HEAD", head?.name ?? "今いる場所"], to: [r.name, r.name] }) },
     { label: "ここから新しいブランチ…", run: () => newBranch(r.name, `「${r.name}」`) },
+    null,
+    { label: "サーバーから削除…", danger: true, run: () => deleteRemote(r) },
   ];
+  const pushBranch = (b: GitBranch) => {
+    const send = (to: string) => void act("送信しています", { do: "pushBranch", name: b.name, to }, `「${b.name}」を ${to} に送信しました`);
+    if (refs.servers.length === 1) return send(refs.servers[0].name);
+    openMenu(box.current?.querySelector(".git-refs"), refs.servers.map((s) => ({ label: `${s.name} に送信`, run: () => send(s.name) })));
+  };
+  const deleteRemote = (r: GitNamed) =>
+    ask({
+      title: `サーバーの「${r.name}」を削除しますか？`,
+      message: "サーバーからブランチがなくなり、ほかの人からも見えなくなります。手元のブランチは残ります。",
+      confirmLabel: "サーバーから削除",
+      danger: true,
+      onConfirm: () => void act("削除しています", { do: "deleteRemote", name: r.name }, `サーバーの「${r.name}」を削除しました`),
+    });
+  const serverMenu = (s: GitServer) => [
+    { label: "URL を変更…", run: () => ask({ title: `「${s.name}」の URL`, input: { value: s.url }, confirmLabel: "変更", onConfirm: (url) => void (url.trim() && act("変更しています", { do: "remoteUrl", name: s.name, url }, "URL を変更しました")) }) },
+    { label: "名前を変更…", run: () => ask({ title: "サーバーの名前を変更", input: { value: s.name }, confirmLabel: "変更", onConfirm: (to) => void (to.trim() && to.trim() !== s.name && act("変更しています", { do: "remoteRename", from: s.name, to: to.trim() })) }) },
+    { label: "URL をコピー", run: () => void navigator.clipboard.writeText(s.url).then(() => toast("URL をコピーしました")) },
+    null,
+    { label: "登録を外す…", danger: true, run: () => ask({ title: `「${s.name}」の登録を外しますか？`, message: `${s.url}\n\n手元の登録だけを外します。サーバーの中身は変わりません。`, confirmLabel: "外す", danger: true, onConfirm: () => void act("外しています", { do: "remoteRemove", name: s.name }, `「${s.name}」の登録を外しました`) }) },
+  ];
+  const addServer = () =>
+    ask({
+      title: "サーバーを追加",
+      message: refs.servers.length ? "名前と URL を、空白で区切って入力してください" : "GitHub などのリポジトリの URL を入力してください",
+      input: { value: refs.servers.length ? "upstream " : "", placeholder: refs.servers.length ? "upstream https://…" : "https://github.com/…/….git" },
+      confirmLabel: "追加",
+      onConfirm: (text) => {
+        const [url, name = refs.servers.length ? "" : "origin"] = text.trim().split(/\s+/).reverse();
+        if (!url || !name) return setErr("「upstream https://…」のように、名前と URL を入力してください");
+        void act("追加しています", { do: "remoteAdd", name, url }).then((e) => e || act("サーバーを確認しています", { do: "fetch" }, `「${name}」を追加しました`));
+      },
+    });
   const tagMenu = (t: GitNamed) => [
     { label: "ここから新しいブランチ…", run: () => newBranch(`refs/tags/${t.name}`, `「${t.name}」`) },
     { label: "サーバーに送信", run: () => void act("送信しています", { do: "pushTag", name: t.name }, `タグ「${t.name}」を送信しました`) },
     null,
+    { label: `${here}と比べる`, run: () => visit({ kind: "compare", from: [`refs/tags/${t.name}`, t.name], to: ["HEAD", head?.name ?? "今いる場所"] }) },
+    { label: "サーバーから削除…", danger: true, disabled: !refs.servers.length, run: () => ask({ title: `サーバーのタグ「${t.name}」を削除しますか？`, message: "ほかの人からも見えなくなります。手元のタグは残ります。", confirmLabel: "サーバーから削除", danger: true, onConfirm: () => void act("削除しています", { do: "deleteRemoteTag", name: t.name }, `サーバーのタグ「${t.name}」を削除しました`) }) },
     { label: "手元から削除", danger: true, run: () => void run("削除しています", () => api.gitDo(root, { do: "deleteTag", name: t.name })).then((e) => !e && toast(`タグ「${t.name}」を削除しました`, { label: "元に戻す", run: () => void act("戻しています", { do: "tag", name: t.name, at: t.object }) })) },
   ];
   const stashMenu = (s: GitStash) => [
@@ -337,16 +457,50 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
     { label: "捨てる…", danger: true, run: () => drop(s) },
   ];
 
+  const pull = (how: "rebase" | "merge") => void moving("取り込んでいます", () => api.gitDo(root, { do: "pull", how }), how === "rebase" ? "取り込んで、手元のコミットをその上に載せました" : "取り込んで、マージしました");
+  const pulls = [
+    { label: "取り込んで、手元のコミットをその上に載せる（rebase）", disabled: !git.upstream || !!refs.state, run: () => pull("rebase") },
+    { label: "取り込んで、マージする（merge）", disabled: !git.upstream || !!refs.state, run: () => pull("merge") },
+  ];
+  const force = async () => {
+    const far = refs.remotes.find((r) => r.name === head?.upstream);
+    if (!head || !far) return setErr("このブランチは、まだサーバーにありません");
+    const lost = await logOf(`HEAD..${far.id}`).catch(() => []);
+    ask({
+      title: `サーバーの「${far.name}」を、手元の状態で置き換えますか？`,
+      message: `${lost.length ? `サーバーから消えるコミットは ${lost.length === 100 ? "100 件以上" : `${lost.length} 件`}です。\n${listOf(lost)}` : "サーバーから消えるコミットはありません。"}\n\n最後に確認した後でほかの人が送信していた場合は、置き換えずに止まります。${/^(main|master|develop)$/.test(head.name) ? `\n\n「${head.name}」は共有されることの多いブランチです。` : ""}`,
+      confirmLabel: "置き換える",
+      danger: true,
+      onConfirm: () => void act("送信しています", { do: "forcePush", seen: far.id }, "サーバーを手元の状態で置き換えました").then((e) => /stale info/.test(e) && setErr("最後に確認した後で、サーバーのブランチが変わっています。「確認」（f）をしてから、もう一度行ってください。\n" + e)),
+    });
+  };
   const sync = (push: boolean) =>
     void run(push ? "送信しています" : "取り込んでいます", () => api.gitSync(root, push, git.upstream)).then((e) => {
       if (!e) toast(push ? "送信しました（push）" : "取り込みました（pull）");
-      else if (push && /rejected/.test(e)) setErr("サーバーに、まだ取り込んでいないコミットがあります。先に「取り込む」を行ってください。\n" + e);
-      else if (!push && /fast-forward/.test(e)) setErr(`手元とサーバーの両方に新しいコミットがあります。左の「サーバー」から「${head?.upstream ?? "相手のブランチ"}」を右クリックして、マージしてください。\n` + e);
+      else if (push && /rejected/.test(e)) setErr("サーバーに、まだ取り込んでいないコミットがあります。先に「取り込む」を行ってください。コミットの整理や載せ替えをした後なら、「…」の「強制的に送信」で置き換えられます。\n" + e);
+      else if (!push && /fast-forward|divergent/i.test(e)) {
+        setErr("手元とサーバーの両方に新しいコミットがあります。取り込み方を選んでください。");
+        openMenu(box.current?.querySelector(".git-pull"), pulls);
+      }
     });
 
-  const goOn = () => void act("続けています", { do: "continue", state: refs.state }, `${DOING[refs.state]}が終わりました`);
-  const giveUp = () => ask({ title: `${DOING[refs.state]}をやめますか？`, message: "始める前の状態に戻ります。ここまでに解決した競合は失われます。", confirmLabel: "やめて元に戻す", danger: true, onConfirm: () => void act("元に戻しています", { do: "abort", state: refs.state }) });
+  /** Clashes that git itself knows no way on from: they are settled, and that is it. */
+  const loose = refs.state === "unstash" || refs.state === "patch";
+  const goOn = async (how: "continue" | "skip" = "continue") => {
+    const { state } = refs;
+    const err = await act("続けています", { do: how, state });
+    if (/No changes - did you forget/.test(err)) return setErr("このパッチの変更が、1 つも残っていません。不要なら「飛ばす」を、必要ならファイルを直してステージしてから「続ける」を押してください。");
+    if (!err && !(await api.gitRefs(root)).state) toast(`${DOING[state]}が終わりました`);
+  };
+  const skip = () => ask({ title: "この 1 つを飛ばしますか？", message: `いま止まっている${refs.state === "am" ? "パッチ" : "コミット"}の変更は取り込まれません。`, confirmLabel: "飛ばす", danger: true, onConfirm: () => void goOn("skip") });
+  const canSkip = !!refs.state && refs.state !== "merge" && !loose;
+  const giveUp = () => ask({ title: `${DOING[refs.state]}をやめますか？`, message: `${refs.state === "unstash" ? "元のブランチに戻り、退避した変更も元どおりにします。" : "始める前の状態に戻ります。"}ここまでに解決した競合は失われます。`, confirmLabel: "やめて元に戻す", danger: true, onConfirm: () => void act("元に戻しています", { do: "abort", state: refs.state }) });
   const more = [
+    ...pulls,
+    { label: "強制的に送信（サーバーを置き換える）…", disabled: !head?.upstream, run: () => void force() },
+    { label: "タグをすべて送信", disabled: !refs.tags.length || !refs.servers.length, run: () => void act("送信しています", { do: "pushTags" }, "タグを送信しました") },
+    { label: "サーバーを追加…", run: addServer },
+    null,
     { label: "パッチを適用…", run: () => void applyPatch() },
     { label: "すべての変更を退避…", disabled: !git.files.length || !!refs.state, run: () => stash() },
     { label: "新しいブランチ…", run: () => newBranch("HEAD", "今いる場所") },
@@ -378,7 +532,7 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
     if (composing(e)) return;
     if (bindingsOf("terminal-panel").includes(chordOf(e.nativeEvent) ?? "")) return e.preventDefault(), terminal();
     const typing = (e.target as HTMLElement).closest("textarea, select, input:not([type=checkbox])");
-    if (!typing && (e.metaKey || e.ctrlKey || e.altKey)) return;
+    if (!typing && (e.metaKey || e.ctrlKey || e.altKey) && e.key !== "Enter") return;
     // (Enter and Space on a button press that button.)
     if (help) return e.preventDefault(), setHelp(false);
     if (!typing && (e.key === "Enter" || e.key === " ") && (e.target as HTMLElement).closest("button, input")) return;
@@ -386,11 +540,16 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
     if (keys.current?.(e)) return e.preventDefault();
     if (typing) return;
     const side = box.current?.querySelector(".git-refs");
-    if (e.key === "Escape") close();
+    if (e.key === "Escape" || e.key === "Backspace") {
+      const last = back.current.pop();
+      if (last) putView(last);
+      else if (e.key === "Escape") close();
+    }
     else if (e.key === "?") setHelp(true);
     else if (e.key === "h" || e.key === "ArrowLeft") (side?.querySelector<HTMLElement>(".git-item.on") ?? side?.querySelector<HTMLElement>("button"))?.focus();
     else if (e.key === ".") openMenu(box.current?.querySelector(".git-more"), more);
-    else if (e.key === "C" && refs.state && !conflicts) goOn();
+    else if (e.key === "C" && refs.state && !conflicts && !loose) void goOn();
+    else if (e.key === ">" && canSkip) skip();
     else if (e.key === "X" && refs.state) giveUp();
     else if (e.key === "1") setView({ kind: "changes" });
     else if (e.key === "2") setView({ kind: "log", rev: "", file: "" });
@@ -427,7 +586,7 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
           {git.behind > 0 && <span className="git-ab" title="まだ取り込んでいないコミット（前回の確認時点）">↓{git.behind}</span>}
           <span className="git-root">{busy ? <><span className="spin" /> {busy}…</> : git.root}</span>
           <button className="btn small" disabled={!!busy} title="サーバーに新しいコミットがあるか確かめます。手元のファイルは変わりません（fetch）" onClick={() => void act("サーバーを確認しています", { do: "fetch" })}>確認 <kbd>f</kbd></button>
-          <button className="btn small" disabled={!!busy || !git.upstream} title={git.upstream ? "サーバーの新しいコミットを取り込みます（pull）" : "このブランチはまだサーバーにありません"} onClick={() => sync(false)}>取り込む <kbd>⇧F</kbd></button>
+          <button className="btn small git-pull" disabled={!!busy || !git.upstream} title={git.upstream ? "サーバーの新しいコミットを取り込みます（pull）" : "このブランチはまだサーバーにありません"} onClick={() => sync(false)}>取り込む <kbd>⇧F</kbd></button>
           <button className="btn small" disabled={!!busy || (git.upstream && !git.ahead)} title={git.upstream ? "コミットをサーバーへ送ります（push）" : "このブランチをサーバーに作って送ります（push）"} onClick={() => sync(true)}>送信 <kbd>⇧P</kbd></button>
           <button className={`btn small${term ? " on" : ""}`} title="このリポジトリでターミナルを開きます。コマンドのあと、この画面も新しくなります" onClick={terminal}>ターミナル <kbd>⇧T</kbd></button>
           <button className="btn small git-more" title="ほかの操作" onClick={(e) => openMenu(e.currentTarget, more)}>… <kbd>.</kbd></button>
@@ -435,9 +594,10 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
         </div>
         {refs.state && (
           <div className="git-state">
-            <span>{DOING[refs.state]}の途中です。{conflicts ? `解決していない競合が ${conflicts} 件あります` : "競合はすべて解決しました"}</span>
+            <span>{DOING[refs.state]}の途中です。{conflicts ? `解決していない競合が ${conflicts} 件あります` : "解決していない競合はありません"}</span>
             <button className="btn small" disabled={!!busy} onClick={giveUp}>やめる… <kbd>⇧X</kbd></button>
-            <button className="btn small primary" disabled={!!busy || conflicts > 0} onClick={goOn}>続ける <kbd>⇧C</kbd></button>
+            {canSkip && <button className="btn small" disabled={!!busy} onClick={skip}>飛ばす… <kbd>&gt;</kbd></button>}
+            {!loose && <button className="btn small primary" disabled={!!busy || conflicts > 0} onClick={() => void goOn()}>続ける <kbd>⇧C</kbd></button>}
           </div>
         )}
         {err && <pre className="git-err">{err}</pre>}
@@ -452,7 +612,8 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
             <Section title="スタッシュ" hint="u" count={refs.stashes.length}>
               {refs.stashes.map((s) => item(s.id, <span className="git-item-name">{stashName(s)}</span>, kept === s, () => setView({ kind: "stash", id: s.id }), { title: `${formatDate(s.at)}\n${s.message}`, menu: stashMenu(s) }))}
             </Section>
-            <Section title="サーバー" count={refs.remotes.length} shut={refs.remotes.length > 12}>
+            <Section title="サーバー" count={refs.remotes.length} shut={refs.remotes.length > 12} add={addServer} addTitle="サーバーを追加">
+              {refs.servers.map((s) => item(`server:${s.name}`, <span className="git-item-name">{s.name}<span className="git-url">{s.url}</span></span>, false, () => {}, { title: s.url, menu: serverMenu(s) }))}
               {refs.remotes.map((r) => item(r.name, <span className="git-item-name">{r.name}</span>, at === `refs/remotes/${r.name}`, () => log(`refs/remotes/${r.name}`), { title: `${r.name}\nダブルクリックで切り替え`, menu: remoteMenu(r), open: () => void switchTo(r.name, true) }))}
             </Section>
             <Section title="タグ" count={refs.tags.length} shut={refs.tags.length > 5}>
@@ -463,7 +624,18 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
             {view.kind === "changes" ? (
               <Changes ctx={ctx} message={message} setMessage={setMessage} close={close} stash={stash} />
             ) : view.kind === "log" ? (
-              <GitLog ctx={ctx} rev={view.rev} file={view.file} onAll={() => log("")} newBranch={newBranch} resetTo={(id, label, hard) => void resetTo(id, label, hard).catch((e) => setErr(errText(e)))} switchTo={(n, r) => void switchTo(n, r)} />
+              <GitLog ctx={ctx} rev={view.rev} file={view.file} onAll={() => log("")} newBranch={newBranch} resetTo={(id, label, hard) => void resetTo(id, label, hard).catch((e) => setErr(errText(e)))} switchTo={(n, r) => void switchTo(n, r)} compare={(from, to) => visit({ kind: "compare", from, to })} rewrite={(c) => visit({ kind: "rewrite", base: c.parents[0] ?? "", from: c.id })} rebase={rebase} openFolder={(c, zip) => void openFolder(c, zip)} last={lastCommit} />
+            ) : view.kind === "blame" ? (
+              <Blame key={view.at + view.path} ctx={ctx} at={view.at} path={view.path} onCommit={(w) => visit({ kind: "commit", commit: { id: w.id, at: w.at, author: w.author, path: w.path } })} onBefore={(at, path) => visit({ kind: "blame", at, path })} />
+            ) : view.kind === "commit" ? (
+              <CommitDetail ctx={ctx} commit={view.commit} active onActive={() => {}} />
+            ) : view.kind === "compare" ? (
+              <>
+                <div className="git-now"><b>{view.from[1]}</b><span>→</span><b>{view.to[1]}</b><span className="git-verdict"><kbd>Esc</kbd> 戻る</span></div>
+                <CommitDetail ctx={ctx} commit={{ id: view.to[0], at: 0 }} from={view.from[0]} active onActive={() => {}} />
+              </>
+            ) : view.kind === "rewrite" ? (
+              <Rewrite ctx={ctx} base={view.base} from={view.from} onDone={() => putView(back.current.pop() ?? { kind: "changes" })} onRun={(items) => void moving("整理しています", () => api.gitRewrite(root, view.base, items), "コミットを整理しました").then((e) => !e && setView({ kind: "log", rev: "", file: "" }))} />
             ) : kept ? (
               <>
                 <div className="git-stash">
@@ -485,10 +657,13 @@ function Git({ start }: { start: GitChanges & { file?: string; patch?: string } 
 }
 
 const KEYS: [string, [string, string][]][] = [
-  ["どこでも", [["1 / 2", "変更 / 履歴"], ["h ←", "左の一覧へ"], ["b", "ブランチを切り替える"], ["u", "スタッシュを適用"], ["⇧S", "すべて退避"], ["f", "サーバーを確認"], ["⇧F / ⇧P", "取り込む / 送信"], ["⇧T", "ターミナル"], [".", "ほかの操作（パッチを適用など）"], ["⇧C / ⇧X", "マージなどを続ける / やめる"], ["r", "読み直す"], ["Esc", "閉じる"]]],
-  ["左の一覧", [["j k", "移動"], ["Enter", "履歴や中身を見る"], ["o", "そのブランチに切り替える"], ["m", "メニュー（マージ・名前の変更・削除など）"], ["l →", "戻る"]]],
-  ["変更", [["j k", "移動（⇧ で複数選択）"], ["Space", "ステージする / 外す"], ["a", "すべてステージ / 外す"], ["c", "メッセージを書く（⌘/Ctrl+Enter でコミット）"], ["⇧A", "直前のコミットを直す"], ["s", "選んだものを退避"], ["x", "変更を取り消す"], ["[ / ]", "競合：今のブランチ側 / 取り込む側"], ["m", "メニュー（パッチを作るなど）"], ["Enter", "Folio の一覧で表示"]]],
-  ["履歴", [["j k", "移動（⇧ で複数選択）"], ["g / ⇧G", "最初 / 最後"], ["l h", "ファイルへ / コミットへ"], ["/", "探す（Tab で探す対象）"], ["m", "メニュー（取り込む・打ち消す・戻すなど）"], ["t", "今のファイルと比べる"]]],
+  ["どこでも", [["1 / 2", "変更 / 履歴"], ["h ←", "左の一覧へ"], ["b", "ブランチを切り替える"], ["u", "スタッシュを適用"], ["⇧S", "すべて退避"], ["f", "サーバーを確認"], ["⇧F / ⇧P", "取り込む / 送信"], ["⇧T", "ターミナル"], [".", "ほかの操作（取り込み方・強制的に送信・パッチなど）"], ["⇧C / ⇧X", "マージなどを続ける / やめる"], [">", "止まっている 1 つを飛ばす"], ["Backspace", "前の画面に戻る"], ["r", "読み直す"], ["Esc", "閉じる"]]],
+  ["左の一覧", [["j k", "移動"], ["Enter", "履歴や中身を見る"], ["o", "そのブランチに切り替える"], ["m", "メニュー（マージ・載せ替え・比べる・削除など）"], ["l →", "戻る"]]],
+  ["変更", [["j k", "移動（⇧ で複数選択）"], ["Space", "ステージする / 外す"], ["a", "すべてステージ / 外す"], ["c", "メッセージを書く（⌘/Ctrl+Enter でコミット）"], ["⇧A", "直前のコミットを直す"], ["s", "選んだものを退避"], ["x", "変更を取り消す"], ["[ / ]", "競合：今のブランチ側 / 取り込む側"], ["m", "メニュー（無視・行ごとの作者・パッチなど）"], ["Enter", "Folio の一覧で表示"]]],
+  ["行を選ぶ（変更で l）", [["j k", "行を選ぶ（⇧ で広げる）"], ["n p", "次 / 前のまとまり"], ["Space", "選んだ行だけステージ / 外す"], ["x", "選んだ行の変更を取り消す"], ["[ ]", "競合：左 / 右を使う"], ["b / ⇧B", "競合：両方（左から / 右から）"], ["Esc", "ファイルへ戻る"]]],
+  ["履歴", [["j k", "移動（⇧ で複数選択）"], ["g / ⇧G", "最初 / 最後"], ["l h", "ファイルへ / コミットへ"], ["/", "探す（Tab で探す対象）"], ["m", "メニュー（取り込む・整理・比べる・戻すなど）"], ["t", "今のファイルと比べる"]]],
+  ["行ごとの作者", [["n p", "次 / 前のコミットの行"], ["Enter", "その行を変えたコミット"], ["[", "変わる前の版"]]],
+  ["コミットの整理", [["p s f e d", "そのまま・まとめる・捨てる・止まる・除く"], ["⇧J ⇧K", "並べ替え"], ["Enter", "メッセージを直す"], ["⌘/Ctrl+Enter", "実行"]]],
   ["差分", [["n / p", "次 / 前の違い"], ["o", "違うところだけ"], ["w", "空白の違いを無視"]]],
 ];
 function Keys() {
@@ -504,7 +679,7 @@ function Keys() {
   );
 }
 
-function Section({ title, hint, count, shut = false, add, children }: { title: string; hint?: string; count: number; shut?: boolean; add?: () => void; children: React.ReactNode }) {
+function Section({ title, hint, count, shut = false, add, addTitle = "新しいブランチ", children }: { title: string; hint?: string; count: number; shut?: boolean; add?: () => void; addTitle?: string; children: React.ReactNode }) {
   const [open, setOpen] = useState<boolean | null>(null);
   const on = open ?? !shut;
   if (!count && !add) return null;
@@ -513,7 +688,7 @@ function Section({ title, hint, count, shut = false, add, children }: { title: s
       <div className="git-section">
         <button tabIndex={-1} onClick={() => setOpen(!on)}>{on ? "▾" : "▸"} {title} {!on && count}</button>
         {hint && <kbd>{hint}</kbd>}
-        {add && <button tabIndex={-1} className="git-add" title="新しいブランチ" onClick={add}>＋</button>}
+        {add && <button tabIndex={-1} className="git-add" title={addTitle} onClick={add}>＋</button>}
       </div>
       {on && children}
     </>

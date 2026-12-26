@@ -18,7 +18,7 @@ pub struct GitInfo {
     pub items: HashMap<String, String>,
 }
 
-fn git(dir: &Path) -> Command {
+pub fn git(dir: &Path) -> Command {
     let mut c = Command::new("git");
     c.arg("-C").arg(dir).env("GIT_OPTIONAL_LOCKS", "0");
     #[cfg(windows)]
@@ -275,7 +275,7 @@ pub async fn git_commit(root: String, message: String, amend: bool) -> Result<()
 #[tauri::command]
 pub async fn git_sync(root: String, push: bool, upstream: bool) -> Result<(), String> {
     blocking(move || {
-        let args: &[&str] = if !push { &["pull", "--ff-only", "-q"] } else if upstream { &["push", "-q"] } else { &["push", "-q", "-u", "origin", "HEAD"] };
+        let args: &[&str] = if !push { &["pull", "--ff-only", "-q"] } else if upstream { &["push", "-q"] } else { &["push", "-q", "-u", &crate::gitlog::main_server(Path::new(&root)), "HEAD"] };
         run(Path::new(&root), args).map(|_| ())
     })
     .await

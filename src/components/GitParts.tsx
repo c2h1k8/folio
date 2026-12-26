@@ -16,6 +16,7 @@ export interface GitCtx {
   keys: React.RefObject<((e: React.KeyboardEvent) => boolean) | null>;
   focus: () => void;
   /** Asks where, and writes a patch: of a commit or stash (`id`), or of changes in `files`. */
+  blame: (path: string, at?: string) => void;
   makePatch: (name: string, what: { id?: string; stash?: boolean; files?: string[] }) => void;
 }
 

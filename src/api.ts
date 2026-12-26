@@ -179,13 +179,19 @@ export interface GitCommitInfo {
 }
 export interface GitBranch { name: string; id: string; current: boolean; upstream: string; track: string; at: number }
 export interface GitNamed { name: string; id: string; /** The tag itself, when it has a message of its own. */ object: string; at: number }
+/** Where branches are fetched from and sent to. */
+export interface GitServer { name: string; url: string }
+/** Who wrote each line (gitedit.rs). `id` is "" for what isn't committed yet. */
+export interface GitWriter { id: string; author: string; at: number; subject: string; path: string; before: [string, string] | null }
+export interface GitBlame { commits: GitWriter[]; lines: [number, string][] }
 export interface GitStash { index: number; id: string; at: number; message: string }
 export interface GitRefs {
   branches: GitBranch[];
   remotes: GitNamed[];
   tags: GitNamed[];
   stashes: GitStash[];
-  state: "" | "merge" | "cherry-pick" | "revert" | "rebase" | "am";
+  servers: GitServer[];
+  state: "" | "merge" | "cherry-pick" | "revert" | "rebase" | "am" | "unstash" | "patch";
 }
 /** What gitlog.rs can do. */
 export type GitAction =
@@ -199,13 +205,26 @@ export type GitAction =
   | { do: "cherryPick"; ids: string[]; merge: boolean; keep: "commit" | "staged" | "files" }
   | { do: "revert"; id: string; merge: boolean }
   | { do: "applyPatch"; file: string; commit: boolean; reverse: boolean }
-  | { do: "reset"; id: string; mode: "soft" | "mixed" | "hard" }
+  | { do: "reset"; id: string; mode: "soft" | "mixed" | "hard" | "keep" }
   | { do: "stashPush"; message: string; files: string[]; untracked: boolean }
   | { do: "stashApply"; index: number; id: string; drop: boolean }
   | { do: "stashDrop"; index: number; id: string }
   | { do: "stashStore"; id: string; message: string }
+  | { do: "switchWith"; name: string; track: boolean; message: string }
+  | { do: "rebase"; onto: string }
+  | { do: "pull"; how: "rebase" | "merge" }
+  | { do: "forcePush"; seen: string }
+  | { do: "pushBranch"; name: string; to: string }
+  | { do: "pushTags" }
+  | { do: "deleteRemote" | "deleteRemoteTag" | "remoteRemove"; name: string }
+  | { do: "upstream"; branch: string; to: string }
+  | { do: "remoteAdd" | "remoteUrl"; name: string; url: string }
+  | { do: "remoteRename"; from: string; to: string }
+  | { do: "ignore"; files: string[]; what: "file" | "ext" | "folder" }
+  | { do: "untrack"; files: string[] }
+  | { do: "remerge"; file: string }
   | { do: "take"; file: string; ours: boolean }
-  | { do: "continue" | "abort"; state: string };
+  | { do: "continue" | "abort" | "skip"; state: string };
 
 export interface GitChanges {
   root: string;
@@ -308,6 +327,16 @@ export const api = {
   gitRefs: (root: string) => invoke<GitRefs>("git_refs", { root }),
   gitPatch: (root: string, id: string, stash: boolean, files: string[], dest: string) => invoke<string>("git_patch", { root, id, stash, files, dest }),
   gitPatchInfo: (root: string, file: string) => invoke<{ commit: boolean; subject: string; files: string[]; clean: boolean }>("git_patch_info", { root, file }),
+  gitLines: (root: string, file: GitChange, how: "stage" | "unstage" | "discard", a: string, b: string, pieces: { side: "a" | "b"; from: number; to: number }[]) => invoke<Trashed[]>("git_lines", { root, file, how, a, b, pieces }),
+  gitSettle: (root: string, path: string, n: number, of: number, how: "ours" | "theirs" | "both" | "swapped") => invoke<void>("git_settle", { root, path, n, of, how }),
+  gitMessages: (root: string, range: string) => invoke<[string, string][]>("git_messages", { root, range }),
+  gitBlame: (root: string, at: string, path: string) => invoke<GitBlame>("git_blame", { root, at, path }),
+  gitBetween: (root: string, from: string, to: string) => invoke<GitChange[]>("git_between", { root, from, to }),
+  gitBetweenSides: (root: string, from: string, to: string, file: GitChange) => invoke<[string | null, string | null]>("git_between_sides", { root, from, to, file }),
+  gitRewrite: (root: string, base: string, items: { id: string; how: string; message: string | null }[]) => invoke<void>("git_rewrite", { root, base, items }),
+  gitFolder: (root: string, id: string, dest: string) => invoke<string>("git_folder", { root, id, dest }),
+  gitInit: (path: string) => invoke<void>("git_init", { path }),
+  gitClone: (parent: string, url: string, name: string) => invoke<number>("git_clone", { parent, url, name }),
   gitDo: (root: string, action: GitAction) => invoke<void>("git_do", { root, action }),
   gitSync: (root: string, push: boolean, upstream: boolean) => invoke<void>("git_sync", { root, push, upstream }),
   readText: (path: string) => invoke<string | null>("read_text", { path }),

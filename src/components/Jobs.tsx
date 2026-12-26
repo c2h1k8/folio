@@ -22,7 +22,7 @@ export function JobsPanel() {
     <div className="jobs">
       {jobs.map((j) => {
         const p = j.progress;
-        const pct = p && p.totalBytes ? Math.min(100, (p.doneBytes / p.totalBytes) * 100) : 0;
+        const pct = p && p.totalBytes ? Math.min(100, (p.doneBytes / p.totalBytes) * 100) : p?.totalFiles ? Math.min(100, (p.doneFiles / p.totalFiles) * 100) : 0;
         return (
           <div key={j.id} className="job">
             <div className="job-head">
@@ -40,6 +40,8 @@ export function JobsPanel() {
             <div className="job-meta">
               {!p || p.scanning ? (
                 p?.doneFiles ? `確認中… ${p.doneFiles.toLocaleString()} 項目` : "準備中…"
+              ) : !p.totalBytes && !p.doneBytes ? (
+                <span>{p.doneFiles.toLocaleString()} / {p.totalFiles.toLocaleString()}</span>
               ) : (
                 <>
                   <span>{formatSize(p.doneBytes)} / {formatSize(p.totalBytes)} · {p.doneFiles}/{p.totalFiles} 項目</span>
