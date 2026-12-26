@@ -11,6 +11,10 @@ import { isSftp } from "../sftp";
 import type { CompareInside, ColumnKey, Entry, MenuItemDef, Settings, SortKey, Tab } from "../types";
 import { depthOf, formatDate, formatSize, visibleEntries } from "../view";
 import * as D from "../disktools";
+import { collect, collectTo, removeSelected, shelfName } from "../shelf";
+import { fits, runUserCommand } from "../usercmd";
+import { needsFiles } from "../placeholders";
+import { userCommandId } from "../commands";
 import { FileIcon, iconUrl, thumbUrl, useThumbSource } from "./Icon";
 import { ColumnsView } from "./Columns";
 import { EntryName } from "./Name";
@@ -54,6 +58,8 @@ export function fileMenu(entry: Entry | undefined, keyboard = false): (MenuItemD
   const many = sel.length > 1;
   const here = s.tab().path;
   const shellPaths = shellMenuPaths(entry);
+  const onShelf = !!shelfName(here);
+  const own = s.settings.userCommands.filter((c) => c.name.trim() && c.command.trim() && (needsFiles(c.command) || c.exts.trim() ? !!entry && fits(c, sel) : true));
   return [
     ...(D.isTrash(here) && entry ? [{ label: many ? `${sel.length} 項目を元の場所に戻す` : "元の場所に戻す", cmd: "trash-restore", run: () => void D.restoreFromTrash() }, null] : []),
     ...(D.isDupes(here) ? [{ label: "複製をマーク（各グループの最も古いものを残す）", run: D.markDuplicateCopies }, null] : []),
@@ -99,6 +105,13 @@ export function fileMenu(entry: Entry | undefined, keyboard = false): (MenuItemD
     ...(entry && A.isArchiveFile(entry) ? [{ label: "ここに展開", cmd: "zip-extract", run: () => void A.zipExtractHere() }] : []),
     ...(entry && !entry.isDir && /^(jpe?g|png|webp|gif|bmp|tiff?|heic|heif)$/.test(entry.ext) ? [{ label: "画像を変換・縮小…", cmd: "image-batch", run: () => A.imageBatch() }, { label: "写真を撮影日で整理…", cmd: "photo-organize", run: A.photoOrganize }] : []),
     ...(entry && !entry.isDir && entry.ext === "pdf" ? [{ label: "PDF を結合（マークした順）…", cmd: "pdf-merge", run: () => A.pdfMerge() }] : []),
+    ...(own.length ? [...own.map((c) => ({ label: c.name, cmd: userCommandId(c), run: () => runUserCommand(c) })), null] : []),
+    ...(entry && !D.isTrash(here)
+      ? [
+          ...(onShelf ? [{ label: "置き場から外す（ファイルは消えません）", cmd: "shelf-remove", run: removeSelected }] : [{ label: "置き場に入れる", cmd: "shelf-add", run: collect }]),
+          { label: "置き場を選んで入れる…", cmd: "shelf-add-to", run: () => setTimeout(() => collectTo()) },
+        ]
+      : []),
     ...(entry ? [{ label: "zip に圧縮", cmd: "zip-create", run: () => void A.zipCreate() }] : []),
     ...(entry ? [{ label: "フォルダを選んでコピー…", cmd: "copy-to", run: () => A.transferTo(false) }, { label: "フォルダを選んで移動…", cmd: "move-to", run: () => A.transferTo(true) }] : []),
     { label: "フォルダのサイズを計算", cmd: "dir-size", run: () => void A.computeDirSizes() },
@@ -112,7 +125,7 @@ export function fileMenu(entry: Entry | undefined, keyboard = false): (MenuItemD
     ...(entry
       ? [null, D.isTrash(here)
           ? { label: many ? `${sel.length} 項目を完全に削除` : "完全に削除", cmd: "trash", danger: true, run: () => void A.trash() }
-          : { label: many ? `${sel.length} 項目をゴミ箱に入れる` : "ゴミ箱に入れる", cmd: "trash", danger: true, run: () => void A.trash() }]
+          : { label: many ? `${sel.length} 項目をゴミ箱に入れる` : "ゴミ箱に入れる", cmd: onShelf ? undefined : "trash", danger: true, run: () => void A.trash(false, true) }]
       : []),
     ...(shellPaths ? [null, { label: "標準メニュー", cmd: "shell-menu", run: () => showShellMenu(shellPaths, keyboard) }] : []),
   ];
@@ -152,6 +165,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
   const layout = columnLayout(width, settings);
 
   const marked = new Set(tab.marked);
+  const moving = tab.suggestMove && new Set(tab.suggestMove.paths);
   const cut = clipboard?.mode === "cut" ? new Set(clipboard.paths) : null;
   const focus = () => useStore.getState().setActivePane(paneIdx);
 
@@ -307,6 +321,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                     ) : (
                       <EntryName name={entry.name} isDir={entry.isDir} filter={tab.filter} />
                     )}
+                    {moving?.has(entry.path) && <span className="ghost-name whole">→ 移動</span>}
                     {tab.suggest?.[entry.path] && tab.renaming !== entry.path && <span className="ghost-name">→ {tab.suggest[entry.path]}</span>}
                     {settings.showTags && entry.tags && entry.tags.length > 0 && <TagDots tags={entry.tags} />}
                     {entry.group && <span className="dup-badge" title="同じ中身のファイルのグループ">#{entry.group}</span>}
@@ -354,6 +369,8 @@ function EmptyState({ tab, canPaste }: { tab: Tab; canPaste: boolean }) {
         </div>
       </div>
     );
+  if (shelfName(tab.path))
+    return <div className="flist-empty"><p>この置き場は空です</p><p className="empty-hint">ファイルをここかサイドバーの置き場へドラッグするか、選んで y y を押すと入ります。ファイルは元の場所のまま動きません</p></div>;
   if (tab.path.startsWith("folio://tag"))
     return <div className="flist-empty"><p>このタグの付いた項目はありません</p><p className="empty-hint">ファイルを選んで {isMac ? "⌥" : "Alt+"}1〜7 を押すか、サイドバーのタグへドラッグすると付けられます</p></div>;
   if (tab.path.startsWith("folio://")) return <div className="flist-empty"><p>見つかりませんでした</p></div>;

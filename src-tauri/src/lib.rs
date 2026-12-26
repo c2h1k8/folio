@@ -25,8 +25,10 @@ mod persist;
 mod resident;
 mod search;
 mod sftp;
+mod shelf;
 mod tags;
-#[cfg(any(not(target_os = "macos"), test))]
+// (macOS keeps tags on the files themselves: only its path keys are used there.)
+#[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
 mod tagstore;
 mod terminal;
 mod watcher;
@@ -44,6 +46,7 @@ pub fn run() {
             tauri::plugin::Builder::<tauri::Wry>::new("folio-config")
                 .setup(|app, _| {
                     persist::init(app);
+                    shelf::init(app);
                     Ok(())
                 })
                 .build(),
@@ -192,6 +195,11 @@ pub fn run() {
             migemo::migemo_install_file,
             migemo::migemo_uninstall,
             tags::set_tag,
+            shelf::shelf_list,
+            shelf::shelf_add,
+            shelf::shelf_remove,
+            shelf::shelf_rename,
+            shelf::shelf_delete,
             jobs::job_transfer,
             jobs::job_restore,
             jobs::virtual_files::job_paste_virtual,

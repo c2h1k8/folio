@@ -2,7 +2,8 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import * as A from "../actions";
 import { api } from "../api";
 import { beginDrag, dragJustEnded } from "../dnd";
-import { COMMANDS, bindingsOf, formatBinding } from "../commands";
+import { allCommands, bindingsOf, formatBinding } from "../commands";
+import { newShelf, shelfMenu, shelfUrl, useShelves } from "../shelf";
 import { formatDate, formatSize, visibleEntries } from "../view";
 import { composing, isMac, mouseMoved, pageStep, stepIn } from "../platform";
 import { mountRoot, paneCount, sessionOfState, useStore, samePath } from "../store";
@@ -74,6 +75,7 @@ function SideItem(props: {
   on?: boolean;
   dim?: boolean;
   badge?: string;
+  count?: number;
   drop?: Record<string, string | number>;
   onClick: () => void;
   onMenu?: (e: React.MouseEvent) => void;
@@ -98,6 +100,7 @@ function SideItem(props: {
       <PlaceIcon kind={props.dot} />
       <span className="side-label">{props.label}</span>
       {props.badge && <span className="side-badge">{props.badge}</span>}
+      {!!props.count && <span className="side-count">{props.count}</span>}
       {props.action && (
         // A span, not a button: a button can't sit inside the row's button.
         <span
@@ -133,6 +136,7 @@ export function Sidebar() {
   const settings = useStore((s) => s.settings);
   const discovered = useStore((s) => s.discovered);
   const activePath = useStore((s) => (s.ready ? s.tab().path : ""));
+  const shelves = useShelves((s) => s.list);
   const [scanning, setScanning] = useState(false);
   const st = useStore.getState;
   const menu = (e: React.MouseEvent, items: (MenuItemDef | null)[]) => st().set({ menu: { x: e.clientX, y: e.clientY, items } });
@@ -172,6 +176,26 @@ export function Sidebar() {
           <SideItem key={p.path} label={p.name} title={p.path} dot={p.kind} on={samePath(activePath, p.path)} drop={{ drop: "folder", path: p.path }} onClick={() => showFolder(p.path)} />
         ))}
         <SideItem label="ゴミ箱" title={`ゴミ箱の中を見る（${keyOf("go-trash")}）`} dot="trash" on={activePath === TRASH_URL} onClick={() => showFolder(TRASH_URL)} />
+      </div>
+    ),
+    shelves: show("shelves") && (
+      <div className={`side-group${fold("shelves")}`}>
+        <SideTitle id="shelves" label="置き場">
+          <button className="side-title-btn" title="新しい置き場" onClick={() => newShelf()}>＋</button>
+        </SideTitle>
+        {shelves.map((x) => (
+          <SideItem
+            key={x.name}
+            label={x.name}
+            title={`別々のフォルダのファイルを、動かさずに集めておく場所（${keyOf("shelf-add")} で入れる・${keyOf("shelf-open")} で開く）`}
+            dot="shelf"
+            count={x.paths.length}
+            on={activePath === shelfUrl(x.name)}
+            drop={{ drop: "folder", path: shelfUrl(x.name) }}
+            onClick={() => showFolder(shelfUrl(x.name))}
+            onMenu={(e) => menu(e, shelfMenu(x.name))}
+          />
+        ))}
       </div>
     ),
     searches: show("searches") && settings.savedSearches.length > 0 && (
@@ -448,7 +472,7 @@ export function StatusBar() {
 /** While a key sequence is half typed (e.g. "g"), list what the next key does. */
 function NextKeys({ pending }: { pending: string }) {
   const prefix = pending + " ";
-  const next = COMMANDS.flatMap((c) =>
+  const next = allCommands().flatMap((c) =>
     bindingsOf(c.id)
       .filter((b) => b.startsWith(prefix))
       .map((b) => ({ key: formatBinding(b.slice(prefix.length)), title: c.title })),
@@ -556,7 +580,7 @@ export function Palette() {
         .map((x) => x.c);
     }
     const all: PaletteItem[] = [
-      ...COMMANDS.map((c) => ({ id: c.id, title: c.title, sub: c.category, keys: keyOf(c.id), run: c.run, group: c.category })),
+      ...allCommands().map((c) => ({ id: c.id, title: c.title, sub: c.category, keys: keyOf(c.id), run: c.run, group: c.category })),
       ...s.settings.favorites.map((f) => ({ id: `fav:${f.path}`, title: `お気に入り: ${f.group ? `${f.group.replace(/\//g, " › ")} › ` : ""}${f.name}`, sub: f.path, run: () => showFolder(f.path), group: "お気に入り" })),
       ...s.places.map((p) => ({ id: `place:${p.path}`, title: `移動: ${p.name}`, sub: p.path, run: () => showFolder(p.path), group: "場所" })),
       ...s.settings.servers.map((v) => ({ id: `srv:${v.url}`, title: `接続: ${v.name}`, sub: v.url, run: () => void A.connectTo(v.url), group: "ネットワーク" })),
@@ -774,7 +798,7 @@ export function DialogView() {
   return (
     <div className="overlay center" onMouseDown={close}>
       <div
-        className="dialog"
+        className={`dialog${dialog.output !== undefined ? " wide" : ""}`}
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (composing(e)) return;
@@ -786,6 +810,7 @@ export function DialogView() {
       >
         <h3>{dialog.title}</h3>
         {dialog.message && <p>{dialog.message}</p>}
+        {dialog.output !== undefined && <pre className="dialog-output">{dialog.output}</pre>}
         {dialog.input && (
           <>
             <input ref={inputRef} className="text-input" type={dialog.password ? "password" : "text"} value={value} placeholder={dialog.input.placeholder} spellCheck={false} onChange={(e) => setValue(e.target.value)} />
@@ -799,7 +824,7 @@ export function DialogView() {
           </label>
         )}
         <div className="dialog-buttons">
-          <button className="btn" onClick={close}>キャンセル</button>
+          {dialog.output === undefined && <button className="btn" onClick={close}>キャンセル</button>}
           <button ref={okRef} className={`btn ${dialog.danger ? "danger" : "primary"}`} onClick={ok}>{dialog.confirmLabel}</button>
         </div>
       </div>

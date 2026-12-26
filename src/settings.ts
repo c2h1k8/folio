@@ -83,6 +83,7 @@ export const DEFAULT_SETTINGS: Settings = {
   statusHints: true,
   rememberFolderViews: true,
   predictRename: true,
+  userCommands: [],
   folderViews: {},
   springLoad: true,
   recentCommands: [],
@@ -155,6 +156,7 @@ export const DEFAULT_SETTINGS: Settings = {
 export const SIDEBAR_GROUPS: [string, string][] = [
   ["fav", "お気に入り"],
   ["places", "よく使う項目"],
+  ["shelves", "置き場"],
   ["searches", "保存した検索"],
   ["tags", "タグ"],
   ["workspaces", "ワークスペース"],

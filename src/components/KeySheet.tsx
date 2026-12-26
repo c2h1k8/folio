@@ -3,7 +3,7 @@
  * outside closes it. Changing keys stays in the settings.
  */
 import { useEffect, useMemo, useState } from "react";
-import { COMMANDS, bindingsOf, formatBinding } from "../commands";
+import { allCommands, bindingsOf, formatBinding } from "../commands";
 import { composing, isMac } from "../platform";
 import { useStore } from "../store";
 
@@ -25,7 +25,7 @@ export function KeySheet() {
   const groups = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const m = new Map<string, { id: string; title: string; keys: string[] }[]>();
-    for (const c of COMMANDS) {
+    for (const c of allCommands()) {
       const keys = bindingsOf(c.id).map(formatBinding);
       if (!keys.length) continue;
       if (needle && !`${c.title} ${c.category} ${keys.join(" ")}`.toLowerCase().includes(needle)) continue;
@@ -121,7 +121,7 @@ const SPECIAL = new Set(["enter", "escape", "tab", "space", "backspace", "delete
  */
 function keyGroups(q: string) {
   const needle = q.trim().toLowerCase();
-  const all = COMMANDS.flatMap((c) => bindingsOf(c.id).map((binding) => ({ binding, id: c.id, title: c.title })));
+  const all = allCommands().flatMap((c) => bindingsOf(c.id).map((binding) => ({ binding, id: c.id, title: c.title })));
   const groupOf = (b: string): [number, string] => {
     const [first, ...rest] = b.split(" ");
     if (rest.length) return [1, `${formatBinding(first)} で始まる連続キー`];

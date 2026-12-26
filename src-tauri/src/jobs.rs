@@ -470,7 +470,7 @@ fn spawn(app: AppHandle, jobs: &Jobs, is_move: bool, policy: Choice, work: impl 
             Err(Stop::Fail(e)) => run.out.error = Some(e),
         }
         if is_move {
-            crate::tags::moved(&run.out.moved);
+            crate::shelf::moved(&run.out.moved);
         }
         run.emit(true);
         let _ = app.emit("job-done", run.out.clone());
@@ -644,12 +644,12 @@ pub fn rename_batch(items: Vec<Pair>) -> Result<Vec<(String, String)>, String> {
     for (from, tmp, to) in &staged {
         if let Err(e) = fs::rename(tmp, to) {
             let _ = fs::rename(tmp, from);
-            crate::tags::moved(&done);
+            crate::shelf::moved(&done);
             return Err(format!("{}: {e}", to.display()));
         }
         done.push((from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned()));
     }
-    crate::tags::moved(&done);
+    crate::shelf::moved(&done);
     Ok(done)
 }
 

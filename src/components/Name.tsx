@@ -30,8 +30,8 @@ export function EntryName({ name: raw, isDir, filter = "" }: { name: string; isD
   const dot = isDir ? -1 : name.lastIndexOf(".");
   const stemEnd = dot > 0 && name.length - dot <= 8 ? dot : name.length;
   const stem = Array.from(name.slice(0, stemEnd));
-  // Short names never need it.
-  const cut = stem.length > TAIL * 2 ? stem.slice(0, -TAIL).join("").length : name.length;
+  // (Of a short name only the extension is kept.)
+  const cut = stem.length > TAIL * 2 ? stem.slice(0, -TAIL).join("").length : stemEnd;
   // What matched stays visible too when it lies in the part that gets shortened.
   const hit = ranges.find(([a, b]) => a < cut && b <= cut && b - a <= 12);
   const pieces: [from: number, to: number, keep: boolean][] =

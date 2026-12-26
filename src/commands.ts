@@ -2,7 +2,9 @@ import * as A from "./actions";
 import { api } from "./api";
 import { isMac, isWindows } from "./platform";
 import { useStore } from "./store";
-import type { Layout } from "./types";
+import type { Layout, UserCommand } from "./types";
+import * as Shelf from "./shelf";
+import { runUserCommand } from "./usercmd";
 import { checkForUpdate } from "./updater";
 import { redoLast, undoLast } from "./undo";
 import * as O from "./organize";
@@ -32,10 +34,10 @@ const layout = (l: Layout) => () => S().setLayout(l);
 /**
  * How the plain keys are chosen: the first key is the initial of what it does, and each one holds
  * one kind of thing — c copy, x cut / move, p paste, d delete, m mark, v view, t tab, w window,
- * g go, s sort, z zip, u utilities, = compare. The usual Ctrl / ⌘ shortcuts work alongside.
+ * g go, s sort, y shelf, z zip, u utilities, = compare. The usual Ctrl / ⌘ shortcuts work alongside.
  * The first key of a command is the one shown in menus and hints.
  */
-export const COMMANDS: Command[] = [
+const COMMANDS: Command[] = [
   // 移動
   { id: "down", category: "カーソル", title: "下へ", keys: ["j", "down"], run: () => A.moveCursor(1) },
   { id: "up", category: "カーソル", title: "上へ", keys: ["k", "up"], run: () => A.moveCursor(-1) },
@@ -85,6 +87,15 @@ export const COMMANDS: Command[] = [
   // (The ids are from when these were on F5 / F6; saved key settings refer to them.)
   { id: "f5", category: "ファイル操作", title: "反対側のペインへコピー", keys: ["c o"], run: () => void A.transferToOther(false) },
   { id: "f6", category: "ファイル操作", title: "反対側のペインへ移動", keys: ["x o"], run: () => void A.transferToOther(true) },
+  { id: "move-rest", category: "ファイル操作", title: "残りも同じフォルダへ移動（提案が出ているとき）", keys: ["x r"], run: () => void A.acceptMove() },
+  { id: "shelf-add", category: "置き場", title: "置き場に入れる（ファイルは動きません）", keys: ["y y"], run: Shelf.collect },
+  { id: "shelf-add-to", category: "置き場", title: "置き場を選んで入れる…", keys: ["y t"], run: () => Shelf.collectTo() },
+  { id: "shelf-open", category: "置き場", title: "置き場を開く", keys: ["y o"], run: () => Shelf.openShelf() },
+  { id: "shelf-copy", category: "置き場", title: "置き場の中身をすべてここにコピー", keys: ["y p"], run: () => void Shelf.putHere(false) },
+  { id: "shelf-move", category: "置き場", title: "置き場の中身をすべてここへ移動", keys: ["y m"], run: () => void Shelf.putHere(true) },
+  { id: "shelf-remove", category: "置き場", title: "選んだ項目を置き場から外す", keys: ["y x"], run: Shelf.removeSelected },
+  { id: "shelf-empty", category: "置き場", title: "置き場を空にする（ファイルは消えません）", keys: ["y e"], run: () => Shelf.emptyShelf() },
+  { id: "user-commands", category: "その他", title: "自分のコマンドの設定", keys: [], run: () => S().set({ settingsOpen: "commands" }) },
   { id: "compare", category: "ペイン", title: "反対側のペインと比較（サブフォルダの中まで）", keys: ["= ="], run: () => void O.compare(keyHints([["compare-sync", "反対側へ同期"], ["compare-mark", "それらをマーク"]])) },
   { id: "compare-sync", category: "ペイン", title: "新しいもの・こちらにだけあるものを反対側へ同期", keys: ["= s"], run: () => void O.syncToOther() },
   { id: "compare-mark", category: "ペイン", title: "比較で違うものをマーク", keys: ["= m"], run: () => O.markDifferences() },
@@ -187,14 +198,36 @@ export const COMMANDS: Command[] = [
   { id: "github", category: "その他", title: "Folio のウェブサイト", keys: [], run: () => void api.openPath("https://github.com/c2h1k8/folio") },
 ];
 
-export const COMMAND_BY_ID = new Map(COMMANDS.map((c) => [c.id, c]));
+let own: UserCommand[] | null = null;
+let all: Command[] = COMMANDS;
+let byId = new Map<string, Command>();
+
+export const userCommandId = (c: UserCommand) => `user:${c.id}`;
+
+/** The built-in commands and the user's own (settings → 自分のコマンド). */
+export function allCommands(): Command[] {
+  const list = S().settings.userCommands;
+  if (list !== own) {
+    own = list;
+    const added = list.filter((c) => c.name.trim() && c.command.trim());
+    all = [...COMMANDS, ...added.map((c) => ({ id: userCommandId(c), category: "自分のコマンド", title: c.name, keys: [], run: () => runUserCommand(c) }))];
+    byId = new Map(all.map((c) => [c.id, c]));
+  }
+  return all;
+}
+
+export function commandById(id: string): Command | undefined {
+  allCommands();
+  return byId.get(id);
+}
 
 export function runCommand(id: string) {
-  COMMAND_BY_ID.get(id)?.run();
+  commandById(id)?.run();
 }
 
 let effective = new Map<string, string[]>();
 let effectiveFor: Record<string, string[]> | null = null;
+let effectiveOf: Command[] | null = null;
 
 /** Two bindings that can't both work: the same keys, or one is the start of the other. */
 const clash = (a: string, b: string) => a === b || a.startsWith(b + " ") || b.startsWith(a + " ");
@@ -205,10 +238,12 @@ const clash = (a: string, b: string) => a === b || a.startsWith(b + " ") || b.st
  */
 export function bindingsOf(id: string): string[] {
   const keymap = S().settings.keymap;
-  if (keymap !== effectiveFor) {
+  const commands = allCommands();
+  if (keymap !== effectiveFor || commands !== effectiveOf) {
     effectiveFor = keymap;
-    const own = COMMANDS.flatMap((c) => keymap[c.id] ?? []);
-    effective = new Map(COMMANDS.map((c) => [c.id, keymap[c.id] ?? c.keys.filter((k) => !own.some((o) => clash(o, k)))]));
+    effectiveOf = commands;
+    const own = commands.flatMap((c) => keymap[c.id] ?? []);
+    effective = new Map(commands.map((c) => [c.id, keymap[c.id] ?? c.keys.filter((k) => !own.some((o) => clash(o, k)))]));
   }
   return effective.get(id) ?? [];
 }

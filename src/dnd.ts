@@ -270,7 +270,7 @@ export function beginDrag(e: React.MouseEvent, payload: () => DragPayload | null
     }
     spring(ok && p.kind === "files" ? t : null);
     // Over a folder: say whether the files will be moved or copied there.
-    const op = ok && p.kind === "files" && t?.path && (t.drop === "folder" || t.drop === "tab") ? dropOp(p.paths, t.path, ev) : undefined;
+    const op = ok && p.kind === "files" && t?.path && !t.path.startsWith("folio://") && (t.drop === "folder" || t.drop === "tab") ? dropOp(p.paths, t.path, ev) : undefined;
     const onto = ok && t?.drop === "onto" ? `${t.path!.split(/[\\/]/).pop()}${/\.(exe|com|bat|cmd|app)$/i.test(t.path!) ? " で開く" : ""}` : undefined;
     S().set({ drag: { x: ev.clientX, y: ev.clientY, label: labelOf(p), copy: wantsCopy(ev) && !onto, ok, op, onto } });
     last = ev;

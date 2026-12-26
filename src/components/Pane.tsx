@@ -7,7 +7,7 @@ import { useStore } from "../store";
 import type { Pane as PaneT, Tab } from "../types";
 import { formatSize, visibleEntries } from "../view";
 import { bindingsOf, formatBinding } from "../commands";
-import { dropSuggestion, suggested } from "../suggest";
+import { dropSuggestion, suggested, suggestedMove } from "../suggest";
 import * as G from "../tabgroups";
 import { childOnPath, crumbMenu } from "../power";
 import type { MenuItemDef, ViewMode } from "../types";
@@ -34,6 +34,7 @@ function virtualTitle(path: string) {
   const u = new URL(path.replace("folio://", "http://x/"));
   const q = u.searchParams;
   if (u.pathname === "/flat") return flatTitle(path);
+  if (u.pathname === "/shelf") return `置き場: ${q.get("name")}`;
   return u.pathname === "/tag" ? `タグ: ${q.get("name")}` : (q.get("title") ?? `検索: ${q.get("q")}`);
 }
 const flatTitle = (path: string) => `${A.flatRoot(path)?.split(/[\\/]/).filter(Boolean).pop() ?? "/"}（中も）`;
@@ -415,6 +416,18 @@ function PathBar({ tab, paneIdx }: { tab: Tab; paneIdx: number }) {
 function SuggestBar({ tab }: { tab: Tab }) {
   useStore((s) => s.settings); // what is on the list depends on them
   const items = suggested(tab);
+  const move = items.length ? null : suggestedMove(tab);
+  if (move) {
+    const key = bindingsOf("move-rest")[0];
+    return (
+      <div className="suggest" role="status">
+        <span className="suggest-text">残り <b>{move.paths.length}</b> 件も「{move.dest.split(/[\\/]/).filter(Boolean).pop()}」へ移動</span>
+        <button className="btn small primary" onClick={() => void A.acceptMove(tab.id)}>移動 {key && <kbd>{formatBinding(key)}</kbd>}</button>
+        <button className="btn small" onClick={() => dropSuggestion(tab.id)}>やめる <kbd>Esc</kbd></button>
+        <span className="suggest-sample" title={move.dest}>{move.dest}</span>
+      </div>
+    );
+  }
   if (!items.length) return null;
   return (
     <div className="suggest" role="status">

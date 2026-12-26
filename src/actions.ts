@@ -1,4 +1,5 @@
-import { dropSuggestion, learnRename, noteOrder, suggested } from "./suggest";
+import { dropSuggestion, learnMove, learnRename, noteLeaving, noteOrder, suggested, suggestedMove } from "./suggest";
+import { addToShelf, removeSelected, shelfName } from "./shelf";
 import { listen } from "@tauri-apps/api/event";
 import { api, errText, type Choice, type JobDone } from "./api";
 import { runJob } from "./jobs";
@@ -452,6 +453,7 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
     }
     return;
   }
+  const left = move ? noteLeaving(paths) : [];
   try {
     const d = await runJob(`${paths.length} 項目を${verb}`, () => api.jobTransfer(paths, dest, move, policy ?? s.settings.conflictPolicy));
     let op: ReturnType<typeof recordUndo> | undefined;
@@ -463,7 +465,10 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
         };
         op = recordUndo(
           "移動",
-          () => put("移動を元に戻す", d.moved.map(([from, to]) => ({ from: to, to: from }))),
+          () => {
+            left.forEach((l) => dropSuggestion(l.tabId));
+            return put("移動を元に戻す", d.moved.map(([from, to]) => ({ from: to, to: from })));
+          },
           () => put("移動をやり直す", d.moved.map(([from, to]) => ({ from, to }))),
         );
       } else {
@@ -472,7 +477,10 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
     }
     if (d.cancelled) s.toast({ kind: "info", text: `${verb}を中止しました（済んだ分はそのままです）` });
     else if (d.error) s.toast({ kind: "error", text: `${verb}に失敗: ${d.error}` });
-    else s.toast({ kind: "success", text: summary(d, verb), action: op && undoButton(op) });
+    else {
+      s.toast({ kind: "success", text: summary(d, verb), action: op && undoButton(op) });
+      if (move && !d.skipped) learnMove(left, dest);
+    }
     return d.created;
   } catch (e) {
     s.toast({ kind: "error", text: `${verb}に失敗: ${errText(e)}` });
@@ -482,9 +490,25 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
   }
 }
 
+/** x r: the rest go where the last few went. */
+export async function acceptMove(tabId = S().tab().id) {
+  const t = S().findTab(tabId);
+  const m = t && suggestedMove(t);
+  if (!m) return void S().toast({ kind: "info", text: "移動の提案はありません（似たファイルを同じフォルダへ 2 回移動すると出ます）" });
+  dropSuggestion(tabId);
+  await transfer(m.paths, m.dest, true);
+}
+
 export async function paste() {
   const { s, tab } = current();
   const nothing = () => s.toast({ kind: "info", text: "クリップボードにファイルがありません" });
+  const shelf = shelfName(tab.path);
+  if (shelf) {
+    // Onto a shelf: noted there, not copied.
+    const os = s.settings.osClipboard ? await api.clipReadFiles().catch(() => null) : null;
+    const paths = os?.paths.length ? os.paths : (s.clipboard?.paths ?? []);
+    return paths.length ? addToShelf(shelf, paths) : void nothing();
+  }
   if (s.settings.osClipboard) {
     const seq = await lastSeq;
     const os = await api.clipReadFiles().catch(() => null);
@@ -543,6 +567,8 @@ export async function dropOn(target: string, paths: string[], ctrl = false, shif
 }
 
 export async function dropInto(paths: string[], dest: string, move: boolean) {
+  const shelf = shelfName(dest);
+  if (shelf) return addToShelf(shelf, paths);
   if (dest.startsWith("folio://")) return S().toast({ kind: "info", text: "検索結果やタグの一覧には入れられません" });
   if (paths.length) await transfer(paths, dest, move);
 }
@@ -563,11 +589,13 @@ export async function duplicate() {
   if (paths.length) await transfer(paths, tab.path, false, "keepBoth");
 }
 
-export async function trash(skipConfirm = false) {
+/** `files`: also from a shelf, where the key only takes items off it. */
+export async function trash(skipConfirm = false, files = false) {
   const { s, tab } = current();
   const paths = selection();
   if (!paths.length || zipReadOnly(paths)) return;
   if (tab.path === "folio://trash") return purgeFromTrash(paths);
+  if (shelfName(tab.path) && !files) return removeSelected();
   if (paths.some(isSftp)) return removeFromServer(paths);
   if (s.settings.confirmTrash && !skipConfirm) {
     s.set({
@@ -576,7 +604,7 @@ export async function trash(skipConfirm = false) {
         message: paths.length === 1 ? nameOf(paths[0]) : `${paths.length} 項目`,
         confirmLabel: "ゴミ箱に入れる",
         danger: true,
-        onConfirm: () => void trash(true),
+        onConfirm: () => void trash(true, files),
       },
     });
     return;

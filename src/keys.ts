@@ -1,9 +1,9 @@
 import * as A from "./actions";
 import { useJobs } from "./jobs";
-import { bindingsOf, chordOf, COMMANDS, runCommand } from "./commands";
+import { bindingsOf, chordOf, allCommands, runCommand } from "./commands";
 import { composing } from "./platform";
 import { useStore } from "./store";
-import { dropSuggestion, suggested } from "./suggest";
+import { dropSuggestion, suggested, suggestedMove } from "./suggest";
 import type { Settings } from "./types";
 
 const S = () => useStore.getState();
@@ -12,14 +12,17 @@ const S = () => useStore.getState();
 let table = new Map<string, string>();
 let prefixes = new Set<string>();
 let builtFor: Settings["keymap"] | null = null;
+let builtOf: unknown = null;
 
 function rebuild() {
   const keymap = S().settings.keymap;
-  if (keymap === builtFor) return;
+  const commands = allCommands();
+  if (keymap === builtFor && commands === builtOf) return;
   builtFor = keymap;
+  builtOf = commands;
   table = new Map();
   prefixes = new Set();
-  for (const c of COMMANDS) {
+  for (const c of allCommands()) {
     for (const b of bindingsOf(c.id)) {
       if (!table.has(b)) table.set(b, c.id);
       const chords = b.split(" ");
@@ -68,7 +71,7 @@ export function onKeyDown(e: KeyboardEvent) {
   const chord = chordOf(e);
   if (!chord) return;
   // Ghost names on show: Tab takes them, Esc drops them (before their usual meaning).
-  if (!pending.length && !s.menu && !s.previewModal && (chord === "tab" || chord === "escape") && suggested(t).length) {
+  if (!pending.length && !s.menu && !s.previewModal && ((chord === "tab" && suggested(t).length) || (chord === "escape" && (suggested(t).length || suggestedMove(t))))) {
     e.preventDefault();
     e.stopPropagation();
     if (chord === "tab") void A.acceptSuggestion(t.id);

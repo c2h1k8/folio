@@ -165,6 +165,8 @@ export interface Tab {
   git?: import("./api").GitInfo | null;
   /** Names offered for the other files after a few renames by hand (path → new name). */
   suggest?: Record<string, string>;
+  /** Files offered to go where a few alike were just moved. */
+  suggestMove?: { dest: string; paths: string[] };
   pinned: boolean;
   /** Id of the tab group it belongs to (in its pane). */
   group?: string;
@@ -247,6 +249,7 @@ export interface Settings {
   rememberFolderViews: boolean;
   /** After two renames alike, offer the same for the rest (Tab takes it). */
   predictRename: boolean;
+  userCommands: UserCommand[];
   /** Folder (normalized path) → its sort and view. */
   folderViews: Record<string, FolderView>;
   /** Dragging files over a folder for a moment opens it. */
@@ -314,6 +317,8 @@ export interface Dialog {
   message?: string;
   input?: { value: string; placeholder?: string; hint?: string };
   checkbox?: { label: string; checked: boolean };
+  /** Text to read (what a command printed): the dialog then only has a button to close it. */
+  output?: string;
   confirmLabel: string;
   danger?: boolean;
   /** The field hides what is typed. */
@@ -330,6 +335,16 @@ export interface MenuItemDef {
   /** A colour dot before the label (tags). */
   color?: string;
   run: () => void;
+}
+
+/** A command line of the user's own, run on the selected files (see placeholders.ts). */
+export interface UserCommand {
+  id: string;
+  name: string;
+  command: string;
+  /** Extensions it is for ("jpg png"); empty: any. */
+  exts: string;
+  run: "background" | "output" | "terminal";
 }
 
 export interface WebSearch {

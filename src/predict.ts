@@ -258,3 +258,26 @@ export function predict(examples: Example[], order: Item[], taken: (item: Item, 
   }
   return null;
 }
+
+/* ---------- moving by example ---------- */
+
+/**
+ * Names moved to one folder in separate steps: which of `rest` belong with them? Those of the same
+ * kind (extension) that share every word the moved ones have in common. Null when they have no word
+ * in common: "all the PDFs" would be a guess.
+ */
+export function predictMove(steps: Item[][], rest: Item[]): Item[] | null {
+  const moved = steps.flat();
+  if (steps.length < 2 || moved.some((i) => i.isDir)) return null;
+  const words = (i: Item) => new Set(tokenize(splitName(i.name.normalize("NFC"), false)[0]).filter((t) => t.length > 1 && !/^\d/.test(t)).map((t) => t.toLowerCase()));
+  const extOf = (i: Item) => splitName(i.name, false)[1].toLowerCase();
+  const exts = new Set(moved.map(extOf));
+  const shared = [...words(moved[0])].filter((w) => moved.every((i) => words(i).has(w)));
+  if (!shared.length) return null;
+  const found = rest.filter((i) => {
+    if (i.isDir || !exts.has(extOf(i))) return false;
+    const has = words(i);
+    return shared.every((w) => has.has(w));
+  });
+  return found.length ? found : null;
+}
