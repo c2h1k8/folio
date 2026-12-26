@@ -5,6 +5,7 @@ import { useStore } from "../store";
 import { isSftp, localCopy } from "../sftp";
 import type { Entry } from "../types";
 import { formatDate, formatSize, visibleEntries } from "../view";
+import { DocPreview, OFFICE } from "./DocPreview";
 import { FileIcon, kindOf } from "./Icon";
 import { OriginList } from "./History";
 
@@ -62,7 +63,9 @@ function PreviewBody({ entry, dateFormat, large = false }: { entry: Entry; dateF
   const [failed, setFailed] = useState(false);
   const [dims, setDims] = useState<string | null>(null);
   const ext = entry.ext;
-  const mediaKind = IMAGE.has(ext) || VIDEO.has(ext) || AUDIO.has(ext) || ext === "pdf";
+  // (Not inside a zip: there is no file to read there.)
+  const office = OFFICE.has(ext) && !entry.isDir && !entry.name.startsWith("~$") && !/\.zip[\\/]/i.test(entry.path);
+  const mediaKind = IMAGE.has(ext) || VIDEO.has(ext) || AUDIO.has(ext) || ext === "pdf" || office;
   // A server file is shown from a local copy (fetched once, up to REMOTE_MAX).
   const remote = isSftp(entry.path);
   const [local, setLocal] = useState<string | null>(remote ? null : entry.path);
@@ -147,6 +150,7 @@ function PreviewBody({ entry, dateFormat, large = false }: { entry: Entry; dateF
         <p className="preview-note">{tooBig ? "大きいファイルはサーバから読み込みません（開くと確認できます）" : failed ? "サーバから読み込めませんでした" : "サーバから読み込み中…"}</p>
       </div>
     );
+  else if (office && local) body = <DocPreview entry={entry} path={local} />;
   else if (IMAGE.has(ext) && !failed)
     body = (
       <img
@@ -193,7 +197,7 @@ function PreviewBody({ entry, dateFormat, large = false }: { entry: Entry; dateF
     ...(entry.created ? [["作成日", formatDate(entry.created, dateFormat)] as [string, string]] : []),
     ["場所", entry.path],
   ];
-  const textual = data?.kind === "text" || (data?.kind === "dir" && !!data.items?.length);
+  const textual = (office && !!local && !held) || data?.kind === "text" || (data?.kind === "dir" && !!data.items?.length);
   if (large)
     // Name and details on top, the contents below in the rest of the window.
     return (

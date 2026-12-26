@@ -193,6 +193,9 @@ pub async fn read_text(path: String) -> Result<Option<String>, String> {
         let p = Path::new(&path);
         let len = std::fs::metadata(p).map_err(|e| e.to_string())?.len();
         crate::cloud::allow(p);
+        if crate::document::label(p).is_some() {
+            return crate::document::read(p).map(|d| Some(crate::document::as_text(d)));
+        }
         let mut buf = Vec::new();
         File::open(p).and_then(|f| f.take(MAX).read_to_end(&mut buf)).map_err(|e| e.to_string())?;
         if buf.iter().take(8000).any(|b| *b == 0) && !buf.starts_with(&[0xFF, 0xFE]) && !buf.starts_with(&[0xFE, 0xFF]) {
@@ -201,14 +204,19 @@ pub async fn read_text(path: String) -> Result<Option<String>, String> {
         if len > MAX {
             return Err("8 MB を超えるテキストは比較できません".into());
         }
-        let text = match String::from_utf8(buf) {
-            Ok(t) => Some(t),
-            Err(e) => crate::grep::decode(e.as_bytes()).map(|(t, _)| t),
-        };
-        Ok(text.filter(|t| !t.contains('\0')).map(|t| t.trim_start_matches('\u{feff}').to_string()))
+        Ok(text_of(buf))
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Text in any encoding; None for a binary file.
+pub fn text_of(buf: Vec<u8>) -> Option<String> {
+    let text = match String::from_utf8(buf) {
+        Ok(t) => Some(t),
+        Err(e) => crate::grep::decode(e.as_bytes()).map(|(t, _)| t),
+    };
+    text.filter(|t| !t.contains('\0')).map(|t| t.trim_start_matches('\u{feff}').to_string())
 }
 
 #[cfg(test)]

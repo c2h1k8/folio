@@ -1,6 +1,7 @@
 import { watchServers } from "./sftp";
 import { watchShelves } from "./shelf";
 import { DiffView } from "./components/DiffView";
+import { GitView } from "./components/GitView";
 import { watchNews } from "./news";
 import { loadHistory } from "./undo";
 import { HistoryView, OriginView } from "./components/History";
@@ -141,6 +142,7 @@ export default function App() {
       <HashView />
       <HistoryView />
       <DiffView />
+      <GitView />
       <OriginView />
       <PreviewModal />
       <JobsPanel />

@@ -34,6 +34,9 @@ pub struct GrepOpts {
     /// Also search files that are only online, downloading them.
     #[serde(default)]
     online: bool,
+    /// Also the text in Office and PDF files.
+    #[serde(default)]
+    documents: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -45,6 +48,9 @@ pub struct GrepHit {
     /// The line split into [text, is_match] pieces, for highlighting.
     parts: Vec<(String, bool)>,
     encoding: &'static str,
+    /// In a document: the cell, slide or page.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    place: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -115,16 +121,24 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<(String, &'static str)> {
     Some((text.into_owned(), enc.name()))
 }
 
-fn search_file(path: &Path, re: &Regex, budget: &AtomicUsize) -> Vec<GrepHit> {
+fn search_file(path: &Path, re: &Regex, budget: &AtomicUsize, documents: bool) -> Vec<GrepHit> {
     let Ok(meta) = std::fs::metadata(path) else { return Vec::new() };
     if meta.len() > MAX_FILE {
         return Vec::new();
     }
+    if let Some(kind) = crate::document::label(path) {
+        let doc = documents.then(|| crate::document::read(path).ok()).flatten().map(crate::document::lines).unwrap_or_default();
+        return search_lines(path, doc.iter().map(|(p, t)| (p.as_str(), t.as_str())), kind, re, budget);
+    }
     let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
     let Some((text, encoding)) = decode(&bytes) else { return Vec::new() };
+    search_lines(path, text.split('\n').map(|l| ("", l.strip_suffix('\r').unwrap_or(l))), encoding, re, budget)
+}
+
+/// `lines`: where each is (in a document) and its text.
+fn search_lines<'a>(path: &Path, lines: impl Iterator<Item = (&'a str, &'a str)>, encoding: &'static str, re: &Regex, budget: &AtomicUsize) -> Vec<GrepHit> {
     let mut hits = Vec::new();
-    for (i, raw) in text.split('\n').enumerate() {
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
+    for (i, (place, line)) in lines.enumerate() {
         let mut matches = re.find_iter(line).filter(|m| !m.is_empty()).peekable();
         let Some(first) = matches.peek().map(|m| m.start()) else { continue };
         if budget.fetch_add(1, Ordering::Relaxed) >= MAX_HITS {
@@ -156,7 +170,7 @@ fn search_file(path: &Path, re: &Regex, budget: &AtomicUsize) -> Vec<GrepHit> {
             parts.push((line[at..to].to_string(), false));
         }
         let column = line[..first].chars().count() + 1;
-        hits.push(GrepHit { path: path.to_string_lossy().into_owned(), line: i + 1, column, parts, encoding });
+        hits.push(GrepHit { path: path.to_string_lossy().into_owned(), line: i + 1, column, parts, encoding, place: place.to_string() });
     }
     hits
 }
@@ -219,7 +233,7 @@ pub fn grep_start(app: AppHandle, state: State<GrepState>, id: u64, opts: GrepOp
                 }
                 crate::cloud::allow(f);
             }
-            let hits = search_file(f, &re, &budget);
+            let hits = search_file(f, &re, &budget, opts.documents);
             if !hits.is_empty() {
                 matched_files.fetch_add(1, Ordering::Relaxed);
                 buffer.lock().unwrap().0.extend(hits);
@@ -321,17 +335,17 @@ mod tests {
         ];
         let re = build_regex("議事.", true, false, false).unwrap();
         for f in &files {
-            let hits = search_file(f, &re, &AtomicUsize::new(0));
+            let hits = search_file(f, &re, &AtomicUsize::new(0), true);
             assert_eq!(hits.len(), 1, "{f:?}");
             assert_eq!(hits[0].line, 2, "{f:?}");
             assert_eq!(hits[0].column, 4, "{f:?}");
             let matched: String = hits[0].parts.iter().filter(|p| p.1).map(|p| p.0.as_str()).collect();
             assert_eq!(matched, "議事録", "{f:?}");
         }
-        assert_eq!(search_file(&files[1], &re, &AtomicUsize::new(0))[0].encoding, "Shift_JIS");
+        assert_eq!(search_file(&files[1], &re, &AtomicUsize::new(0), true)[0].encoding, "Shift_JIS");
         // Binary files are skipped.
         let bin = write(&dir, "bin.dat", b"\x00\x01\x02 \xE8\xAD\xB0\xE4\xBA\x8B");
-        assert!(search_file(&bin, &re, &AtomicUsize::new(0)).is_empty());
+        assert!(search_file(&bin, &re, &AtomicUsize::new(0), true).is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 

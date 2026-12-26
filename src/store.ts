@@ -125,6 +125,8 @@ interface State {
   historyOpen: boolean;
   /** The two files being compared. */
   fileDiff: [FileSide, FileSide] | null;
+  /** The Git changes on show, as they were when opened. */
+  gitView: import("./api").GitChanges | null;
   /** Goes up when more is known about photos and videos (media.ts). */
   mediaVersion: number;
   /** The file whose origin is shown. */
@@ -224,6 +226,7 @@ export const useStore = create<State>((set, get) => ({
   hashes: null,
   historyOpen: false,
   fileDiff: null,
+  gitView: null,
   mediaVersion: 0,
   originOf: null,
   previewModal: false,
