@@ -78,6 +78,7 @@ fn follow(path: &str, from: &HashMap<String, &str>) -> Option<String> {
 /// Items were moved or renamed: their tags and their places on shelves go along.
 pub fn moved(pairs: &[(String, String)]) {
     crate::tags::moved(pairs);
+    crate::events::record(crate::events::Kind::Move, pairs);
     if pairs.is_empty() {
         return;
     }

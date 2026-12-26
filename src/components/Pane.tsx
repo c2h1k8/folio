@@ -5,8 +5,9 @@ import { beginDrag, dragJustEnded } from "../dnd";
 import { composing } from "../platform";
 import { useStore } from "../store";
 import type { Pane as PaneT, Tab } from "../types";
-import { formatSize, visibleEntries } from "../view";
+import { formatDate, formatSize, visibleEntries } from "../view";
 import { bindingsOf, formatBinding } from "../commands";
+import { clearNews, markNews } from "../news";
 import { dropSuggestion, suggested, suggestedMove } from "../suggest";
 import * as G from "../tabgroups";
 import { childOnPath, crumbMenu } from "../power";
@@ -509,9 +510,46 @@ function Footer({ tab }: { tab: Tab }) {
           </span>
         )}
       </span>
+      <NewsCount tab={tab} />
       <GitBranch tab={tab} />
       <DiskSpace path={tab.path} listing={tab.listing} />
     </div>
+  );
+}
+
+/** What changed since the folder was last looked at; a click offers to mark those items. */
+function NewsCount({ tab }: { tab: Tab }) {
+  const n = tab.news;
+  if (!n) return null;
+  // (Items may have gone again since.)
+  const names = new Set(tab.listing?.entries.map((e) => e.name));
+  const added = n.added.filter((x) => names.has(x)).length;
+  const changed = n.changed.filter((x) => names.has(x)).length;
+  const gone = n.removed.filter((x) => !names.has(x));
+  if (!added && !changed && !gone.length) return null;
+  const text = [added && `新着 ${added}`, changed && `変更 ${changed}`, gone.length && `なくなった ${gone.length}`].filter(Boolean).join(" ・ ");
+  return (
+    <button
+      className="footer-news"
+      title={`前に見たとき（${formatDate(n.since)}）からの変化`}
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        useStore.getState().set({
+          menu: {
+            x: r.left,
+            y: r.top,
+            items: [
+              ...(added ? [{ label: "新しい項目をマーク", run: () => markNews(tab, false) }] : []),
+              ...(changed ? [{ label: "新しい項目と変わった項目をマーク", cmd: "mark-news", run: () => markNews(tab) }] : []),
+              { label: "印を消す", run: () => clearNews(tab) },
+              ...(gone.length ? [null, { label: "なくなった項目:", disabled: true, run: () => {} }, ...gone.slice(0, 10).map((g) => ({ label: g, disabled: true, run: () => {} })), ...(gone.length > 10 ? [{ label: `ほか ${gone.length - 10} 項目`, disabled: true, run: () => {} }] : [])] : []),
+            ],
+          },
+        });
+      }}
+    >
+      {text}
+    </button>
   );
 }
 

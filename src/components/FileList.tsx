@@ -114,6 +114,7 @@ export function fileMenu(entry: Entry | undefined, keyboard = false): (MenuItemD
       : []),
     ...(entry ? [{ label: "zip に圧縮", cmd: "zip-create", run: () => void A.zipCreate() }] : []),
     ...(entry ? [{ label: "フォルダを選んでコピー…", cmd: "copy-to", run: () => A.transferTo(false) }, { label: "フォルダを選んで移動…", cmd: "move-to", run: () => A.transferTo(true) }] : []),
+    ...(entry && !many && !D.isTrash(here) ? [{ label: "来歴（どこから来たか）", cmd: "origin", run: A.showOrigin }] : []),
     { label: "フォルダのサイズを計算", cmd: "dir-size", run: () => void A.computeDirSizes() },
     { label: "容量の内訳", cmd: "usage", run: () => void D.showUsage() },
     ...(A.canFlat(here) ? [{ label: A.flatRoot(here) ? "元のフォルダの表示に戻す" : "サブフォルダの中も 1 つの一覧で表示", cmd: "view-flat", run: A.toggleFlat }] : []),
@@ -321,6 +322,7 @@ export function FileList({ paneIdx, tab, active }: { paneIdx: number; tab: Tab; 
                     ) : (
                       <EntryName name={entry.name} isDir={entry.isDir} filter={tab.filter} />
                     )}
+                    <NewsDot tab={tab} name={entry.name} />
                     {moving?.has(entry.path) && <span className="ghost-name whole">→ 移動</span>}
                     {tab.suggest?.[entry.path] && tab.renaming !== entry.path && <span className="ghost-name">→ {tab.suggest[entry.path]}</span>}
                     {settings.showTags && entry.tags && entry.tags.length > 0 && <TagDots tags={entry.tags} />}
@@ -401,6 +403,12 @@ function insideTitle(x?: CompareInside) {
   return [...x.examples.map(([p, v]) => `${CMP_LABEL[v]}: ${p || "このフォルダ"}`), ...(n > 0 ? [`ほか ${n} 項目`] : [])].join("\n");
 }
 
+/** A dot on what came or changed since the folder was last looked at. */
+function NewsDot({ tab, name }: { tab: Tab; name: string }) {
+  const kind = tab.news && !tab.path.startsWith("folio://") ? (tab.news.added.includes(name) ? "new" : tab.news.changed.includes(name) ? "changed" : null) : null;
+  return kind && <span className={`news-dot ${kind}`} title={kind === "new" ? "前に見たときには無かった項目" : "前に見たときから変わった項目"} />;
+}
+
 export function TagDots({ tags }: { tags: { name: string; color: number }[] }) {
   return (
     <span className="tag-dots" title={tags.map((t) => t.name).join("、")}>
@@ -464,7 +472,7 @@ function GridView(props: {
                   title={entry.name}
                 >
                   <Thumb entry={entry} />
-                  <span className="cell-name">{entry.name}</span>
+                  <span className="cell-name"><NewsDot tab={tab} name={entry.name} />{entry.name}</span>
                 </div>
               );
             })}

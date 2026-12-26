@@ -5,7 +5,7 @@ import { api, errText, type Choice, type JobDone } from "./api";
 import { runJob } from "./jobs";
 import { runInTerminal } from "./terminal";
 import { recordCreated, recordUndo, undoButton } from "./undo";
-import { isSftp, removeCreated, sftpTransfer } from "./sftp";
+import { isSftp, sftpTransfer } from "./sftp";
 import { isMac, pathKey } from "./platform";
 import { mountRoot, onTabReloaded, remoteUrl, paneCount, samePath, useStore, viewKey, withSizes } from "./store";
 import type { Entry, Layout, SortKey, Tab, ViewMode } from "./types";
@@ -425,7 +425,7 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
       const d = await sftpTransfer(paths, dest, move);
       // A copy can be taken back (what it made is removed); a move to / from a server can't.
       const created = d.created;
-      const op = !move && created.length ? recordUndo("コピー", () => removeCreated(created)) : undefined;
+      const op = !move && created.length ? recordUndo("コピー", [{ t: isSftp(dest) ? "sftpCreate" : "create", paths: created }]) : undefined;
       if (d.cancelled) s.toast({ kind: "info", text: `${verb}を中止しました（済んだ分はそのままです）` });
       else if (d.error) s.toast({ kind: "error", text: `${verb}に失敗: ${d.error}` });
       else s.toast({ kind: "success", text: `${created.length} 項目を${verb}しました`, action: op && undoButton(op) });
@@ -459,18 +459,8 @@ async function transfer(paths: string[], dest: string, move: boolean, policy?: C
     let op: ReturnType<typeof recordUndo> | undefined;
     if (d.moved.length) {
       if (move) {
-        const put = async (label: string, pairs: { from: string; to: string }[]) => {
-          const r = await runJob(label, () => api.jobRestore(pairs));
-          if (r.error) throw r.error;
-        };
-        op = recordUndo(
-          "移動",
-          () => {
-            left.forEach((l) => dropSuggestion(l.tabId));
-            return put("移動を元に戻す", d.moved.map(([from, to]) => ({ from: to, to: from })));
-          },
-          () => put("移動をやり直す", d.moved.map(([from, to]) => ({ from, to }))),
-        );
+        const pairs = d.moved.map(([from, to]) => ({ from, to }));
+        op = recordUndo("移動", [{ t: "move", pairs, job: true }], () => left.forEach((l) => dropSuggestion(l.tabId)));
       } else {
         op = recordCreated("コピー", d.created);
       }
@@ -610,12 +600,7 @@ export async function trash(skipConfirm = false, files = false) {
     return;
   }
   try {
-    let items = await api.trashPaths(paths);
-    const op = recordUndo(
-      "ゴミ箱に入れる",
-      () => api.untrash(items),
-      async () => void (items = await api.trashPaths(paths)),
-    );
+    const op = recordUndo("ゴミ箱に入れる", [{ t: "trash", paths, trashed: await api.trashPaths(paths) }]);
     s.toast({ kind: "success", text: `${paths.length} 項目をゴミ箱に移動しました`, action: undoButton(op) });
     s.patchTab(tab.id, { marked: [] });
   } catch (e) {
@@ -692,16 +677,8 @@ export async function commitRename(tabId: string, path: string, newName: string,
     const remote = isSftp(path);
     if (!remote) noteOrder(tabId, path);
     const to = remote ? await api.sftpRename(path, newName) : await api.renamePath(path, newName);
-    const oldName = nameOf(path);
-    const rename = async (from: string, name: string) => void (remote ? await api.sftpRename(from, name) : await api.renameBatch([{ from, to: name }]));
-    const op = recordUndo(
-      "名前の変更",
-      () => {
-        dropSuggestion(tabId); // it was a mistake: no example to go by
-        return rename(to, oldName);
-      },
-      () => rename(path, newName),
-    );
+    // (Taken back, it was a mistake: no example to go by.)
+    const op = recordUndo("名前の変更", [{ t: remote ? "sftpRename" : "rename", pairs: [{ from: path, to }] }], () => dropSuggestion(tabId));
     if (report) s.toast({ kind: "success", text: `名前を「${newName}」に変更しました`, action: undoButton(op) });
     await focusName(tabId, newName, undefined, to);
     if (!remote) learnRename(tabId, path, to, newName);
@@ -749,7 +726,7 @@ export async function newFolder() {
   try {
     const remote = isSftp(tab.path);
     const path = remote ? await api.sftpCreate(tab.path, name, true) : await api.createDir(tab.path, name);
-    if (remote) recordUndo("新規フォルダ", async () => void (await api.sftpRemove([path])));
+    if (remote) recordUndo("新規フォルダ", [{ t: "sftpCreate", paths: [path] }]);
     else recordCreated("新規フォルダ", [path]);
     // Like Finder: the new folder is created and its name is ready to type over.
     await focusName(tab.id, name, path);
@@ -765,7 +742,7 @@ export async function newFile() {
   try {
     const remote = isSftp(tab.path);
     const path = remote ? await api.sftpCreate(tab.path, name, false) : await api.createFile(tab.path, name);
-    if (remote) recordUndo("新規ファイル", async () => void (await api.sftpRemove([path])));
+    if (remote) recordUndo("新規ファイル", [{ t: "sftpCreate", paths: [path] }]);
     else recordCreated("新規ファイル", [path]);
     await focusName(tab.id, name, path);
   } catch (e) {
@@ -1192,9 +1169,7 @@ export async function applyBatchRename(items: { from: string; to: string }[]) {
     const done = await api.renameBatch(items);
     s.set({ batchRename: null });
     if (done.length) {
-      const back = done.map(([from, to]) => ({ from: to, to: nameOf(from) }));
-      const again = done.map(([from, to]) => ({ from, to: nameOf(to) }));
-      const op = recordUndo("一括リネーム", async () => void (await api.renameBatch(back)), async () => void (await api.renameBatch(again)));
+      const op = recordUndo("一括リネーム", [{ t: "rename", pairs: done.map(([from, to]) => ({ from, to })) }]);
       s.toast({ kind: "success", text: `${done.length} 項目の名前を変更しました`, action: undoButton(op) });
     }
     refreshPath(current().tab.path);
@@ -1389,4 +1364,11 @@ export function pdfMerge() {
       },
     },
   });
+}
+
+/** u o: where the item under the cursor came from. */
+export function showOrigin() {
+  const { s, entry } = current();
+  if (!entry || isSftp(entry.path) || entry.path.startsWith("folio://") || inZip(entry.path)) return s.toast({ kind: "info", text: "この PC やネットワーク上のファイルで使えます" });
+  s.set({ originOf: entry.path });
 }

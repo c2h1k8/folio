@@ -1,5 +1,8 @@
 import { watchServers } from "./sftp";
 import { watchShelves } from "./shelf";
+import { watchNews } from "./news";
+import { loadHistory } from "./undo";
+import { HistoryView, OriginView } from "./components/History";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect } from "react";
@@ -47,10 +50,12 @@ export default function App() {
   useEffect(() => startAutoRules(rulesInterval), [rulesInterval]);
 
   useEffect(() => {
+    void loadHistory();
     void useStore
       .getState()
       .init()
       .then(() => {
+        void watchNews();
         autoUpdate();
         void openExternal();
         watchServers();
@@ -133,6 +138,8 @@ export default function App() {
       <ContextMenu />
       <BatchRename />
       <HashView />
+      <HistoryView />
+      <OriginView />
       <PreviewModal />
       <JobsPanel />
       <ConflictDialog />

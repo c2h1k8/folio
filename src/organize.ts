@@ -56,7 +56,7 @@ export async function toggleTag(tag: TagDef, paths = selection(), force?: boolea
   const on = force ?? !paths.every((p) => byPath.get(p)?.tags?.some((t) => t.name === tag.name));
   try {
     await api.setTag(paths, tag, on);
-    recordUndo(on ? "タグを付ける" : "タグを外す", () => api.setTag(paths, tag, !on), () => api.setTag(paths, tag, on));
+    recordUndo(on ? "タグを付ける" : "タグを外す", [{ t: "tag", paths, tag, on }]);
     s.toast({ kind: "success", text: `${paths.length} 項目${on ? "に" : "から"}「${tag.name}」${on ? "を付けました" : "を外しました"}` });
   } catch (e) {
     s.toast({ kind: "error", text: errText(e) });

@@ -6,7 +6,7 @@ import { api, errText } from "./api";
 import { addTagDef } from "./organize";
 import { useStore } from "./store";
 import type { Entry, Rule, RulePlanItem } from "./types";
-import { recordUndo } from "./undo";
+import { recordUndo, type Step } from "./undo";
 
 const S = () => useStore.getState();
 const DAY = 86_400_000;
@@ -97,22 +97,18 @@ export async function planRules(rules: Rule[]): Promise<{ plan: RulePlanItem[]; 
 /** Carries out a plan. Returns how many items were handled; one undo step reverses all of it. */
 export async function runPlan(plan: RulePlanItem[]): Promise<number> {
   const s = S();
-  const undo: (() => Promise<void>)[] = [];
-  const redo: (() => Promise<void>)[] = [];
+  const steps: Step[] = [];
   let done = 0;
   const moves = plan.filter((p) => p.action === "move" && p.dest);
   if (moves.length) {
     const sep = (p: string) => sepOf(p);
     const moved = await api.moveToPaths(moves.map((m) => ({ from: m.path, to: `${m.dest}${sep(m.dest!)}${m.name}` })), true);
-    undo.push(async () => void (await api.moveToPaths(moved.map((m) => ({ from: m.to, to: m.from })))));
-    redo.push(async () => void (await api.moveToPaths(moved)));
+    if (moved.length) steps.push({ t: "move", pairs: moved, job: false });
     done += moved.length;
   }
   const trash = plan.filter((p) => p.action === "trash").map((p) => p.path);
   if (trash.length) {
-    let items = await api.trashPaths(trash);
-    undo.push(() => api.untrash(items));
-    redo.push(async () => void (items = await api.trashPaths(trash)));
+    steps.push({ t: "trash", paths: trash, trashed: await api.trashPaths(trash) });
     done += trash.length;
   }
   const byTag = new Map<string, string[]>();
@@ -125,12 +121,10 @@ export async function runPlan(plan: RulePlanItem[]): Promise<number> {
     }
     const tag = def;
     await api.setTag(paths, tag, true);
-    undo.push(async () => void (await api.setTag(paths, tag, false)));
-    redo.push(async () => void (await api.setTag(paths, tag, true)));
+    steps.push({ t: "tag", paths, tag, on: true });
     done += paths.length;
   }
-  const all = (list: (() => Promise<void>)[]) => async () => void (await Promise.all(list.map((f) => f())));
-  if (undo.length) recordUndo("整理ルール", all(undo), all(redo));
+  if (steps.length) recordUndo("整理ルール", steps);
   S().panes.forEach((p) => void S().refresh(p.tabs[p.active].id));
   return done;
 }

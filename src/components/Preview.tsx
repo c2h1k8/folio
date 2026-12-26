@@ -6,6 +6,7 @@ import { isSftp, localCopy } from "../sftp";
 import type { Entry } from "../types";
 import { formatDate, formatSize, visibleEntries } from "../view";
 import { FileIcon, kindOf } from "./Icon";
+import { OriginList } from "./History";
 
 const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "avif", "heic", "tif", "tiff"]);
 const VIDEO = new Set(["mp4", "mov", "m4v", "webm"]);
@@ -220,6 +221,7 @@ function PreviewBody({ entry, dateFormat, large = false }: { entry: Entry; dateF
           </div>
         ))}
       </dl>
+      {!remote && !entry.path.startsWith("folio://") && !/\.zip[\\/]/i.test(entry.path) && <OriginList path={entry.path} quiet />}
     </>
   );
 }

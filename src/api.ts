@@ -38,6 +38,19 @@ export interface Trashed {
   original: string;
   trashed: string;
 }
+/** Something Folio did to a file; for "create", `from` says how. */
+export interface FileEvent {
+  at: number;
+  kind: "move" | "copy" | "create";
+  from: string;
+  to: string;
+}
+export interface Origin {
+  steps: FileEvent[];
+  copies: string[];
+  url: string | null;
+  page: string | null;
+}
 export type Choice = "ask" | "replace" | "skip" | "keepBoth" | "newer";
 export interface JobProgress {
   id: number;
@@ -197,6 +210,9 @@ export const api = {
   migemoInstall: () => invoke<void>("migemo_install"),
   migemoInstallFile: (path: string) => invoke<void>("migemo_install_file", { path }),
   migemoUninstall: () => invoke<void>("migemo_uninstall"),
+  origin: (path: string) => invoke<Origin>("origin", { path }),
+  noteCreated: (paths: string[], how: string) => invoke<void>("note_created", { paths, how }),
+  ownChanges: (dir: string, since: number) => invoke<string[]>("own_changes", { dir, since }),
   shelfList: () => invoke<{ name: string; paths: string[] }[]>("shelf_list"),
   shelfAdd: (name: string, paths: string[]) => invoke<string[]>("shelf_add", { name, paths }),
   shelfRemove: (name: string, paths: string[]) => invoke<string[]>("shelf_remove", { name, paths }),

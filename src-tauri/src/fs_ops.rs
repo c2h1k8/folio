@@ -416,12 +416,25 @@ pub struct Trashed {
 /// they went so Folio can undo it.
 #[tauri::command]
 pub async fn trash_paths(paths: Vec<String>) -> Result<Vec<Trashed>, String> {
-    tauri::async_runtime::spawn_blocking(move || trash_imp::delete(paths)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let done = trash_imp::delete(paths)?;
+        crate::events::record(crate::events::Kind::Trash, &done.iter().map(|t| (t.original.clone(), String::new())).collect::<Vec<_>>());
+        Ok(done)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 pub async fn untrash(items: Vec<Trashed>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || trash_imp::restore(items)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let back: Vec<_> = items.iter().map(|t| (String::new(), t.original.clone())).collect();
+        trash_imp::restore(items)?;
+        crate::events::record(crate::events::Kind::Untrash, &back);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(target_os = "macos")]

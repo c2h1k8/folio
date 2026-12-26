@@ -4,6 +4,7 @@ import { isMac, isWindows } from "./platform";
 import { useStore } from "./store";
 import type { Layout, UserCommand } from "./types";
 import * as Shelf from "./shelf";
+import { markNews } from "./news";
 import { runUserCommand } from "./usercmd";
 import { checkForUpdate } from "./updater";
 import { redoLast, undoLast } from "./undo";
@@ -125,6 +126,9 @@ const COMMANDS: Command[] = [
   { id: "undo", category: "ファイル操作", title: "元に戻す", keys: ["mod+z"], run: () => void undoLast() },
   { id: "redo", category: "ファイル操作", title: "やり直す", keys: ["mod+shift+z"], run: () => void redoLast() },
   { id: "batch-rename", category: "ファイル操作", title: "一括リネーム…", keys: ["shift+r", "mod+shift+r"], run: () => A.openBatchRename() },
+  { id: "history", category: "ファイル操作", title: "操作の履歴（前に行った操作も元に戻せます）", keys: ["u l"], run: () => S().set({ historyOpen: true }) },
+  { id: "origin", category: "ファイル", title: "ファイルの来歴（どこから来たか）", keys: ["u o"], run: A.showOrigin },
+  { id: "mark-news", category: "選択", title: "前に見たときから新しい・変わった項目をマーク", keys: ["m n"], run: () => markNews(S().tab()) },
   { id: "hash", category: "ファイル操作", title: "ハッシュ値（SHA-256 / MD5）を計算・照合", keys: ["u h"], run: P.showHashes },
   { id: "dir-size", category: "ファイル操作", title: "フォルダのサイズを計算", keys: ["u s"], run: () => void A.computeDirSizes() },
   { id: "usage", category: "容量・整理", title: "容量の内訳（大きい順に棒で表示）", keys: ["u u"], run: () => void D.showUsage() },

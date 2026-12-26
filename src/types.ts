@@ -166,6 +166,8 @@ export interface Tab {
   /** Names offered for the other files after a few renames by hand (path → new name). */
   suggest?: Record<string, string>;
   /** Files offered to go where a few alike were just moved. */
+  /** What changed here since the folder was last looked at. */
+  news?: News;
   suggestMove?: { dest: string; paths: string[] };
   pinned: boolean;
   /** Id of the tab group it belongs to (in its pane). */
@@ -249,6 +251,7 @@ export interface Settings {
   rememberFolderViews: boolean;
   /** After two renames alike, offer the same for the rest (Tab takes it). */
   predictRename: boolean;
+  showNews: boolean;
   userCommands: UserCommand[];
   /** Folder (normalized path) → its sort and view. */
   folderViews: Record<string, FolderView>;
@@ -335,6 +338,14 @@ export interface MenuItemDef {
   /** A colour dot before the label (tags). */
   color?: string;
   run: () => void;
+}
+
+/** Names of items that came, changed or went since `since`. */
+export interface News {
+  since: number;
+  added: string[];
+  changed: string[];
+  removed: string[];
 }
 
 /** A command line of the user's own, run on the selected files (see placeholders.ts). */
