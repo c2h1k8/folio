@@ -18,6 +18,8 @@ interface TermState {
   /** The shell has exited: the next open / run starts a new one. */
   exited: boolean;
   focusNonce: number;
+  /** The last thing typed was Enter: what is printed now comes from a command. */
+  ran: boolean;
 }
 
 export const useTerminal = create<TermState>(() => ({
@@ -29,6 +31,7 @@ export const useTerminal = create<TermState>(() => ({
   gen: 0,
   exited: false,
   focusNonce: 0,
+  ran: false,
 }));
 
 /** A new shell in place of one that exited. */
@@ -66,11 +69,10 @@ export function toggleTerminal() {
   if (!open) document.querySelector<HTMLElement>(".pane.active .flist-scroll")?.focus();
 }
 
-/** Opens the terminal (if needed) in the folder on screen. */
-export function terminalHere() {
+/** Opens the terminal (if needed) in a folder: the one on screen, unless told. */
+export function terminalHere(dir = realFolder()) {
   const s = useStore.getState();
   if (!s.settings.terminal) return s.toast({ kind: "info", text: "ターミナルは 設定 → 機能 でオフになっています" });
-  const dir = realFolder();
   if (!dir) return s.toast({ kind: "info", text: "このフォルダではターミナルを開けません" });
   useTerminal.setState((t) => ({ ...revive(t), open: true, cdTo: dir, focusNonce: t.focusNonce + 1 }));
 }

@@ -7,26 +7,29 @@ import "@xterm/xterm/css/xterm.css";
 import { api } from "../api";
 import { bindingsOf, chordOf } from "../commands";
 import { isMac } from "../platform";
+import { useStore } from "../store";
 import { cdCommand, terminalCwd, toggleTerminal, useTerminal } from "../terminal";
 
 let counter = 0;
 
 export function TerminalPanel() {
   const { open, height, cdTo, run, focusNonce, gen } = useTerminal();
+  // Under the Git view it stands at the bottom of that (the same shell, so what runs goes on when it closes).
+  const git = useStore((s) => s.gitView?.root);
   const [started, setStarted] = useState(false);
   useEffect(() => {
     if (open) setStarted(true);
   }, [open]);
   if (!started) return null;
   return (
-    <div className="term-panel" style={{ height, display: open ? undefined : "none" }}>
+    <div className={`term-panel${git ? " in-git" : ""}`} style={{ height, display: open ? undefined : "none" }}>
       <Resizer />
       <div className="term-head">
         <span>ターミナル</span>
-        <span className="term-hint">{isMac ? "⇧T" : "Shift+T"} で今のフォルダへ移動 ・ {isMac ? "⌃`" : "Ctrl+`"} で閉じる</span>
+        <span className="term-hint">{!git && `${isMac ? "⇧T" : "Shift+T"} で今のフォルダへ移動 ・ `}{isMac ? "⌃`" : "Ctrl+`"} で閉じる</span>
         <button className="icon-btn" title="閉じる" onClick={toggleTerminal}>×</button>
       </div>
-      <XTerm key={gen} cdTo={cdTo} run={run} focusNonce={focusNonce} visible={open} />
+      <XTerm key={gen} cdTo={cdTo} run={run} focusNonce={focusNonce} visible={open} wide={!!git} />
     </div>
   );
 }
@@ -55,7 +58,7 @@ function Resizer() {
   );
 }
 
-function XTerm({ cdTo, run, focusNonce, visible }: { cdTo: string | null; run: string | null; focusNonce: number; visible: boolean }) {
+function XTerm({ cdTo, run, focusNonce, visible, wide }: { cdTo: string | null; run: string | null; focusNonce: number; visible: boolean; wide: boolean }) {
   const [ready, setReady] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<{ t: Terminal; fit: FitAddon; id: string } | null>(null);
@@ -112,7 +115,11 @@ function XTerm({ cdTo, run, focusNonce, visible }: { cdTo: string | null; run: s
         }
         return true;
       });
-      t.onData((d) => void api.termWrite(id, d).catch(() => {}));
+      t.onData((d) => {
+        // Something was run: what it prints may tell of changes (the Git view reads again then).
+        useTerminal.setState({ ran: d.includes("\r") });
+        void api.termWrite(id, d).catch(() => {});
+      });
       t.onResize(({ cols, rows }) => void api.termResize(id, cols, rows));
       await api.termOpen(id, useTerminal.getState().cdTo ?? terminalCwd(), t.cols, t.rows);
       useTerminal.setState({ cdTo: null });
@@ -135,7 +142,7 @@ function XTerm({ cdTo, run, focusNonce, visible }: { cdTo: string | null; run: s
     if (!visible) return;
     const r = requestAnimationFrame(() => term.current?.fit.fit());
     return () => cancelAnimationFrame(r);
-  }, [visible, height]);
+  }, [visible, height, wide]);
   useEffect(() => {
     const onResize = () => visible && term.current?.fit.fit();
     window.addEventListener("resize", onResize);

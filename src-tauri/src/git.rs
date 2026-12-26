@@ -113,17 +113,19 @@ pub async fn git_status(path: String) -> Option<GitInfo> {
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Change {
     /// From the top of the repository, with "/".
-    path: String,
+    pub path: String,
     /// The name before a rename.
-    old: Option<String>,
+    pub old: Option<String>,
     /// As git tells them: staged, and in the folder ("M", "A", "D", "R", "?", "U"; "" for none).
-    index: String,
-    work: String,
+    pub index: String,
+    pub work: String,
 }
 
 #[derive(Serialize)]
 pub struct Changes {
     root: String,
+    /// The folder asked for, from the top ("" or "docs/").
+    prefix: String,
     branch: String,
     ahead: u32,
     behind: u32,
@@ -154,9 +156,13 @@ fn changes(out: &str) -> Vec<Change> {
 }
 
 /// Runs git; the error is what it said.
-fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    // (Never waits for a password nobody can type.)
-    let out = git(dir).env("GIT_TERMINAL_PROMPT", "0").args(args).output().map_err(|e| format!("git を実行できません: {e}"))?;
+pub fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    run_with(dir, args, &[])
+}
+
+pub fn run_with(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, String> {
+    // (Never waits for a password nobody can type. In English, as the screen looks for some of its words.)
+    let out = git(dir).env("GIT_TERMINAL_PROMPT", "0").env("LANGUAGE", "en").envs(env.iter().copied()).args(args).output().map_err(|e| format!("git を実行できません: {e}"))?;
     if out.status.success() {
         return Ok(out.stdout);
     }
@@ -164,12 +170,12 @@ fn run(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Err(if said.is_empty() { "git が失敗しました".into() } else { said })
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
 /// `git args… -- files…`, a part at a time (a command line has a limit).
-fn on_files(root: &str, args: &[&str], files: &[String]) -> Result<(), String> {
+pub fn on_files(root: &str, args: &[&str], files: &[String]) -> Result<(), String> {
     for part in files.chunks(100) {
         // ("[a].txt" is a name here, not a pattern.)
         let mut all = vec!["--literal-pathspecs"];
@@ -186,42 +192,59 @@ pub async fn git_changes(path: String) -> Result<Changes, String> {
     blocking(move || {
         let top = run(Path::new(&path), &["rev-parse", "--show-toplevel"]).map_err(|_| "Git で管理されているフォルダではありません")?;
         let root = String::from_utf8_lossy(&top).trim_end_matches(['\r', '\n']).to_string();
+        let prefix = String::from_utf8_lossy(&run(Path::new(&path), &["rev-parse", "--show-prefix"])?).trim_end_matches(['\r', '\n']).to_string();
         let out = run(Path::new(&root), &["-c", "core.quotepath=off", "status", "--porcelain=v1", "-z", "-b", "--untracked-files=all"])?;
         let out = String::from_utf8_lossy(&out);
         let info = parse(&out, "");
         let upstream = out.split('\0').next().is_some_and(|h| h.contains("..."));
         let root = if cfg!(windows) { root.replace('/', "\\") } else { root };
-        Ok(Changes { root, branch: info.branch, ahead: info.ahead, behind: info.behind, upstream, files: changes(&out) })
+        Ok(Changes { root, prefix, branch: info.branch, ahead: info.ahead, behind: info.behind, upstream, files: changes(&out) })
     })
     .await
 }
 
 const MAX_TEXT: usize = 8 * 1024 * 1024;
 
+/// None: a binary (or very big) file. Documents are read as their text.
+fn text(name: &str, b: Vec<u8>) -> Option<String> {
+    let name = Path::new(name);
+    if !b.is_empty() && crate::document::label(name).is_some() {
+        return crate::document::text_of_bytes(name, &b).ok();
+    }
+    if b.len() > MAX_TEXT || b.iter().take(8000).any(|x| *x == 0) && !b.starts_with(&[0xFF, 0xFE]) { None } else { crate::mediainfo::text_of(b) }
+}
+
+/// A file as git keeps it ("HEAD:a.txt", ":a.txt"). Not there: empty, as for a new or deleted file.
+pub fn text_at(dir: &Path, spec: &str, name: &str) -> Option<String> {
+    text(name, run(dir, &["cat-file", "blob", spec]).unwrap_or_default())
+}
+
+pub fn text_of_file(path: &Path) -> Option<String> {
+    text(&path.to_string_lossy(), std::fs::read(path).unwrap_or_default())
+}
+
 /// A change's two texts: before and after. `staged`: last commit → staged; otherwise staged → the
-/// file as it is now. None: a binary (or very big) file.
+/// file as it is now.
 #[tauri::command]
 pub async fn git_sides(root: String, file: ChangeRef, staged: bool) -> Result<(Option<String>, Option<String>), String> {
     blocking(move || {
         let dir = Path::new(&root);
-        let text = |b: Vec<u8>| if !b.is_empty() && crate::document::label(Path::new(&file.path)).is_some() { crate::document::text_of_bytes(Path::new(&file.path), &b).ok() } else if b.len() > MAX_TEXT || b.iter().take(8000).any(|x| *x == 0) && !b.starts_with(&[0xFF, 0xFE]) { None } else { crate::mediainfo::text_of(b) };
-        // (Not there: a new or deleted file has one empty side.)
-        let blob = |spec: String| text(run(dir, &["cat-file", "blob", &spec]).unwrap_or_default());
-        let old = file.old.as_deref().unwrap_or(&file.path);
+        let at = |spec: String| text_at(dir, &spec, &file.path);
         if staged {
-            return Ok((blob(format!("HEAD:{old}")), blob(format!(":{}", file.path))));
+            return Ok((at(format!("HEAD:{}", file.old.as_deref().unwrap_or(&file.path))), at(format!(":{}", file.path))));
         }
-        let before = if file.work == "U" { blob(format!(":2:{}", file.path)) } else { blob(format!(":{}", file.path)) };
-        Ok((before, text(std::fs::read(dir.join(&file.path)).unwrap_or_default())))
+        let before = at(format!("{}{}", if file.work == "U" { ":2:" } else { ":" }, file.path));
+        Ok((before, text_of_file(&dir.join(&file.path))))
     })
     .await
 }
 
 #[derive(serde::Deserialize)]
 pub struct ChangeRef {
-    path: String,
-    old: Option<String>,
-    work: String,
+    pub path: String,
+    pub old: Option<String>,
+    pub index: String,
+    pub work: String,
 }
 
 #[tauri::command]
@@ -244,8 +267,8 @@ pub async fn git_restore(root: String, files: Vec<String>) -> Result<(), String>
 }
 
 #[tauri::command]
-pub async fn git_commit(root: String, message: String) -> Result<(), String> {
-    blocking(move || run(Path::new(&root), &["commit", "-q", "-m", &message]).map(|_| ())).await
+pub async fn git_commit(root: String, message: String, amend: bool) -> Result<(), String> {
+    blocking(move || run(Path::new(&root), &[&["commit", "-q", "-m", &message][..], if amend { &["--amend"] } else { &[] }].concat()).map(|_| ())).await
 }
 
 /// Push, or pull without making a merge. A new branch gets its counterpart on origin.
@@ -284,9 +307,9 @@ mod tests {
         wait(git_stage(root.clone(), f(), false)).unwrap();
         assert_eq!(status(), ["[a] 表.txt||?"]);
         wait(git_stage(root.clone(), f(), true)).unwrap();
-        tauri::async_runtime::block_on(git_commit(root.clone(), "最初".into())).unwrap();
+        tauri::async_runtime::block_on(git_commit(root.clone(), "最初".into(), false)).unwrap();
         std::fs::write(dir.join("[a] 表.txt"), "2\n").unwrap();
-        let c = || ChangeRef { path: "[a] 表.txt".into(), old: None, work: "M".into() };
+        let c = || ChangeRef { path: "[a] 表.txt".into(), old: None, index: "".into(), work: "M".into() };
         let sides = |staged| tauri::async_runtime::block_on(git_sides(root.clone(), c(), staged)).unwrap();
         assert_eq!(sides(false), (Some("1\n".into()), Some("2\n".into())));
         wait(git_stage(root.clone(), f(), true)).unwrap();
