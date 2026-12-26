@@ -4,7 +4,7 @@ use notify::RecursiveMode;
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
@@ -28,23 +28,38 @@ pub fn watch_dir(app: AppHandle, state: State<Watchers>, id: String, path: Strin
     let mut map = state.0.lock().unwrap();
     map.remove(&id);
     let (eid, epath) = (id.clone(), path.clone());
+    // A flat view lists the files of every subfolder, so those are watched too.
+    let flat = crate::fs_ops::flat_root(&path);
+    let shown = flat.clone();
     let Ok(mut debouncer) = new_debouncer(Duration::from_millis(250), move |res: DebounceEventResult| {
-        if res.is_ok() {
+        let Ok(events) = res else { return };
+        // (What goes on inside hidden folders, .git above all, doesn't show in it.)
+        if shown.as_ref().is_none_or(|(root, hidden)| *hidden || events.iter().any(|e| !below_hidden(&e.path, root))) {
             let _ = app.emit("fs-change", FsChange { id: eid.clone(), path: epath.clone() });
         }
     }) else {
         return false;
     };
-    let targets = if path == TRASH_URL { trash_dirs() } else { vec![PathBuf::from(&path)] };
+    let mode = if flat.is_some() { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
+    let targets = match flat {
+        Some((root, _)) => vec![root],
+        None if path == TRASH_URL => trash_dirs(),
+        None => vec![PathBuf::from(&path)],
+    };
     let mut any = false;
     for t in &targets {
-        any |= debouncer.watcher().watch(t, RecursiveMode::NonRecursive).is_ok();
+        any |= debouncer.watcher().watch(t, mode).is_ok();
     }
     if !any {
         return false;
     }
     map.insert(id, debouncer);
     true
+}
+
+/// Whether a changed path is a hidden item, or inside one, below `root`.
+fn below_hidden(path: &Path, root: &Path) -> bool {
+    path.strip_prefix(root).is_ok_and(|rel| rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')))
 }
 
 #[tauri::command]

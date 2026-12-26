@@ -7,8 +7,8 @@ export interface ViewOpts {
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
-/** Extra filter matching (Migemo: romaji also finds Japanese names); null when off. */
-let extraMatcher: ((query: string) => ((name: string) => boolean) | null) | null = null;
+/** Extra filter matching (Migemo: romaji also finds Japanese names), on composed names; null when off. */
+let extraMatcher: ((query: string) => RegExp | null) | null = null;
 let matcherVersion = 0;
 export function setFilterMatcher(m: typeof extraMatcher) {
   extraMatcher = m;
@@ -51,7 +51,20 @@ function filterEntries(entries: Entry[], filter: string): Entry[] {
   // NFC: macOS keeps many Japanese names decomposed (か + ゛), while typed text is composed.
   const q = filter.normalize("NFC").toLowerCase();
   const match = extraMatcher?.(filter) ?? null;
-  return entries.filter((e) => fold(e).includes(q) || (match?.(e.name) ?? false));
+  return entries.filter((e) => fold(e).includes(q) || (match?.test(e.name.normalize("NFC")) ?? false));
+}
+
+/** Which parts of a (composed) name the filter matched, in order and apart from each other. */
+export function matchRanges(name: string, filter: string): [number, number][] {
+  const q = filter.normalize("NFC").toLowerCase();
+  const hay = name.toLowerCase();
+  const out: [number, number][] = [];
+  // (A few letters change length in lower case; positions would be off.)
+  if (q && hay.length === name.length) for (let i = hay.indexOf(q); i >= 0; i = hay.indexOf(q, i + q.length)) out.push([i, i + q.length]);
+  if (out.length) return out;
+  const re = extraMatcher?.(filter);
+  if (re) for (const m of name.matchAll(new RegExp(re.source, "gi"))) if (m[0]) out.push([m.index, m.index + m[0].length]);
+  return out;
 }
 
 /** Folders opened in place in the list (▸): how deep an entry is shown (0 = the folder itself). */

@@ -1,3 +1,4 @@
+import { dropSuggestion, learnRename, noteOrder, suggested } from "./suggest";
 import { listen } from "@tauri-apps/api/event";
 import { api, errText, type Choice, type JobDone } from "./api";
 import { runJob } from "./jobs";
@@ -186,6 +187,8 @@ export async function openEntry(entry = current().entry) {
 export function goParent() {
   const { s, tab } = current();
   // Search results, tags, duplicates: go to the folder of the item under the cursor.
+  const flat = flatRoot(tab.path);
+  if (flat && !current().entry) return void s.navigate(s.activePane, flat, { here: true });
   if (tab.path.startsWith("folio://")) return openLocation();
   const parent = tab.listing?.parent;
   if (!parent) return;
@@ -337,6 +340,13 @@ export function toggleHidden() {
   s.updateSettings({ showHidden });
   s.panes.forEach((p, i) => {
     const t = p.tabs[p.active];
+    const flat = flatRoot(t.path);
+    if (flat) {
+      // Hidden folders weren't even looked into: read it again, in the same place of the history.
+      const url = flatUrl(flat, showHidden);
+      s.patchTab(t.id, { history: t.history.map((h, k) => (k === t.histIndex ? url : h)) });
+      return void s.navigate(i, url, { history: false, here: true, focus: visibleEntries(t, s.settings)[t.cursor]?.name });
+    }
     const idx = visibleEntries(t, { ...s.settings, showHidden }).findIndex((e) => e.path === keep[i]);
     s.patchTab(t.id, { cursor: Math.max(idx, 0), anchor: Math.max(idx, 0) });
   });
@@ -638,11 +648,11 @@ export function startRename() {
   if (entry) s.patchTab(tab.id, { renaming: entry.path });
 }
 
-async function focusName(tabId: string, name: string, renaming?: string) {
+async function focusName(tabId: string, name: string, renaming?: string, path?: string) {
   await S().refresh(tabId);
   const t = S().findTab(tabId);
   if (!t) return;
-  const idx = Math.max(0, visibleEntries(t, S().settings).findIndex((e) => e.name === name));
+  const idx = Math.max(0, visibleEntries(t, S().settings).findIndex((e) => (path ? e.path === path : e.name === name)));
   S().patchTab(tabId, { cursor: idx, anchor: idx, ...(renaming ? { renaming } : {}) });
 }
 
@@ -652,15 +662,32 @@ export async function commitRename(tabId: string, path: string, newName: string,
   if (!newName || newName === nameOf(path)) return;
   try {
     const remote = isSftp(path);
+    if (!remote) noteOrder(tabId, path);
     const to = remote ? await api.sftpRename(path, newName) : await api.renamePath(path, newName);
     const oldName = nameOf(path);
     const rename = async (from: string, name: string) => void (remote ? await api.sftpRename(from, name) : await api.renameBatch([{ from, to: name }]));
-    const op = recordUndo("名前の変更", () => rename(to, oldName), () => rename(path, newName));
+    const op = recordUndo(
+      "名前の変更",
+      () => {
+        dropSuggestion(tabId); // it was a mistake: no example to go by
+        return rename(to, oldName);
+      },
+      () => rename(path, newName),
+    );
     if (report) s.toast({ kind: "success", text: `名前を「${newName}」に変更しました`, action: undoButton(op) });
-    await focusName(tabId, newName);
+    await focusName(tabId, newName, undefined, to);
+    if (!remote) learnRename(tabId, path, to, newName);
   } catch (e) {
     s.toast({ kind: "error", text: errText(e) });
   }
+}
+
+/** Tab: rename the rest the way the last few were. */
+export async function acceptSuggestion(tabId: string) {
+  const t = S().findTab(tabId);
+  const items = t ? suggested(t).map(({ from, to }) => ({ from, to })) : [];
+  dropSuggestion(tabId);
+  if (items.length) await applyBatchRename(items);
 }
 
 /**
@@ -1136,11 +1163,11 @@ export async function applyBatchRename(items: { from: string; to: string }[]) {
   try {
     const done = await api.renameBatch(items);
     s.set({ batchRename: null });
-    s.toast({ kind: "success", text: `${done.length} 項目の名前を変更しました` });
     if (done.length) {
       const back = done.map(([from, to]) => ({ from: to, to: nameOf(from) }));
       const again = done.map(([from, to]) => ({ from, to: nameOf(to) }));
-      recordUndo("一括リネーム", async () => void (await api.renameBatch(back)), async () => void (await api.renameBatch(again)));
+      const op = recordUndo("一括リネーム", async () => void (await api.renameBatch(back)), async () => void (await api.renameBatch(again)));
+      s.toast({ kind: "success", text: `${done.length} 項目の名前を変更しました`, action: undoButton(op) });
     }
     refreshPath(current().tab.path);
   } catch (e) {
@@ -1171,6 +1198,27 @@ export async function computeDirSizes() {
   await Promise.all(Array.from({ length: Math.min(4, dirs.length) }, worker));
   s.dismissToast(busy);
   s.toast({ kind: "success", text: "フォルダのサイズを計算しました（サイズ順に並べ替えられます）" });
+}
+
+/** The files of a folder and all its subfolders as one list. */
+const FLAT = "folio://flat?";
+const flatUrl = (root: string, hidden: boolean) => FLAT + new URLSearchParams({ root, ...(hidden ? { hidden: "1" } : {}) });
+/** The folder a flat view is of; null for anything else. */
+export const flatRoot = (path: string) => (path.startsWith(FLAT) ? new URLSearchParams(path.slice(FLAT.length)).get("root") : null);
+
+/** Folders that can be shown flat (and flat views, to go back): not zip contents, servers over SFTP or searches. */
+export const canFlat = (path: string) => !!flatRoot(path) || !(path.startsWith("folio://") || inZip(path) || isSftp(path));
+
+/** v f: everything below this folder in one list, or back to the folder. */
+export function toggleFlat() {
+  const { s, tab, entry } = current();
+  const root = flatRoot(tab.path);
+  if (root) {
+    const focus = entry && samePath(dirOf(entry.path), root) ? entry.name : undefined;
+    return void s.navigate(s.activePane, root, { here: true, focus });
+  }
+  if (!canFlat(tab.path)) return void s.toast({ kind: "info", text: "この PC やネットワーク上のフォルダで使えます" });
+  void s.navigate(s.activePane, flatUrl(tab.path, s.settings.showHidden), { here: true });
 }
 
 export function toggleGrid() {

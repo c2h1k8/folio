@@ -46,5 +46,6 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci
       - run: npm run build
+      - run: npm test
       - run: cargo check --locked
         working-directory: src-tauri

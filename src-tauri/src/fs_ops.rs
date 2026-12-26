@@ -126,60 +126,42 @@ fn crumbs_for(path: &Path) -> Vec<Crumb> {
     out
 }
 
+/// An item found while reading a folder; None when it can't be looked at (gone meanwhile).
+fn entry_of(item: &fs::DirEntry, with_tags: bool) -> Option<Entry> {
+    let name = item.file_name().to_string_lossy().into_owned();
+    let p = item.path();
+    let lmeta = item.metadata().or_else(|_| fs::symlink_metadata(&p)).ok()?;
+    let is_symlink = lmeta.file_type().is_symlink();
+    // Follow links so a link to a folder behaves like a folder.
+    let meta = if is_symlink { fs::metadata(&p).unwrap_or(lmeta) } else { lmeta };
+    let is_dir = meta.is_dir();
+    let tags = if with_tags { crate::tags::read(&p) } else { Vec::new() };
+    if !tags.is_empty() {
+        crate::tags::seen(&p);
+    }
+    Some(Entry {
+        hidden: is_hidden(&name, &meta),
+        ext: if is_dir { String::new() } else { p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default() },
+        name,
+        tags,
+        path: s(&p),
+        is_dir,
+        is_symlink,
+        size: if is_dir { 0 } else { meta.len() },
+        modified: millis(meta.modified()),
+        created: millis(meta.created()),
+        dir: None,
+        group: None,
+        rank: None,
+        original: None,
+        online: crate::cloud::online_only(&p, &meta),
+    })
+}
+
 fn read_listing(path: &Path) -> Result<Listing, String> {
     let rd = fs::read_dir(path).map_err(|e| format!("{}: {e}", s(path)))?;
     let with_tags = crate::tags::cheap_here(path);
-    let mut entries = Vec::new();
-    for item in rd.flatten() {
-        let name = item.file_name().to_string_lossy().into_owned();
-        let p = item.path();
-        let Ok(lmeta) = item.metadata().or_else(|_| fs::symlink_metadata(&p)) else {
-            continue;
-        };
-        let is_symlink = lmeta.file_type().is_symlink();
-        // Follow links so a link to a folder behaves like a folder.
-        let meta = if is_symlink {
-            fs::metadata(&p).unwrap_or(lmeta)
-        } else {
-            lmeta
-        };
-        let modified = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        let created = millis(meta.created());
-        let is_dir = meta.is_dir();
-        let ext = if is_dir {
-            String::new()
-        } else {
-            p.extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default()
-        };
-        let tags = if with_tags { crate::tags::read(&p) } else { Vec::new() };
-        if !tags.is_empty() {
-            crate::tags::seen(&p);
-        }
-        entries.push(Entry {
-            hidden: is_hidden(&name, &meta),
-            name,
-            tags,
-            path: s(&p),
-            is_dir,
-            is_symlink,
-            size: if is_dir { 0 } else { meta.len() },
-            modified,
-            created,
-            ext,
-            dir: None,
-            group: None,
-            rank: None,
-            original: None,
-            online: crate::cloud::online_only(&item.path(), &meta),
-        });
-    }
+    let entries = rd.flatten().filter_map(|item| entry_of(&item, with_tags)).collect();
     crate::tags::keep_seen();
     Ok(Listing {
         path: s(path),
@@ -187,6 +169,89 @@ fn read_listing(path: &Path) -> Result<Listing, String> {
         crumbs: crumbs_for(path),
         entries,
     })
+}
+
+/// The most files a flat view lists.
+const FLAT_MAX: usize = 20_000;
+
+/// Every file below `root`, each with the folder it is in (relative to `root`); true when there
+/// were more than `max`. Level by level, so that when it stops early the files near the top are
+/// there. Links to folders are not followed (they can lead back up).
+fn flat_entries(root: &Path, hidden: bool, max: usize) -> Result<(Vec<Entry>, bool), String> {
+    use rayon::prelude::*;
+    fs::read_dir(root).map_err(|e| format!("{}: {e}", s(root)))?;
+    let with_tags = crate::tags::cheap_here(root);
+    let mut out: Vec<Entry> = Vec::new();
+    let mut level = vec![root.to_path_buf()];
+    let mut more = false;
+    'levels: while !level.is_empty() {
+        let mut next = Vec::new();
+        // In batches: a folder with very many subfolders stops at the limit too.
+        for batch in level.chunks(256) {
+            if out.len() >= max {
+                more = true;
+                break 'levels;
+            }
+            let read: Vec<Vec<Entry>> = batch
+                .par_iter()
+                .map(|dir| {
+                    let rel = dir.strip_prefix(root).ok().filter(|r| !r.as_os_str().is_empty()).map(s);
+                    // (A folder that can't be read is left out, not an error for the whole view.)
+                    let items = fs::read_dir(dir).map(|rd| rd.flatten().collect::<Vec<_>>()).unwrap_or_default();
+                    items
+                        .iter()
+                        .filter_map(|i| entry_of(i, with_tags))
+                        .filter(|e| hidden || !e.hidden)
+                        .map(|mut e| {
+                            e.dir = rel.clone();
+                            e
+                        })
+                        .collect()
+                })
+                .collect();
+            for e in read.into_iter().flatten() {
+                if !e.is_dir {
+                    out.push(e);
+                } else if !e.is_symlink {
+                    next.push(PathBuf::from(e.path));
+                }
+            }
+        }
+        level = next;
+    }
+    more |= out.len() > max;
+    out.truncate(max);
+    crate::tags::keep_seen();
+    Ok((out, more))
+}
+
+/// The parameters of a `folio://kind?a=b&c=d` view.
+fn view_params(query: &str) -> std::collections::HashMap<String, String> {
+    query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .map(|(k, v)| (k.to_string(), crate::icons::decode(&v.replace('+', " "))))
+        .collect()
+}
+
+/// The folder a flat view (`folio://flat?root=…`) shows the files of, and whether hidden ones too.
+pub fn flat_root(path: &str) -> Option<(PathBuf, bool)> {
+    let params = view_params(path.strip_prefix("folio://flat?")?);
+    Some((PathBuf::from(params.get("root")?), params.get("hidden").is_some_and(|h| h == "1")))
+}
+
+/// `folio://flat?root=…&hidden=1`: the files of a folder and all its subfolders in one list.
+fn flat_listing(path: &str) -> Result<Listing, String> {
+    let (root, hidden) = flat_root(path).ok_or_else(|| format!("開けません: {path}"))?;
+    if !root.is_dir() {
+        return Err(format!("フォルダが見つかりません: {}", s(&root)));
+    }
+    let (entries, more) = flat_entries(&root, hidden, FLAT_MAX)?;
+    // The way there stays in the path bar, so one click leads back to the folder.
+    let mut crumbs = crumbs_for(&root);
+    let name = if more { format!("サブフォルダの中も（最初の {FLAT_MAX} 件）") } else { "サブフォルダの中も".to_string() };
+    crumbs.push(Crumb { name, path: path.to_string() });
+    Ok(Listing { path: path.to_string(), parent: None, crumbs, entries })
 }
 
 /// Inside a zip file: shown like a folder.
@@ -610,15 +675,14 @@ fn entries_for(paths: impl IntoIterator<Item = String>) -> Vec<Entry> {
         .collect()
 }
 
-/// `folio://search?q=…&kind=…&regex=1` and `folio://tag?name=…`: views that look like folders.
+/// `folio://search?q=…&kind=…&regex=1`, `folio://tag?name=…`, `folio://flat?root=…`: views that look like folders.
 fn virtual_listing(path: &str, search: &crate::search::SearchIndex, migemo: &crate::migemo::Migemo) -> Result<Listing, String> {
     let rest = path.strip_prefix("folio://").unwrap_or(path);
     let (kind, query) = rest.split_once('?').unwrap_or((rest, ""));
-    let params: std::collections::HashMap<String, String> = query
-        .split('&')
-        .filter_map(|kv| kv.split_once('='))
-        .map(|(k, v)| (k.to_string(), crate::icons::decode(&v.replace('+', " "))))
-        .collect();
+    if kind == "flat" {
+        return flat_listing(path);
+    }
+    let params = view_params(query);
     let get = |k: &str| params.get(k).cloned().unwrap_or_default();
     let (title, entries) = match kind {
         "search" => {
@@ -1028,5 +1092,40 @@ mod preview_tests {
     fn binary_stays_binary() {
         let p = file_preview(&[0x89, b'P', b'N', b'G', 0, 0, 0, 0x0d, 0xff, 0xfe], 10);
         assert_eq!(p.kind, "binary");
+    }
+}
+
+#[cfg(test)]
+mod flat_tests {
+    use super::*;
+
+    #[test]
+    fn flat_view_lists_files_of_all_subfolders() {
+        let d = std::env::temp_dir().join(format!("folio-flat-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("a/b")).unwrap();
+        fs::create_dir_all(d.join(".git")).unwrap();
+        for p in ["top.txt", "a/one.txt", "a/b/two.txt", ".git/config"] {
+            fs::write(d.join(p), "1").unwrap();
+        }
+        // A link back up must not send it round in circles.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&d, d.join("a/loop")).unwrap();
+        let list = |hidden, max| {
+            let (e, more) = flat_entries(&d, hidden, max).unwrap();
+            let mut v: Vec<_> = e.into_iter().map(|e| (e.name, e.dir.map(|d| d.replace('\\', "/")))).collect();
+            v.sort();
+            (v, more)
+        };
+        let f = |n: &str, d: Option<&str>| (n.to_string(), d.map(str::to_string));
+        assert_eq!(list(false, 100), (vec![f("one.txt", Some("a")), f("top.txt", None), f("two.txt", Some("a/b"))], false));
+        assert_eq!(list(true, 100).0.len(), 4);
+        // Cut short: the files nearest the top are the ones that stay.
+        assert_eq!(list(false, 1), (vec![f("top.txt", None)], true));
+        let root = "/日本 語/a&b";
+        let url = "folio://flat?root=%2F%E6%97%A5%E6%9C%AC+%E8%AA%9E%2Fa%26b&hidden=1";
+        assert_eq!(flat_root(url), Some((PathBuf::from(root), true)));
+        assert_eq!(flat_root("folio://trash"), None);
+        fs::remove_dir_all(&d).ok();
     }
 }

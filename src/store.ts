@@ -635,6 +635,7 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
         compare: listing.path === t.path ? t.compare : undefined,
         compareInside: listing.path === t.path ? t.compareInside : undefined,
         usage: listing.path === t.path ? t.usage : undefined,
+        suggest: listing.path === t.path ? t.suggest : undefined,
         loading: false,
         error: null,
         offline: false,
@@ -670,10 +671,13 @@ async function loadInto(tabId: string, path: string, opts: NavOpts) {
     if (!opts.keep && !opts.initial && st.settings.frecency) recordVisit(listing.path);
     // (Re)start watching: needed for a new folder and after a connection came back.
     // (A server over SFTP can't be watched: sftp.ts checks the shown folders every few seconds.)
-    // (The trash view watches the OS trash folders; other folio:// views aren't watched.)
-    if ((!opts.keep || wasOffline) && (!listing.path.startsWith("folio://") || listing.path === "folio://trash") && !/^sftp:\/\//i.test(listing.path)) {
+    // (The trash view watches the OS trash folders, a flat view all its subfolders; other folio://
+    // views aren't watched.)
+    const flat = listing.path.startsWith("folio://flat?");
+    if ((!opts.keep || wasOffline) && (!listing.path.startsWith("folio://") || flat || listing.path === "folio://trash") && !/^sftp:\/\//i.test(listing.path)) {
       const watched = await api.watchDir(tabId, listing.path);
-      patchTab(tabId, { polled: !watched });
+      // (Reading every subfolder again every few seconds would be too much for a NAS.)
+      patchTab(tabId, { polled: !watched && !flat });
     }
     void learnRemote(listing.path);
   } catch (e) {

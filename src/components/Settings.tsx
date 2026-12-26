@@ -195,6 +195,9 @@ function General() {
       <Row label="フォルダごとに並び順と表示を記憶" desc="並べ替えや一覧 / カラム / サムネイルの切り替えをしたフォルダは、次に開いたときも同じ表示になります">
         <Toggle value={s.rememberFolderViews} onChange={(v) => set({ rememberFolderViews: v })} />
       </Row>
+      <Row label="名前の変更の続きを提案" desc="同じような変更を 2 回すると、残りのファイルの新しい名前を一覧に薄く表示します。Tab で確定、Esc でやめる">
+        <Toggle value={s.predictRename} onChange={(v) => set({ predictRename: v })} />
+      </Row>
       <Row label="ドラッグ中にフォルダの上で止めると開く" desc="ファイルをドラッグしたままフォルダやタブの上で少し待つと開くので、そのまま奥のフォルダへ入れられます">
         <Toggle value={s.springLoad} onChange={(v) => set({ springLoad: v })} />
       </Row>

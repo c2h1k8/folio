@@ -225,10 +225,7 @@ export function setupMigemo() {
     const words = query.trim().split(/\s+/);
     if (words.length !== 1 || !/^[a-z-]{2,}$/i.test(words[0])) return null;
     const w = words[0].toLowerCase();
-    if (patterns.has(w)) {
-      const re = patterns.get(w);
-      return re ? (name) => re.test(name.normalize("NFC")) : null;
-    }
+    if (patterns.has(w)) return patterns.get(w) ?? null;
     if (!pending.has(w)) {
       pending.add(w);
       void api
