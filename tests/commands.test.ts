@@ -29,3 +29,14 @@ test("what changed since a folder was last seen", () => {
   const before = { at: 0, items: { "a.txt": [1, 1] as [number, number], "b.txt": [1, 1] as [number, number], "gone.txt": [1, 1] as [number, number], dir: 0 as const } };
   assert.deepEqual(diffSeen(before, [f("a.txt", 1), f("b.txt", 2), f("dir", 9, 0, true), f("constructor", 1)]), { added: ["constructor"], changed: ["b.txt"], removed: ["gone.txt"] });
 });
+
+test("hints: short, and none the start of another", async () => {
+  const { hintLabels } = await import("../src/hintLabels.ts");
+  for (const n of [1, 5, 26, 27, 80, 700]) {
+    const l = hintLabels(n);
+    assert.equal(new Set(l).size, n);
+    assert.ok(!l.some((a) => l.some((b) => a !== b && b.startsWith(a))), String(n));
+  }
+  assert.ok(hintLabels(26).every((x) => x.length === 1));
+  assert.ok(hintLabels(80).filter((x) => x.length === 1).length > 15);
+});

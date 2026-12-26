@@ -8,7 +8,7 @@ import { api } from "../api";
 import { bindingsOf, chordOf } from "../commands";
 import { isMac } from "../platform";
 import { useStore } from "../store";
-import { cdCommand, terminalCwd, toggleTerminal, useTerminal } from "../terminal";
+import { cdCommand, terminalCwd, switchTerminal, toggleTerminal, useTerminal } from "../terminal";
 
 let counter = 0;
 
@@ -111,6 +111,11 @@ function XTerm({ cdTo, run, focusNonce, visible, wide }: { cdTo: string | null; 
         if (ev.type === "keydown" && bindingsOf("terminal-panel").includes(chordOf(ev) ?? "")) {
           ev.preventDefault();
           toggleTerminal();
+          return false;
+        }
+        if (ev.type === "keydown" && bindingsOf("terminal-switch").includes(chordOf(ev) ?? "")) {
+          ev.preventDefault();
+          switchTerminal();
           return false;
         }
         return true;

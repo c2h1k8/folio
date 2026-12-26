@@ -61,6 +61,19 @@ const realFolder = () => {
   return p.startsWith("folio://") || /\.zip([\\/]|$)/i.test(p) ? null : p;
 };
 
+/** Higher or lower, by `by` pixels. */
+export function resizeTerminal(by: number) {
+  useTerminal.setState((t) => ({ height: Math.max(120, Math.min(window.innerHeight - 200, t.height + by)) }));
+  localStorage.setItem("folio.termHeight", String(useTerminal.getState().height));
+}
+
+/** From the list into the terminal (opened when it isn't), and back. */
+export function switchTerminal() {
+  if (document.activeElement?.closest(".term-panel")) return document.querySelector<HTMLElement>(".pane.active .flist-scroll")?.focus();
+  if (!useTerminal.getState().open) return toggleTerminal();
+  useTerminal.setState((t) => ({ focusNonce: t.focusNonce + 1 }));
+}
+
 export function toggleTerminal() {
   const s = useStore.getState();
   if (!s.settings.terminal) return s.toast({ kind: "info", text: "ターミナルは 設定 → 機能 でオフになっています" });

@@ -11,12 +11,13 @@ import { runUserCommand } from "./usercmd";
 import { checkForUpdate } from "./updater";
 import { redoLast, undoLast } from "./undo";
 import * as O from "./organize";
-import { terminalHere, toggleTerminal } from "./terminal";
+import { resizeTerminal, switchTerminal, terminalHere, toggleTerminal } from "./terminal";
 import * as D from "./disktools";
 import { previewRules } from "./rules";
 import * as P from "./power";
 import * as G from "./tabgroups";
 import { openCursorMenu, openShellMenu } from "./components/FileList";
+import { playPreview, scrollPreview, showHints } from "./focus";
 
 const S = () => useStore.getState();
 
@@ -132,6 +133,12 @@ const COMMANDS: Command[] = [
   { id: "zip-lock", category: "ファイル", title: "パスワード付き zip に圧縮…", keys: ["z p"], run: () => A.zipCreateLocked() },
   { id: "zip-extract", category: "ファイル", title: "圧縮ファイル（zip・tar・7z）をここに展開", keys: ["z x"], run: () => void A.zipExtractHere() },
   { id: "terminal-panel", category: "表示", title: "ターミナルを表示 / 隠す", keys: ["mod+j", `${CTRL}+\``], run: () => toggleTerminal() },
+  { id: "terminal-switch", category: "表示", title: "ターミナルと一覧を行き来する", keys: ["mod+shift+j"], run: () => switchTerminal() },
+  { id: "terminal-taller", category: "表示", title: "ターミナルを高くする", keys: ["mod+shift+up"], run: () => resizeTerminal(60) },
+  { id: "terminal-shorter", category: "表示", title: "ターミナルを低くする", keys: ["mod+shift+down"], run: () => resizeTerminal(-60) },
+  { id: "preview-down", category: "表示", title: "プレビューを下へスクロール", keys: ["alt+j", "alt+pagedown"], run: () => scrollPreview(0.5) },
+  { id: "preview-up", category: "表示", title: "プレビューを上へスクロール", keys: ["alt+k", "alt+pageup"], run: () => scrollPreview(-0.5) },
+  { id: "preview-play", category: "表示", title: "プレビューの動画・音声を再生 / 停止", keys: ["v p"], run: () => playPreview() },
   { id: "terminal-cd", category: "表示", title: "ターミナルをこのフォルダへ移動", keys: ["shift+t"], run: () => terminalHere() },
   { id: "undo", category: "ファイル操作", title: "元に戻す", keys: ["mod+z"], run: () => void undoLast() },
   { id: "redo", category: "ファイル操作", title: "やり直す", keys: ["mod+shift+z"], run: () => void redoLast() },
@@ -183,6 +190,8 @@ const COMMANDS: Command[] = [
   { id: "pin", category: "タブ", title: "タブをピン留め / 解除", keys: ["t p"], run: A.togglePin },
   { id: "tab-group-new", category: "タブ", title: "タブを新しいグループに入れる", keys: ["t g"], run: () => G.newGroupFromActive() },
   { id: "tab-group-fold", category: "タブ", title: "タブのグループをたたむ / 開く", keys: [], run: () => G.toggleActiveGroup() },
+  { id: "tab-group-edit", category: "タブ", title: "タブのグループの名前と色…", keys: ["t n"], run: () => G.editActiveGroup() },
+  { id: "tab-to-other", category: "タブ", title: "タブを反対側のペインへ移す", keys: ["t o"], run: () => A.tabToOther() },
   { id: "tab-group-leave", category: "タブ", title: "タブをグループから外す", keys: [], run: () => G.ungroupActive() },
   { id: "closeothers", category: "タブ", title: "ほかのタブを閉じる", keys: [], run: () => S().closeOtherTabs(S().activePane, S().panes[S().activePane].active) },
 
@@ -210,6 +219,7 @@ const COMMANDS: Command[] = [
   { id: "sort-ext", category: "表示", title: "並べ替え: 種類", keys: ["s e"], run: () => A.setSort("ext") },
   { id: "refresh", category: "表示", title: "再読み込み", keys: ["f5", "mod+r"], run: () => void S().refresh(A.current().tab.id) },
 
+  { id: "hints", category: "その他", title: "画面のボタンなどをキーで押す（文字のヒント）", keys: [";", "mod+;"], run: () => showHints() },
   { id: "palette", category: "その他", title: "コマンドパレット", keys: ["mod+k", ":", "mod+shift+p"], run: () => S().set({ paletteOpen: true, paletteMode: "all" }) },
   { id: "settings", category: "その他", title: "設定", keys: ["mod+,"], run: () => S().set({ settingsOpen: "general" }) },
   { id: "shortcuts", category: "その他", title: "キーボードショートカット", keys: ["?"], run: () => S().set({ keysOpen: !S().keysOpen }) },

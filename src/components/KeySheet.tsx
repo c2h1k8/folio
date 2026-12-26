@@ -43,7 +43,7 @@ export function KeySheet() {
 
   return (
     <div className="overlay center" onMouseDown={close}>
-      <div className="keysheet" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="keysheet" onMouseDown={(e) => e.stopPropagation()} onKeyDown={(e) => !composing(e) && e.key === "Escape" && close()}>
         <div className="keysheet-head">
           <span className="keysheet-title">キーボードショートカット</span>
           <input
@@ -55,7 +55,7 @@ export function KeySheet() {
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
               if (composing(e)) return;
-              if (e.key === "Escape" || (e.key === "?" && !q)) {
+              if (e.key === "?" && !q) {
                 e.preventDefault();
                 close();
               }

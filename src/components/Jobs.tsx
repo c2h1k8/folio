@@ -3,6 +3,7 @@ import { api, type Choice, type JobConflict } from "../api";
 import { useJobs } from "../jobs";
 import { composing } from "../platform";
 import { formatDate, formatSize } from "../view";
+import { focusOnce } from "../focus";
 
 const name = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
@@ -82,7 +83,7 @@ export function ConflictDialog() {
           else if (e.key === "Escape") void api.jobControl(c.id, "cancel").then(() => useJobs.setState((s) => ({ conflicts: s.conflicts.filter((x) => x.id !== c.id) })));
         }}
         tabIndex={-1}
-        ref={(el) => el?.focus()}
+        ref={focusOnce}
       >
         <h3>「{name(c.to)}」はすでにあります</h3>
         <div className="conflict-cmp">

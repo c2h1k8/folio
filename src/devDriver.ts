@@ -80,8 +80,8 @@ export async function startDevDriver() {
   devLocked = !!(await api.loadJson("devlock").catch(() => null));
   if (!devLocked) return;
   // Swallow every key before anything in the page sees it.
-  window.addEventListener("keydown", (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true);
-  window.addEventListener("keyup", (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, true);
+  window.addEventListener("keydown", (e) => { if (!e.isTrusted) return; e.preventDefault(); e.stopImmediatePropagation(); }, true);
+  window.addEventListener("keyup", (e) => { if (!e.isTrusted) return; e.preventDefault(); e.stopImmediatePropagation(); }, true);
   setInterval(async () => {
     const raw = await api.loadJson("devdrive").catch(() => null);
     let steps: Step[] | null = null;

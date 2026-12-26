@@ -6,6 +6,7 @@ import { AUTO_TRASH_LIMIT, intervalLabel, runPlan, setAuto } from "../rules";
 import { useStore } from "../store";
 import { recordUndo } from "../undo";
 import { formatSize } from "../view";
+import { focusOnce } from "../focus";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const FOLDERS: [string, string][] = [
@@ -129,7 +130,7 @@ export function PhotoOrganize() {
           if (e.key === "Enter" && !busy) void run();
         }}
         tabIndex={-1}
-        ref={(el) => el?.focus()}
+        ref={focusOnce}
       >
         <h3>{paths.length} 個の写真を撮影日で整理</h3>
         <div className="form-grid">
@@ -213,7 +214,7 @@ export function RulesConfirm() {
           if (e.key === "Enter" && !busy) void run();
         }}
         tabIndex={-1}
-        ref={(el) => el?.focus()}
+        ref={focusOnce}
       >
         <h3>{autoFor ? `「${autoFor.name}」を自動にする前に確認（${plan.length} 個）` : `整理ルールを実行（${plan.length} 個）`}</h3>
         <div className="batch-preview">

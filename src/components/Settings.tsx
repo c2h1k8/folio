@@ -87,7 +87,11 @@ export function SettingsView() {
     if (!section) return;
     const onKey = (e: KeyboardEvent) => {
       // (Not while a dialog is over the settings: its Esc only closes the dialog.)
-      if (e.key === "Escape" && !composing(e) && !recording && !useStore.getState().dialog && !(e.target as HTMLElement).closest("input")) useStore.getState().set({ settingsOpen: null, settingsQuery: "" });
+      if (e.key !== "Escape" || composing(e) || recording || useStore.getState().dialog) return;
+      // From a field first back to the list of settings.
+      const nav = (e.target as HTMLElement).closest("input, textarea, select") && document.querySelector<HTMLElement>(".settings-nav button.on");
+      if (nav) nav.focus();
+      else useStore.getState().set({ settingsOpen: null, settingsQuery: "" });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1259,7 +1263,7 @@ function Network() {
     <>
       <h2>ネットワーク</h2>
       <p className="set-note">
-        NAS やファイルサーバを登録すると、サイドバーの「ネットワーク」からワンクリックで接続できます。並び順は、ここかサイドバーでドラッグして変えられます。
+        NAS やファイルサーバを登録すると、サイドバーの「ネットワーク」からワンクリックで接続できます。並び順は、↑ ↓ かドラッグで変えられます。
         同じネットワーク内で見つかったサーバは、サイドバーに薄い色で自動表示されます。
         {isMac ? " OS の「サーバへ接続」でマウント済みのものは「場所」に表示されます。" : " ネットワークドライブ（Z: など）は「場所」に表示されます。"}
       </p>
@@ -1281,6 +1285,8 @@ function Network() {
             <div>{s.name}</div>
             <div className="set-desc">{s.url}</div>
           </div>
+          <button className="icon-btn" disabled={i === 0} title="上へ" onClick={() => A.moveServer(i, i - 1)}>↑</button>
+          <button className="icon-btn" disabled={i === servers.length - 1} title="下へ" onClick={() => A.moveServer(i, i + 2)}>↓</button>
           <button className="btn small" onClick={() => A.renameServer(s.url)}>名前…</button>
           <button className="btn small" onClick={() => A.connectDialog(s.url, s.url)}>アドレス…</button>
           <button className="btn small" onClick={() => void A.connectTo(s.url)}>接続</button>
