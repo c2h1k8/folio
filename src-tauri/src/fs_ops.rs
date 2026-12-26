@@ -101,7 +101,14 @@ fn is_hidden(name: &str, meta: &fs::Metadata) -> bool {
     name.starts_with('.') || meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
 }
 
-#[cfg(not(windows))]
+/// By its name, or as Finder hides it.
+#[cfg(target_os = "macos")]
+fn is_hidden(name: &str, meta: &fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    name.starts_with('.') || meta.st_flags() & 0x8000 != 0
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn is_hidden(name: &str, _meta: &fs::Metadata) -> bool {
     name.starts_with('.')
 }

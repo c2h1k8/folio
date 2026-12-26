@@ -122,6 +122,12 @@ interface State {
   rulesAutoFor: string | null;
   /** Checksum dialog: the files. */
   hashes: string[] | null;
+  /** What has these open. `text`: what went wrong; `retry`: does it again. */
+  inUse: { paths: string[]; text?: string; who?: import("./api").FileUser[]; retry?: () => void } | null;
+  /** Whose dates and attributes are shown. */
+  attrsOf: { paths: string[]; folders: boolean } | null;
+  /** Asking for the password of a new zip. */
+  zipLock: { name: string; onConfirm: (name: string, password: string, strong: boolean) => void } | null;
   historyOpen: boolean;
   /** The two files being compared. */
   fileDiff: [FileSide, FileSide] | null;
@@ -226,6 +232,9 @@ export const useStore = create<State>((set, get) => ({
   rulesPlan: null,
   rulesAutoFor: null,
   hashes: null,
+  inUse: null,
+  attrsOf: null,
+  zipLock: null,
   historyOpen: false,
   fileDiff: null,
   gitView: null,

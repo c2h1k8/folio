@@ -30,6 +30,9 @@ import { PhotoOrganize, RulesConfirm } from "./components/Organize";
 import { startAutoRules } from "./rules";
 import { applyAppearance, applyMaterial } from "./settings";
 import { HashView } from "./components/HashView";
+import { FileAttrs } from "./components/FileAttrs";
+import { InUse } from "./components/InUse";
+import { ZipLock } from "./components/ZipLock";
 import { flushAll, onFolderChanged, paneCount, setWindowShown, useStore, windowShown } from "./store";
 import { autoUpdate } from "./updater";
 
@@ -143,6 +146,9 @@ export default function App() {
       <ContextMenu />
       <BatchRename />
       <HashView />
+      <InUse />
+      <FileAttrs />
+      <ZipLock />
       <HistoryView />
       <DiffView />
       <OriginView />

@@ -332,6 +332,7 @@ export interface Dialog {
   /** The field hides what is typed. */
   password?: boolean;
   onConfirm: (value: string, checked: boolean) => void;
+  onCancel?: () => void;
 }
 
 export interface MenuItemDef {

@@ -9,7 +9,12 @@ use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter};
 use std::path::{Component, Path, PathBuf};
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipArchive, ZipWriter};
+use zip::unstable::write::FileOptionsExt;
+use zip::{AesMode, CompressionMethod, ZipArchive, ZipWriter};
+
+/// Errors the screen answers by asking for a password.
+const NEEDS_PASSWORD: &str = "password-needed";
+const WRONG_PASSWORD: &str = "password-wrong";
 
 const SEP: char = if cfg!(windows) { '\\' } else { '/' };
 
@@ -59,6 +64,7 @@ struct Item {
     is_dir: bool,
     size: u64,
     modified: u64,
+    locked: bool,
 }
 
 fn items(ar: &mut ZipArchive<BufReader<File>>) -> Vec<Item> {
@@ -69,25 +75,14 @@ fn items(ar: &mut ZipArchive<BufReader<File>>) -> Vec<Item> {
             let modified = f
                 .last_modified()
                 .and_then(|d| {
-                    let days = days_from_civil(d.year() as i64, d.month() as i64, d.day() as i64);
-                    let secs = days * 86_400 + d.hour() as i64 * 3600 + d.minute() as i64 * 60 + d.second() as i64;
-                    u64::try_from(secs).ok()
+                    let local = crate::localtime::seconds(d.year() as i64, d.month() as i64, d.day() as i64, d.hour() as i64, d.minute() as i64, d.second() as i64);
+                    u64::try_from(crate::localtime::from_local(local)).ok()
                 })
                 .unwrap_or(0)
                 * 1000;
-            Some(Item { is_dir: f.is_dir() || name.ends_with('/'), name: name.trim_end_matches('/').to_string(), index: i, size: f.size(), modified })
+            Some(Item { locked: f.encrypted(), is_dir: f.is_dir() || name.ends_with('/'), name: name.trim_end_matches('/').to_string(), index: i, size: f.size(), modified })
         })
         .collect()
-}
-
-/// Days since 1970-01-01 for a civil date (zip times have no time zone: shown as stored).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 #[derive(Serialize)]
@@ -129,13 +124,24 @@ pub fn list(zip: &Path, inner: &str) -> Result<Vec<ZipEntry>, String> {
 }
 
 /// Writes every item at or below `inner` into `dest_dir`, keeping the last name component.
-fn extract_into(ar: &mut ZipArchive<BufReader<File>>, all: &[Item], inner: &str, dest_dir: &Path) -> Result<PathBuf, String> {
+/// Nothing is left behind when it fails.
+fn extract_into(ar: &mut ZipArchive<BufReader<File>>, all: &[Item], inner: &str, dest_dir: &Path, password: Option<&str>) -> Result<PathBuf, String> {
     let leaf = inner.rsplit('/').next().unwrap_or(inner);
     let top = crate::jobs::unique_target(dest_dir, std::ffi::OsStr::new(leaf));
+    write_items(ar, all, inner, &top, password).inspect_err(|_| remove(&top))?;
+    Ok(top)
+}
+
+/// Takes away what was only just made here.
+fn remove(made: &Path) {
+    let _ = if made.is_dir() { fs::remove_dir_all(made) } else { fs::remove_file(made) };
+}
+
+fn write_items(ar: &mut ZipArchive<BufReader<File>>, all: &[Item], inner: &str, top: &Path, password: Option<&str>) -> Result<(), String> {
     let prefix = format!("{inner}/");
     for it in all.iter().filter(|it| it.name == inner || it.name.starts_with(&prefix)) {
         let rel = it.name.strip_prefix(inner).unwrap_or("").trim_start_matches('/');
-        let target = if rel.is_empty() { top.clone() } else { top.join(safe_rel(rel).ok_or_else(|| format!("危険な名前を含むため展開しません: {}", it.name))?) };
+        let target = if rel.is_empty() { top.to_path_buf() } else { top.join(safe_rel(rel).ok_or_else(|| format!("危険な名前を含むため展開しません: {}", it.name))?) };
         if it.is_dir {
             fs::create_dir_all(&target).map_err(|e| e.to_string())?;
             continue;
@@ -143,25 +149,48 @@ fn extract_into(ar: &mut ZipArchive<BufReader<File>>, all: &[Item], inner: &str,
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let mut f = ar.by_index(it.index).map_err(|e| e.to_string())?;
-        let mut out = BufWriter::new(File::create(&target).map_err(|e| format!("{}: {e}", target.display()))?);
-        io::copy(&mut f, &mut out).map_err(|e| e.to_string())?;
+        // A wrong password isn't always noticed at once: then what comes out makes no sense.
+        let unreadable = |e: String| if it.locked { WRONG_PASSWORD.to_string() } else { e };
+        let mut f = match (it.locked, password) {
+            (true, None) => return Err(NEEDS_PASSWORD.into()),
+            (true, Some(p)) => ar.by_index_decrypt(it.index, p.as_bytes()),
+            _ => ar.by_index(it.index),
+        }
+        .map_err(|e| match e {
+            zip::result::ZipError::InvalidPassword => WRONG_PASSWORD.to_string(),
+            e => e.to_string(),
+        })?;
+        let mut out = File::create(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        let mut buf = vec![0u8; 1 << 17];
+        loop {
+            let n = io::Read::read(&mut f, &mut buf).map_err(|e| unreadable(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            io::Write::write_all(&mut out, &buf[..n]).map_err(|e| format!("{}: {e}", target.display()))?;
+        }
+        if it.modified > 0 {
+            let _ = out.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(it.modified));
+        }
     }
-    Ok(top)
+    Ok(())
 }
 
 /// Copies items out of an archive (paths inside a zip) into a folder.
 #[tauri::command]
-pub async fn zip_extract(sources: Vec<String>, dest: String) -> Result<Vec<String>, String> {
+pub async fn zip_extract(sources: Vec<String>, dest: String, password: Option<String>) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut out = Vec::new();
-        for src in sources {
-            let (zip, inner) = split(&src).ok_or_else(|| format!("zip の中ではありません: {src}"))?;
+        let mut out: Vec<PathBuf> = Vec::new();
+        let done = sources.iter().try_for_each(|src| {
+            let (zip, inner) = split(src).ok_or_else(|| format!("zip の中ではありません: {src}"))?;
             let mut ar = open(&zip)?;
             let all = items(&mut ar);
-            out.push(extract_into(&mut ar, &all, &inner, Path::new(&dest))?.to_string_lossy().into_owned());
-        }
-        Ok(out)
+            out.push(extract_into(&mut ar, &all, &inner, Path::new(&dest), password.as_deref())?);
+            Ok(())
+        });
+        // (All or nothing: it may be tried again with a password.)
+        done.inspect_err(|_: &String| out.iter().for_each(|p| remove(p)))?;
+        Ok(out.iter().map(|p| p.to_string_lossy().into_owned()).collect())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -170,10 +199,10 @@ pub async fn zip_extract(sources: Vec<String>, dest: String) -> Result<Vec<Strin
 /// Extracts a whole archive next to it: into its single top folder if it has one, otherwise
 /// into a folder named after the archive.
 #[tauri::command]
-pub async fn zip_extract_here(path: String) -> Result<String, String> {
+pub async fn zip_extract_here(path: String, password: Option<String>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(kind) = other_kind(&path) {
-            return extract_other_here(Path::new(&path), kind).map(|p| p.to_string_lossy().into_owned());
+            return extract_other_here(Path::new(&path), kind, password.as_deref()).map(|p| p.to_string_lossy().into_owned());
         }
         let zip = PathBuf::from(&path);
         let parent = zip.parent().ok_or("親フォルダがありません")?.to_path_buf();
@@ -183,13 +212,13 @@ pub async fn zip_extract_here(path: String) -> Result<String, String> {
         let single_dir = tops.len() == 1 && all.iter().any(|it| it.name.contains('/') || it.is_dir);
         let top = if single_dir {
             let name = *tops.iter().next().unwrap();
-            extract_into(&mut ar, &all, name, &parent)?
+            extract_into(&mut ar, &all, name, &parent, password.as_deref())?
         } else {
             let stem = zip.file_stem().map(|s| s.to_os_string()).unwrap_or_default();
             let dir = crate::jobs::unique_target(&parent, &stem);
             fs::create_dir(&dir).map_err(|e| e.to_string())?;
             for t in tops {
-                extract_into(&mut ar, &all, t, &dir)?;
+                extract_into(&mut ar, &all, t, &dir, password.as_deref()).inspect_err(|_| remove(&dir))?;
             }
             dir
         };
@@ -201,30 +230,48 @@ pub async fn zip_extract_here(path: String) -> Result<String, String> {
 
 /// Opens a file that is inside an archive: extracted to a temp folder, then opened.
 #[tauri::command]
-pub async fn zip_open(path: String) -> Result<(), String> {
+pub async fn zip_open(path: String, password: Option<String>) -> Result<(), String> {
     let file = tauri::async_runtime::spawn_blocking(move || {
         let (zip, inner) = split(&path).ok_or("zip の中ではありません")?;
         let dir = std::env::temp_dir().join("folio-zip").join(format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let mut ar = open(&zip)?;
         let all = items(&mut ar);
-        extract_into(&mut ar, &all, &inner, &dir)
+        extract_into(&mut ar, &all, &inner, &dir, password.as_deref())
     })
     .await
     .map_err(|e| e.to_string())??;
     tauri_plugin_opener::open_path(&file, None::<&str>).map_err(|e| e.to_string())
 }
 
-/// Compresses items into `dest` (a .zip path; a free name is chosen if it exists).
+/// With the date of the file (zip files keep local times, from 1980 on).
+fn dated<'k>(o: zip::write::FileOptions<'k, 'static, ()>, path: &Path) -> zip::write::FileOptions<'k, 'static, ()> {
+    let made = fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).and_then(|d| {
+        let (y, m, d, h, mi, s) = crate::localtime::civil(crate::localtime::to_local(d.as_secs() as i64));
+        zip::DateTime::from_date_and_time(u16::try_from(y).ok()?, m as u8, d as u8, h as u8, mi as u8, s as u8).ok()
+    });
+    match made {
+        Some(t) => o.last_modified_time(t),
+        None => o,
+    }
+}
+
+/// Compresses items into `dest` (a .zip path; a free name is chosen if it exists). With a password:
+/// `strong` is AES-256, otherwise the old way that Explorer can open.
 #[tauri::command]
-pub async fn zip_create(paths: Vec<String>, dest: String) -> Result<String, String> {
+pub async fn zip_create(paths: Vec<String>, dest: String, password: Option<String>, strong: bool) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dest = PathBuf::from(&dest);
         let dest = crate::jobs::unique_target(dest.parent().ok_or("保存先がありません")?, dest.file_name().ok_or("名前がありません")?);
         let file = File::create(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
         let mut zw = ZipWriter::new(BufWriter::new(file));
-        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).large_file(true);
         let result = (|| -> Result<(), String> {
+            let plain = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).large_file(true);
+            let locked = match password.as_deref().filter(|p| !p.is_empty()) {
+                None => plain,
+                Some(p) if strong => plain.with_aes_encryption(AesMode::Aes256, p),
+                Some(p) => plain.with_deprecated_encryption(p.as_bytes()).map_err(|e| e.to_string())?,
+            };
             for p in &paths {
                 let root = PathBuf::from(p);
                 let base = root.parent().unwrap_or(Path::new(""));
@@ -236,9 +283,9 @@ pub async fn zip_create(paths: Vec<String>, dest: String) -> Result<String, Stri
                     }
                     let rel = path.strip_prefix(base).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
                     if e.file_type.is_dir() {
-                        zw.add_directory(format!("{rel}/"), opts).map_err(|e| e.to_string())?;
+                        zw.add_directory(format!("{rel}/"), dated(plain, &path)).map_err(|e| e.to_string())?;
                     } else if e.file_type.is_file() {
-                        zw.start_file(rel, opts).map_err(|e| e.to_string())?;
+                        zw.start_file(rel, dated(locked, &path)).map_err(|e| e.to_string())?;
                         let mut f = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                         io::copy(&mut f, &mut zw).map_err(|e| e.to_string())?;
                     }
@@ -268,7 +315,7 @@ mod tests {
         fs::create_dir_all(src.join("sub")).unwrap();
         fs::write(src.join("a.txt"), "hello").unwrap();
         fs::write(src.join("sub/会議.txt"), "議事録").unwrap();
-        let zip = tauri::async_runtime::block_on(zip_create(vec![src.to_string_lossy().into()], d.join("out.zip").to_string_lossy().into())).unwrap();
+        let zip = tauri::async_runtime::block_on(zip_create(vec![src.to_string_lossy().into()], d.join("out.zip").to_string_lossy().into(), None, true)).unwrap();
         let top = list(Path::new(&zip), "").unwrap();
         assert_eq!(top.len(), 1);
         assert!(top[0].is_dir && top[0].name == "資料");
@@ -281,12 +328,38 @@ mod tests {
         assert_eq!((z.to_string_lossy().into_owned(), i.as_str()), (zip.clone(), "資料/sub"));
         let out = d.join("x");
         fs::create_dir_all(&out).unwrap();
-        let got = tauri::async_runtime::block_on(zip_extract(vec![format!("{zip}{SEP}資料{SEP}sub")], out.to_string_lossy().into())).unwrap();
+        let got = tauri::async_runtime::block_on(zip_extract(vec![format!("{zip}{SEP}資料{SEP}sub")], out.to_string_lossy().into(), None)).unwrap();
         assert_eq!(fs::read_to_string(Path::new(&got[0]).join("会議.txt")).unwrap(), "議事録");
-        let here = tauri::async_runtime::block_on(zip_extract_here(zip.clone())).unwrap();
+        let here = tauri::async_runtime::block_on(zip_extract_here(zip.clone(), None)).unwrap();
         assert!(Path::new(&here).join("a.txt").exists());
         assert!(safe_rel("../evil").is_none() && safe_rel("/abs").is_none());
         fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn passwords_and_dates() {
+        let d = std::env::temp_dir().join(format!("folio-zip-pw-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("資料")).unwrap();
+        fs::write(d.join("資料/a.txt"), "hello".repeat(1000)).unwrap();
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        File::options().write(true).open(d.join("資料/a.txt")).unwrap().set_modified(when).unwrap();
+        for strong in [true, false] {
+            let zip = tauri::async_runtime::block_on(zip_create(vec![d.join("資料").to_string_lossy().into()], d.join("p.zip").to_string_lossy().into(), Some("ひみつ1".into()), strong)).unwrap();
+            assert_eq!(list(Path::new(&zip), "資料").unwrap()[0].modified, 1_700_000_000_000);
+            let out = d.join(format!("out{strong}"));
+            fs::create_dir(&out).unwrap();
+            let get = |p: Option<&str>| tauri::async_runtime::block_on(zip_extract(vec![format!("{zip}{SEP}資料")], out.to_string_lossy().into(), p.map(Into::into)));
+            assert_eq!(get(None).unwrap_err(), NEEDS_PASSWORD);
+            for n in 0..20 {
+                assert_eq!(get(Some(&format!("x{n}"))).unwrap_err(), WRONG_PASSWORD);
+            }
+            assert_eq!(fs::read_dir(&out).unwrap().count(), 0, "nothing is left behind");
+            let got = PathBuf::from(&get(Some("ひみつ1")).unwrap()[0]).join("a.txt");
+            assert_eq!(fs::read_to_string(&got).unwrap(), "hello".repeat(1000));
+            assert_eq!(fs::metadata(&got).unwrap().modified().unwrap(), when);
+        }
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -330,7 +403,7 @@ fn stem_of(path: &Path) -> std::ffi::OsString {
 /// Extracts next to the archive. A single top folder is kept as is; otherwise the contents go
 /// into a new folder named after the archive. Both libraries refuse entries that would land
 /// outside the folder ("../", absolute paths).
-fn extract_other_here(archive: &Path, kind: OtherKind) -> Result<PathBuf, String> {
+fn extract_other_here(archive: &Path, kind: OtherKind, password: Option<&str>) -> Result<PathBuf, String> {
     let parent = archive.parent().ok_or("親フォルダがありません")?;
     let dir = crate::jobs::unique_target(parent, &stem_of(archive));
     fs::create_dir(&dir).map_err(|e| e.to_string())?;
@@ -342,7 +415,15 @@ fn extract_other_here(archive: &Path, kind: OtherKind) -> Result<PathBuf, String
             ar.set_preserve_permissions(false);
             ar.unpack(&dir).map_err(|e| e.to_string())
         }
-        OtherKind::SevenZ => sevenz_rust2::decompress_file(archive, &dir).map_err(|e| e.to_string()),
+        OtherKind::SevenZ => match password {
+            None => sevenz_rust2::decompress_file(archive, &dir),
+            Some(p) => sevenz_rust2::decompress_file_with_password(archive, &dir, p.into()),
+        }
+        .map_err(|e| match e {
+            sevenz_rust2::Error::PasswordRequired => NEEDS_PASSWORD.into(),
+            sevenz_rust2::Error::MaybeBadPassword(_) | sevenz_rust2::Error::ChecksumVerificationFailed if password.is_some() => WRONG_PASSWORD.into(),
+            e => e.to_string(),
+        }),
     };
     if let Err(e) = res {
         let _ = fs::remove_dir_all(&dir);
@@ -383,13 +464,28 @@ mod other_tests {
             t.into_inner().unwrap().finish().unwrap();
         }
         assert_eq!(other_kind(out.to_str().unwrap()), Some(OtherKind::TarGz));
-        let got = extract_other_here(&out, OtherKind::TarGz).unwrap();
+        let got = extract_other_here(&out, OtherKind::TarGz, None).unwrap();
         assert_eq!(got.file_name().unwrap(), "proj");
         assert_eq!(fs::read_to_string(got.join("sub/b.txt")).unwrap(), "B");
         // Again: the name is taken, so a numbered folder is made.
-        let again = extract_other_here(&out, OtherKind::TarGz).unwrap();
+        let again = extract_other_here(&out, OtherKind::TarGz, None).unwrap();
         assert_ne!(again, got);
         assert!(again.join("a.txt").exists());
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn seven_zip_with_a_password() {
+        let d = std::env::temp_dir().join(format!("folio-7z-pw-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("src")).unwrap();
+        fs::write(d.join("src/a.txt"), "A").unwrap();
+        let z = d.join("p.7z");
+        sevenz_rust2::compress_to_path_encrypted(d.join("src"), &z, "pw".into()).unwrap();
+        assert_eq!(extract_other_here(&z, OtherKind::SevenZ, None).unwrap_err(), NEEDS_PASSWORD);
+        assert_eq!(extract_other_here(&z, OtherKind::SevenZ, Some("no")).unwrap_err(), WRONG_PASSWORD);
+        let got = extract_other_here(&z, OtherKind::SevenZ, Some("pw")).unwrap();
+        assert_eq!(fs::read_to_string(got.join("a.txt")).unwrap(), "A");
+        fs::remove_dir_all(&d).unwrap();
     }
 }

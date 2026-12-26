@@ -37,7 +37,7 @@ regex = "1"
 globset = "0.4"
 chardetng = "0.1"
 encoding_rs = "0.8"
-zip = { version = "9", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate", "aes-crypto"] }
 portable-pty = "0.9"
 clipboard-rs = { version = "0.3", default-features = false }
 rustmigemo = { git = "https://github.com/oguna/rustmigemo", rev = "121101dfcfd9465c998ba53fabe43773b14bf868" }
@@ -68,7 +68,7 @@ xattr = "1"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_NetworkManagement_WNet", "Win32_NetworkManagement_NetManagement", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_Com", "Win32_System_DataExchange"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_NetworkManagement_WNet", "Win32_NetworkManagement_NetManagement", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_RestartManager", "Win32_System_Time"] }
 png = "0.18"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_Storage_FileSystem", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 windows-core = "0.62"

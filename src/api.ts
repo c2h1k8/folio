@@ -212,6 +212,12 @@ export type GitMore =
   | { do: "user"; name: string; email: string }
   | { do: "tool"; file: string; staged: boolean; merge: boolean };
 export interface GitGlance { root: string; branch: string; ahead: number; behind: number; changes: number; clashes: number; at: number; subject: string; url: string; error: string }
+/** Dates (ms) and attributes; what isn't given isn't known, or stays. */
+export interface Attrs { path: string; modified?: number; created?: number; readonly?: boolean; hidden?: boolean; system?: boolean; archive?: boolean }
+export type AttrChange = Omit<Attrs, "path"> & { shift?: number; inside?: boolean };
+export interface AttrsChanged { before: Attrs[]; failed: string[] }
+/** A program that has a file open. */
+export interface FileUser { pid: number; name: string; kind: "app" | "system" | "self" }
 export interface GitStash { index: number; id: string; at: number; message: string }
 export interface GitRefs {
   branches: GitBranch[];
@@ -327,10 +333,16 @@ export const api = {
   dragOut: (paths: string[]) => invoke<void>("drag_out", { paths }),
   dropExts: () => invoke<string[]>("drop_exts"),
   dropOn: (target: string, paths: string[], ctrl: boolean, shift: boolean) => invoke<void>("drop_on", { target, paths, ctrl, shift }),
-  zipExtract: (sources: string[], dest: string) => invoke<string[]>("zip_extract", { sources, dest }),
-  zipExtractHere: (path: string) => invoke<string>("zip_extract_here", { path }),
-  zipOpen: (path: string) => invoke<void>("zip_open", { path }),
-  zipCreate: (paths: string[], dest: string) => invoke<string>("zip_create", { paths, dest }),
+  zipExtract: (sources: string[], dest: string, password?: string) => invoke<string[]>("zip_extract", { sources, dest, password }),
+  attrsGet: (paths: string[]) => invoke<Attrs[]>("attrs_get", { paths }),
+  attrsPut: (items: Attrs[]) => invoke<AttrsChanged>("attrs_put", { items }),
+  attrsChange: (paths: string[], change: AttrChange) => invoke<AttrsChanged>("attrs_change", { paths, change }),
+  whoUses: (paths: string[]) => invoke<FileUser[]>("who_uses", { paths }),
+  closeUser: (paths: string[], pid: number, force: boolean) => invoke<void>("close_user", { paths, pid, force }),
+  zipExtractHere: (path: string, password?: string) => invoke<string>("zip_extract_here", { path, password }),
+  zipOpen: (path: string, password?: string) => invoke<void>("zip_open", { path, password }),
+  /** `strong`: AES-256; otherwise the way Explorer can open. */
+  zipCreate: (paths: string[], dest: string, password?: string, strong = true) => invoke<string>("zip_create", { paths, dest, password, strong }),
   gitStatus: (path: string) => invoke<GitInfo | null>("git_status", { path }),
   termOpen: (id: string, cwd: string, cols: number, rows: number) => invoke<void>("term_open", { id, cwd, cols, rows }),
   termWrite: (id: string, data: string) => invoke<void>("term_write", { id, data }),
