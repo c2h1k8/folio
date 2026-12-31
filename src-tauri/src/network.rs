@@ -73,6 +73,96 @@ fn dav_scheme(scheme: &str) -> Option<&'static str> {
     }
 }
 
+/// A network share in the output of `mount`: server, share and where it is mounted.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Debug, PartialEq)]
+struct Mounted {
+    host: String,
+    share: String,
+    point: String,
+}
+
+/// Undoes the %XX escapes `mount` uses for spaces and Japanese in share names.
+#[cfg(target_os = "macos")]
+fn unescape(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten();
+        match hex.and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(c) => {
+                out.push(c);
+                i += 3;
+            }
+            None => {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Reads the SMB / AFP lines of `mount`: "//user@host/share on /Volumes/share (smbfs, …)".
+#[cfg(target_os = "macos")]
+fn parse_mounts(table: &str) -> Vec<Mounted> {
+    table
+        .lines()
+        .filter_map(|line| {
+            let (src, rest) = line.split_once(" on ")?;
+            let (point, opts) = rest.rsplit_once(" (")?;
+            if !matches!(opts.split([',', ')']).next()?, "smbfs" | "afpfs") {
+                return None;
+            }
+            let src = src.split_once("://").map_or(src, |(_, r)| r).trim_start_matches('/');
+            let (host, share) = src.split_once('/')?;
+            let host = host.rsplit('@').next().unwrap_or(host);
+            Some(Mounted { host: unescape(host), share: unescape(share), point: point.to_string() })
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn mounts() -> Vec<Mounted> {
+    std::process::Command::new("/sbin/mount")
+        .output()
+        .map(|o| parse_mounts(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default()
+}
+
+/// Whether two addresses are the same server. Finder connects by the announced name
+/// ("NAS._smb._tcp.local", also "NAS - SMB/CIFS._smb._tcp.local"), Folio by "NAS.local".
+#[cfg(target_os = "macos")]
+fn same_host(a: &str, b: &str) -> bool {
+    fn bare(h: &str) -> String {
+        let h = unescape(h).to_lowercase();
+        let h = h.trim_end_matches('.');
+        let h = h.strip_suffix(".local").unwrap_or(h);
+        let h = h.strip_suffix("._smb._tcp").or_else(|| h.strip_suffix("._afpovertcp._tcp")).unwrap_or(h);
+        h.strip_suffix(" - smb/cifs").unwrap_or(h).to_string()
+    }
+    bare(a) == bare(b)
+}
+
+/// The mounted share meant by an address. Without a share name: the one that was just mounted,
+/// or the server's only one (with several there is no telling which was picked).
+#[cfg(target_os = "macos")]
+fn find_mounted(now: &[Mounted], before: &[Mounted], host: &str, share: Option<&str>) -> Option<String> {
+    let of_host: Vec<&Mounted> = now.iter().filter(|m| same_host(&m.host, host)).collect();
+    if let Some(share) = share {
+        let share = unescape(share).to_lowercase();
+        return of_host.iter().find(|m| m.share.to_lowercase() == share).map(|m| m.point.clone());
+    }
+    if let Some(m) = of_host.iter().find(|m| !before.contains(m)) {
+        return Some(m.point.clone());
+    }
+    match of_host[..] {
+        [only] => Some(only.point.clone()),
+        _ => None,
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn connect(scheme: &str, host: &str, rest: &[String]) -> Result<Option<String>, String> {
     let dav = dav_scheme(scheme);
@@ -87,25 +177,36 @@ fn connect(scheme: &str, host: &str, rest: &[String]) -> Result<Option<String>, 
     // "mount volume" shows the standard macOS login (with "remember in Keychain") and,
     // when no share is given, the share picker. Unlike `open smb://…` it opens no Finder window.
     let esc = url.replace('\\', "\\\\").replace('"', "\\\"");
+    let before = mounts();
     let out = std::process::Command::new("osascript")
         .args(["-e", &format!("POSIX path of (mount volume \"{esc}\")")])
         .output()
         .map_err(|e| e.to_string())?;
+    let mut path = String::from_utf8_lossy(&out.stdout).trim().trim_end_matches('/').to_string();
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         if err.contains("-128") {
             return Err("接続をキャンセルしました".into());
         }
-        // Keep the system's reason (e.g. "-43" for a share that doesn't exist): it is the only
-        // clue to why the connection failed.
-        let reason = err.trim().rsplit("execution error: ").next().unwrap_or("").trim();
-        return Err(if reason.is_empty() {
-            format!("{url} に接続できませんでした")
+        // For a share that is already connected (from Finder, say) "mount volume" returns nothing,
+        // which osascript reports as error -2763: open it where it is mounted.
+        let share = if dav.is_none() { rest.first().map(String::as_str) } else { None };
+        let found = if dav.is_none() { find_mounted(&mounts(), &before, host, share) } else { None };
+        if let Some(point) = found {
+            path = point;
+        } else if share.is_none() && dav.is_none() && err.contains("-2763") {
+            return Err(format!("{url} の共有はすでに接続済みです。サイドバーから開いてください"));
         } else {
-            format!("{url} に接続できませんでした（{reason}）")
-        });
+            // Keep the system's reason (e.g. "-43" for a share that doesn't exist): it is the only
+            // clue to why the connection failed.
+            let reason = err.trim().rsplit("execution error: ").next().unwrap_or("").trim();
+            return Err(if reason.is_empty() {
+                format!("{url} に接続できませんでした")
+            } else {
+                format!("{url} に接続できませんでした（{reason}）")
+            });
+        }
     }
-    let mut path = String::from_utf8_lossy(&out.stdout).trim().trim_end_matches('/').to_string();
     for p in rest.iter().skip(in_url) {
         path.push('/');
         path.push_str(p);
@@ -218,4 +319,44 @@ pub fn list_shares(path: &str) -> Option<Result<Vec<String>, String>> {
 #[cfg(not(windows))]
 pub fn list_shares(_path: &str) -> Option<Result<Vec<String>, String>> {
     None
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    const TABLE: &str = "/dev/disk1s1s1 on / (apfs, sealed, local, read-only, journaled)
+//me@NAS-3.local/Public on /Volumes/Public (smbfs, nodev, nosuid, mounted by me)
+//GUEST:@NAS-3%20-%20SMB%2FCIFS._smb._tcp.local/My%20Docs on /Volumes/My Docs (smbfs, nodev)
+//me@other.local/Public on /Volumes/Public-1 (smbfs, nodev)";
+
+    #[test]
+    fn finds_a_share_that_is_already_connected() {
+        let m = parse_mounts(TABLE);
+        assert_eq!(m.len(), 3);
+        let find = |h, s| find_mounted(&m, &m, h, s);
+        assert_eq!(find("nas-3.local", Some("public")).as_deref(), Some("/Volumes/Public"));
+        assert_eq!(find("NAS-3.local", Some("My Docs")).as_deref(), Some("/Volumes/My Docs"));
+        assert_eq!(find("other.local", Some("Public")).as_deref(), Some("/Volumes/Public-1"));
+        assert_eq!(find("NAS-3.local", Some("Music")), None);
+    }
+
+    #[test]
+    fn without_a_share_opens_only_what_is_certain() {
+        let m = parse_mounts(TABLE);
+        assert_eq!(find_mounted(&m, &m, "other.local", None).as_deref(), Some("/Volumes/Public-1"));
+        assert_eq!(find_mounted(&m, &m, "NAS-3.local", None), None);
+        assert_eq!(find_mounted(&m, &m[..1], "NAS-3.local", None).as_deref(), Some("/Volumes/My Docs"));
+    }
+
+    /// Needs a real server: FOLIO_TEST_SERVER=smb://nas.local/share cargo test -- --ignored
+    #[test]
+    #[ignore]
+    fn connects_twice_to_a_real_share() {
+        let url = std::env::var("FOLIO_TEST_SERVER").unwrap();
+        let (scheme, host, rest) = parse_target(&url).unwrap();
+        let first = connect(&scheme, &host, &rest).unwrap();
+        assert!(first.is_some());
+        assert_eq!(connect(&scheme, &host, &rest).unwrap(), first);
+    }
 }
